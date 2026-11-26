@@ -1660,6 +1660,12 @@ if case "$DE" in *"grep -c '^### crew-verify:' <log>; git rev-parse --short <bra
 else
   no "full policy: a later DONE judges only headers after the noted count when the branch head moved"
 fi
+if case "$DE" in *"say the log is missing or has no run headers"*"Dispatch any feature queued behind it"*"unless the advisor verdict asks for changes"*"ask the user, naming what is queued"*) true ;; *) false ;; esac &&
+  case "$DG" in *"its brief gets its own scan round then, reading that branch"*) true ;; *) false ;; esac; then
+  ok "full policy: queued features are dispatched only on a clean DONE, with their own scan round"
+else
+  no "full policy: queued features are dispatched only on a clean DONE, with their own scan round"
+fi
 if has_phrase "$C2" "(queued / running / waiting on you / under review / escalated / done / failed)"; then
   ok "core: roster status list starts with queued, as in the full policy"
 else

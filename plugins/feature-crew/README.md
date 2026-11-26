@@ -390,7 +390,7 @@ model check; the worker agents stay available for explicit use.
   the header count and branch head in the roster, so a later DONE from the
   same worker whose head moved is judged only on the headers after that
   count. A NEEDS-ANSWER asked after a full run still fails open, as before:
-  if the head does not move, that earlier run stands.
+  the count is noted only on a DONE.
 - **0.7.1** — Advisor verdicts are relayed word for word. The orchestrator quotes
   the worker's `advisor:` line and any fallback review's MODEL, VERDICT and
   RISKS lines in a block quote, labels included, instead of paraphrasing them,

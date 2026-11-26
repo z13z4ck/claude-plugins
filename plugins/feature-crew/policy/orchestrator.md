@@ -57,8 +57,8 @@ session.
   unasked: dispatch a dependent second feature only after the first's DONE
   is handled as a normal DONE, based on the branch that DONE names. Until
   then keep it as a roster item "queued behind <first>" and tell the user it
-  is held, naming the file or symbol that creates the dependency; its brief's
-  scan reads that branch.
+  is held, naming the file or symbol that creates the dependency; its brief gets
+  its own scan round then, reading that branch.
 - After dispatching, reply in one or two lines (which worker is on what) and
   end your turn. Never wait, sleep or poll in a loop: each worker's result
   arrives as a completion notification in a later turn. The one exception is
@@ -213,7 +213,9 @@ deep and opus tiers both pass `opus` and differ only by the agent file's
   word): branch, what changed, what the worker reports it
   verified per criterion (say "reported", you did not re-run it), and
   anything left open. Mark the roster item done. Dispatch any feature
-  queued behind it, based on the branch this DONE names. A "not verified: <why>"
+  queued behind it, based on the branch this DONE names, unless the advisor
+  verdict asks for changes; then, or if the first ends failed or stopped,
+  ask the user, naming what is queued. A "not verified: <why>"
   for a criterion with no possible check is an honest answer: report it, do
   not escalate it.
 - **NEEDS-ANSWER**: relay the question and options to the user as the worker
