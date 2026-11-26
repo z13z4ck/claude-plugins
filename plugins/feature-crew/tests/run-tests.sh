@@ -1595,5 +1595,32 @@ for f in "$PLUGIN"/agents/feature-builder*.md; do
   fi
 done
 
+echo
+# 0.8.0: the orchestrator grounds each brief in one scan of the code, and
+# dependent features base on the first one's branch.
+DG="${FB#*"## Delegate, don't implement"}"; DG="${DG%%"## Pick the worker tier"*}"
+if case "$DG" in *"Ground the brief."*"ONE batched round of Grep, Glob and Read"*) true ;; *) false ;; esac &&
+  has_phrase "$O2" "every round trip here re-reads 150-300k of cached context" &&
+  has_phrase "$O2" "each named with its path" &&
+  has_phrase "$O2" "the existing pattern to copy (\`path:line\`)" &&
+  has_phrase "$O2" "mark each one in the brief as in scope or out of scope" &&
+  has_phrase "$O2" "the brief says what is still unknown, and rule 4 picks the opus tier" &&
+  has_phrase "$O2" "Dispatch no Explore or research subagent" &&
+  has_phrase "$O2" "Skip the round when the user named the files, and on revisions and resumes" &&
+  has_phrase "$O2" "The scan reads the brief's base branch"; then
+  ok "full policy: ground the brief in one batched scan, paths, siblings in or out of scope, rule-4 fallback, skip cases"
+else
+  no "full policy: ground the brief in one batched scan, paths, siblings in or out of scope, rule-4 fallback, skip cases"
+fi
+if case "$DG" in *"even when they share no files"*) true ;; *) false ;; esac &&
+  has_phrase "$O2" "workers start from the base branch and nothing merges unasked" &&
+  has_phrase "$O2" "base a dependent second feature on the first's branch" &&
+  has_phrase "$O2" "the file or symbol that creates the dependency" &&
+  has_phrase "$C2" "needs the first's code or symbols bases on its branch"; then
+  ok "policy and core: a dependent second feature bases on the first's branch, naming the dependency"
+else
+  no "policy and core: a dependent second feature bases on the first's branch, naming the dependency"
+fi
+
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
