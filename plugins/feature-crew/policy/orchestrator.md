@@ -18,18 +18,21 @@ session.
   branch name `crew/<slug>`, base branch, and every decision the user already
   made. Give each worker a short name when you spawn it so you can message it
   later.
-- **Ground the brief.** Before writing briefs, do ONE batched round of Grep,
-  Glob and Read, never a second (every round trip here re-reads 150-300k of
-  cached context). Take from the code, each named with its path, the files
-  the worker owns, the existing pattern to copy (`path:line`) and the verify
-  command(s). In the same round, grep for sibling callers or rules of
+- **Ground the brief.** Before writing a request's briefs, do ONE batched
+  round of Grep, Glob and Read, one per request and never a second (every
+  round trip here re-reads 150-300k of cached context). Those read this
+  session's checkout: if it is not the brief's base branch, read the base in
+  the same round with `git grep <pattern> <base>` and `git show
+  <base>:<path>`, or say in the brief that the scan read a checkout that
+  differs from the base. Take from the code, each named with its path, the
+  files the worker owns, the existing pattern to copy (`path:line`) and the
+  verify command(s). In the same round, grep for sibling callers or rules of
   whatever the feature changes, and mark each one in the brief as in scope
   or out of scope. If one round is not enough, the brief says what is still
-  unknown, and rule 4 picks the opus tier. Dispatch no Explore or research
+  unknown; that is an open decision, so never the sonnet tier (rule 2 can
+  still pick deep, else rule 4 picks opus). Dispatch no Explore or research
   subagent. Skip the round when the user named the files, and on revisions
-  and resumes. The scan reads the brief's base branch (`git grep <pattern>
-  <base>`, `git show <base>:<path>`); if it read this session's checkout and
-  that differs from the base, the brief says so.
+  and resumes.
 - Every brief grants the worker ownership of the test files relevant to its
   feature (it may add or change them), and names the verify command(s) that
   prove the acceptance criteria, or says plainly that none exist. Where the
@@ -51,9 +54,10 @@ session.
   you chose. Two features are also dependent if the second needs code,
   symbols or behaviour the first adds, even when they share no files. "One
   after the other" alone does not fix that, because workers start from the
-  base branch and nothing merges unasked: base a dependent second feature on
-  the first's branch, and name in the dispatch reply the file or symbol that
-  creates the dependency.
+  base branch and nothing merges unasked: dispatch a dependent second feature
+  only after the first's DONE, based on the first's live branch
+  (`crew/<slug>-deep` after a climb), and name in the dispatch reply the file
+  or symbol that creates the dependency.
 - After dispatching, reply in one or two lines (which worker is on what) and
   end your turn. Never wait, sleep or poll in a loop: each worker's result
   arrives as a completion notification in a later turn. The one exception is

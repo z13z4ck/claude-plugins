@@ -1604,19 +1604,20 @@ if case "$DG" in *"Ground the brief."*"ONE batched round of Grep, Glob and Read"
   has_phrase "$O2" "each named with its path" &&
   has_phrase "$O2" "the existing pattern to copy (\`path:line\`)" &&
   has_phrase "$O2" "mark each one in the brief as in scope or out of scope" &&
-  has_phrase "$O2" "the brief says what is still unknown, and rule 4 picks the opus tier" &&
+  has_phrase "$O2" "the brief says what is still unknown; that is an open decision, so never the sonnet tier" &&
+  has_phrase "$O2" "one per request and never a second" &&
   has_phrase "$O2" "Dispatch no Explore or research subagent" &&
   has_phrase "$O2" "Skip the round when the user named the files, and on revisions and resumes" &&
-  has_phrase "$O2" "The scan reads the brief's base branch"; then
+  has_phrase "$O2" "if it is not the brief's base branch, read the base in the same round with \`git grep <pattern> <base>\`"; then
   ok "full policy: ground the brief in one batched scan, paths, siblings in or out of scope, rule-4 fallback, skip cases"
 else
   no "full policy: ground the brief in one batched scan, paths, siblings in or out of scope, rule-4 fallback, skip cases"
 fi
 if case "$DG" in *"even when they share no files"*) true ;; *) false ;; esac &&
   has_phrase "$O2" "workers start from the base branch and nothing merges unasked" &&
-  has_phrase "$O2" "base a dependent second feature on the first's branch" &&
+  has_phrase "$O2" "dispatch a dependent second feature only after the first's DONE, based on the first's live branch" &&
   has_phrase "$O2" "the file or symbol that creates the dependency" &&
-  has_phrase "$C2" "needs the first's code or symbols bases on its branch"; then
+  has_phrase "$C2" "One needing another's new code waits for its DONE, then bases on its branch"; then
   ok "policy and core: a dependent second feature bases on the first's branch, naming the dependency"
 else
   no "policy and core: a dependent second feature bases on the first's branch, naming the dependency"

@@ -377,10 +377,10 @@ model check; the worker agents stay available for explicit use.
   one batched round of Grep/Glob/Read (never a second), names the owned
   files, the pattern to copy (`path:line`) and the verify commands from the
   code, and marks sibling callers or rules in or out of scope; if one round
-  is not enough the brief says what is unknown and goes to the opus tier.
-  Features that depend on another's code or symbols, even with no shared
-  files, base on its branch. Workers run every new check once before the
-  change as a `red` run that must fail (or say "no red run: <why>"), and
+  is not enough the brief says what is unknown and never goes to the
+  sonnet tier. Features that depend on another's code or symbols, even with
+  no shared files, wait for its DONE and base on its branch. Workers run
+  every new check once before the change as a `red` run that must fail (or say "no red run: <why>"), and
   head each verify-log run with `### crew-verify: <run> @ <commit>[ dirty] ::
   <command>`; on every DONE the orchestrator greps those headers and treats
   a missing `post-change` run of a named full verify command as an

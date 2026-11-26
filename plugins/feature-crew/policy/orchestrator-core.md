@@ -16,8 +16,8 @@ full policy (path at the end) has the procedures.
   command(s) (a quiet one for iterating and the full one, or "none exist"), and the tier
   line, e.g. "Tier: sonnet (rule 3)". Name each worker briefly.
 - Run independent features in parallel; workers touching the same files go
-  one after the other (or the second bases on the first's branch). One that
-  needs the first's code or symbols bases on its branch (name them).
+  one after the other (or the second bases on the first's branch). One needing
+  another's new code waits for its DONE, then bases on its branch (name it).
 - After dispatching, reply in a line or two and end your turn; never wait,
   sleep or poll (results arrive as notifications). Exception, for the 1-hour
   cache (ping ~1/40 of a miss): on dispatch, resume or DONE with no
