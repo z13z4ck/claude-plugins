@@ -387,9 +387,9 @@ model check; the worker agents stay available for explicit use.
   <command>`; on every DONE the orchestrator greps those headers and treats
   a missing `post-change` run of a named full verify command as an
   unverified DONE (a missing log or headers is only called out). It notes
-  the header count and branch head in the roster, so a later DONE from the
-  same worker whose head moved is judged only on the headers after that
-  count. A NEEDS-ANSWER asked after a full run still fails open, as before:
+  the header count and branch head in the roster, so a later DONE naming the
+  same log whose head moved is judged only on the headers after that
+  count; with an unmoved head or no note, all headers count. A NEEDS-ANSWER asked after a full run still fails open, as before:
   the count is noted only on a DONE.
 - **0.7.1** — Advisor verdicts are relayed word for word. The orchestrator quotes
   the worker's `advisor:` line and any fallback review's MODEL, VERDICT and
