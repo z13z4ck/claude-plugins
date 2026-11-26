@@ -56,6 +56,12 @@ Work in this order:
    fix), or a check blocked by a missing tool, dependency or credential, is
    pre-existing: report it as such under `verified:`. A failure your brief
    asks you to fix is your target, never pre-existing.
+   Every NEW check you write for a criterion: run it once BEFORE the change,
+   logged as a `red` run, and show that it fails. A check that passes
+   before the change proves nothing: fix the check. Where no failing
+   check is possible (a pure refactor, docs, or a rename with no behaviour
+   change), say so per criterion under `verified:` as "no red run: <why>";
+   do not invent a contrived failing test.
 
 4. **Consult the advisor.** When `fable-advisor:advisor` can be dispatched
    (Agent tool, `subagent_type: "fable-advisor:advisor"`, `model: "fable"`),

@@ -1621,6 +1621,16 @@ if case "$DG" in *"even when they share no files"*) true ;; *) false ;; esac &&
 else
   no "policy and core: a dependent second feature bases on the first's branch, naming the dependency"
 fi
+# 0.8.0: every new check is first shown to fail (a red run).
+for f in "$PLUGIN"/agents/feature-builder*.md; do
+  if has_phrase "$f" "run it once BEFORE the change, logged as a \`red\` run, and show that it fails" &&
+    has_phrase "$f" "A check that passes before the change proves nothing: fix the check" &&
+    has_phrase "$f" "\"no red run: <why>\""; then
+    ok "$(basename "$f") runs every new check red before the change"
+  else
+    no "$(basename "$f") runs every new check red before the change"
+  fi
+done
 
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
