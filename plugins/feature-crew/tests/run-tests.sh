@@ -1626,7 +1626,10 @@ fi
 for f in "$PLUGIN"/agents/feature-builder*.md; do
   if has_phrase "$f" "run it once BEFORE the change, logged as a \`red\` run, and show that it fails" &&
     has_phrase "$f" "A check that passes before the change proves nothing: fix the check" &&
-    has_phrase "$f" "\"no red run: <why>\""; then
+    has_phrase "$f" "\"no red run: <why>\"" &&
+    has_phrase "$f" "Run the new check alone or the quiet verify command for it" &&
+    has_phrase "$f" "a criterion that existing behaviour is kept" &&
+    has_phrase "$f" "[; no red run: <why>]"; then
     ok "$(basename "$f") runs every new check red before the change"
   else
     no "$(basename "$f") runs every new check red before the change"

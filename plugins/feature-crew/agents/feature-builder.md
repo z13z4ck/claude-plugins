@@ -61,10 +61,11 @@ Work in this order:
    pre-existing: report it as such under `verified:`. A failure your brief
    asks you to fix is your target, never pre-existing.
    Every NEW check you write for a criterion: run it once BEFORE the change,
-   logged as a `red` run, and show that it fails. A check that passes
-   before the change proves nothing: fix the check. Where no failing
-   check is possible (a pure refactor, docs, or a rename with no behaviour
-   change), say so per criterion under `verified:` as "no red run: <why>";
+   logged as a `red` run, and show that it fails. Run the new check alone
+   or the quiet verify command for it, not the full suite. A check that
+   passes before the change proves nothing: fix the check. Where no failing
+   check is possible (a pure refactor, docs, a rename with no behaviour
+   change, or a criterion that existing behaviour is kept), say so per criterion under `verified:` as "no red run: <why>";
    do not invent a contrived failing test.
 
 4. **Consult the advisor.** When `fable-advisor:advisor` can be dispatched
@@ -169,7 +170,7 @@ DONE
 branch: <branch>
 model: <the model you are running on, as your system prompt names it (its model ID if given); never guess: write unknown if it does not say>
 changed: <files or areas, one line>
-verified: <per acceptance criterion: <criterion> — <check run and its result> | <criterion> — not verified: <why>; then the log path, /tmp/crew/<slug>/crew-verify.log>
+verified: <per acceptance criterion: <criterion> — <check run and its result>[; no red run: <why>] | <criterion> — not verified: <why>; then the log path, /tmp/crew/<slug>/crew-verify.log>
 advisor: <one of: reviewed — <MODEL> | <VERDICT> [— fixed: <what>, not re-asked] | consulted on <topic> only — <MODEL> | <VERDICT> | not consulted: <why>>
 open: <follow-ups, or none>
 ```
