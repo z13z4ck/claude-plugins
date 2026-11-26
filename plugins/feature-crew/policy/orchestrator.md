@@ -193,9 +193,9 @@ deep and opus tiers both pass `opus` and differ only by the agent file's
   without the advisor, check the verify log the `verified:` line names with
   one command: `grep '^### crew-verify:' <log> | tail -n 40` (a header shows
   a run happened, not that it passed). Log missing, or no headers in it: not
-  a failure; report the results as "reported", say the log has no run
-  headers, and carry on below. A log with headers but no `post-change`
-  header for a full verify command the brief named (a `timeout` prefix or a
+  a failure; report the results as "reported", say the log is missing or
+  has no run headers, and carry on below. A log with headers but no
+  `post-change` header for a full verify command the brief named (a `timeout` prefix or a
   trailing note aside; a quiet command's header does not count) means that
   command was not run. If a verify command the
   brief named was not run (the full one, not the quiet one), or any check
