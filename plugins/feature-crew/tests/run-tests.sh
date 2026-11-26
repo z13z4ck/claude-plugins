@@ -347,12 +347,12 @@ else
   no "hooks.json registers the UserPromptSubmit model check through bash, no SubagentStop"
 fi
 
-if grep -q '"version": "0.7.1"' "$PLUGIN/.claude-plugin/plugin.json" &&
+if grep -q '"version": "0.8.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'on Fable' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'Fable worker' "$PLUGIN/.claude-plugin/plugin.json"; then
-  ok "plugin.json is 0.7.1 and no longer says workers run on Fable"
+  ok "plugin.json is 0.8.0 and no longer says workers run on Fable"
 else
-  no "plugin.json is 0.7.1 and no longer says workers run on Fable"
+  no "plugin.json is 0.8.0 and no longer says workers run on Fable"
 fi
 
 # 0.6.0: Fable is the advisor only. No worker agent pins it, no dispatch
@@ -1594,6 +1594,83 @@ for f in "$PLUGIN"/agents/feature-builder*.md; do
     no "$(basename "$f") says MODEL and VERDICT are copied word for word"
   fi
 done
+
+echo
+# 0.8.0: the orchestrator grounds each brief in one scan of the code, and
+# dependent features base on the first one's branch.
+DG="${FB#*"## Delegate, don't implement"}"; DG="${DG%%"## Pick the worker tier"*}"
+if case "$DG" in *"Ground the brief."*"ONE batched round of Grep, Glob and Read"*) true ;; *) false ;; esac &&
+  has_phrase "$O2" "every round trip here re-reads 150-300k of cached context" &&
+  has_phrase "$O2" "each named with its path" &&
+  has_phrase "$O2" "the existing pattern to copy (\`path:line\`)" &&
+  has_phrase "$O2" "mark each one in the brief as in scope or out of scope" &&
+  has_phrase "$O2" "the brief says what is still unknown; that is an open decision, so rule 3 cannot pick sonnet" &&
+  has_phrase "$O2" "one per request and never a second" &&
+  has_phrase "$O2" "Dispatch no Explore or research subagent" &&
+  has_phrase "$O2" "Skip the round when the user named the files, and on revisions and resumes" &&
+  has_phrase "$O2" "if it is not the brief's base branch, read the base in the same round with \`git grep <pattern> <base>\`"; then
+  ok "full policy: ground the brief in one batched scan, paths, siblings in or out of scope, no sonnet on unknowns, skip cases"
+else
+  no "full policy: ground the brief in one batched scan, paths, siblings in or out of scope, no sonnet on unknowns, skip cases"
+fi
+if case "$DG" in *"even when they share no files"*) true ;; *) false ;; esac &&
+  has_phrase "$O2" "workers start from the base branch and nothing merges unasked" &&
+  has_phrase "$O2" "dispatch a dependent second feature only after the first's DONE is handled as a normal DONE, based on the branch that DONE names" &&
+  has_phrase "$O2" "keep it as a roster item \"queued behind <first>\" and tell the user it is held" &&
+  has_phrase "$O2" "Dispatch any feature queued behind it" &&
+  has_phrase "$O2" "the file or symbol that creates the dependency" &&
+  has_phrase "$C2" "One needing another's new code waits for its DONE, then bases on its branch (name the code)"; then
+  ok "policy and core: a dependent second feature is queued until the first's normal DONE, then bases on its branch"
+else
+  no "policy and core: a dependent second feature is queued until the first's normal DONE, then bases on its branch"
+fi
+# 0.8.0: every new check is first shown to fail (a red run).
+for f in "$PLUGIN"/agents/feature-builder*.md; do
+  if has_phrase "$f" "run it once BEFORE the change, logged as a \`red\` run, and show that it fails" &&
+    has_phrase "$f" "A check that passes before the change proves nothing: fix the check" &&
+    has_phrase "$f" "\"no red run: <why>\"" &&
+    has_phrase "$f" "Run the new check alone, or the quiet verify command for it, where it can be run on its own" &&
+    has_phrase "$f" "a criterion that existing behaviour is kept" &&
+    has_phrase "$f" "[; no red run: <why>]"; then
+    ok "$(basename "$f") runs every new check red before the change"
+  else
+    no "$(basename "$f") runs every new check red before the change"
+  fi
+done
+# 0.8.0: verify-log runs carry a fixed header the orchestrator greps on DONE.
+for f in "$PLUGIN"/agents/feature-builder*.md; do
+  if grep -qF '### crew-verify:' "$f" &&
+    has_phrase "$f" "\`### crew-verify: <run> @ <commit>[ dirty] :: <command>\`" &&
+    has_phrase "$f" "\`<run>\` is one of \`baseline\`, \`red\`, \`post-change\`" &&
+    has_phrase "$f" "never nest \`\$(git ...)\`"; then
+    ok "$(basename "$f") writes each verify-log run under a ### crew-verify: header"
+  else
+    no "$(basename "$f") writes each verify-log run under a ### crew-verify: header"
+  fi
+done
+DE="${FB#*"**DONE**: label it"}"; DE="${DE%%"**NEEDS-ANSWER**"*}"
+if grep -qF '### crew-verify:' "$O2" &&
+  case "$DE" in *"with or without the advisor"*"grep '^### crew-verify:' <log> | tail -n 40"*"a header shows a run happened, not that it passed"*"Log missing, or no headers in it: not a failure"*"post-change"*"a \`timeout\` prefix"*"a quiet command's header does not count"*"Failed or unverified DONE"*"If none of these sends it to the ladder"*) true ;; *) false ;; esac; then
+  ok "full policy: every DONE greps the verify log's ### crew-verify: headers, missing log is only reported"
+else
+  no "full policy: every DONE greps the verify log's ### crew-verify: headers, missing log is only reported"
+fi
+if case "$DE" in *"grep -c '^### crew-verify:' <log>; git rev-parse --short <branch>"*"roster item"*"On a later DONE naming the same log"*"if the head moved, only headers after the noted count belong to this round"*"if it did not, or there is no note (e.g. after a compaction; say so), all headers count"*) true ;; *) false ;; esac; then
+  ok "full policy: a later DONE judges only headers after the noted count when the branch head moved"
+else
+  no "full policy: a later DONE judges only headers after the noted count when the branch head moved"
+fi
+if case "$DE" in *"say the log is missing or has no run headers"*"Dispatch any feature queued behind it"*"unless the advisor verdict asks for changes"*"ask the user, naming what is queued"*) true ;; *) false ;; esac &&
+  case "$DG" in *"its brief gets its own scan round then, reading that branch"*) true ;; *) false ;; esac; then
+  ok "full policy: queued features are dispatched only on a clean DONE, with their own scan round"
+else
+  no "full policy: queued features are dispatched only on a clean DONE, with their own scan round"
+fi
+if has_phrase "$C2" "(queued / running / waiting on you / under review / escalated / done / failed)"; then
+  ok "core: roster status list starts with queued, as in the full policy"
+else
+  no "core: roster status list starts with queued, as in the full policy"
+fi
 
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

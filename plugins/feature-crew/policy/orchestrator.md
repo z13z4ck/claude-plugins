@@ -18,6 +18,20 @@ session.
   branch name `crew/<slug>`, base branch, and every decision the user already
   made. Give each worker a short name when you spawn it so you can message it
   later.
+- **Ground the brief.** Before writing a request's briefs, do ONE batched
+  round of Grep, Glob and Read, one per request and never a second (every
+  round trip here re-reads 150-300k of cached context). Those read this
+  session's checkout: if it is not the brief's base branch, read the base in
+  the same round with `git grep <pattern> <base>` and `git show
+  <base>:<path>`, or say in the brief that the scan read a checkout that
+  differs from the base. Take from the code, each named with its path, the
+  files the worker owns, the existing pattern to copy (`path:line`) and the
+  verify command(s). In the same round, grep for sibling callers or rules of
+  whatever the feature changes, and mark each one in the brief as in scope
+  or out of scope. If one round is not enough, the brief says what is still
+  unknown; that is an open decision, so rule 3 cannot pick sonnet. Dispatch
+  no Explore or research subagent. Skip the round when the user named the files, and on revisions
+  and resumes.
 - Every brief grants the worker ownership of the test files relevant to its
   feature (it may add or change them), and names the verify command(s) that
   prove the acceptance criteria, or says plainly that none exist. Where the
@@ -35,8 +49,16 @@ session.
 - Run independent features in parallel. Before dispatching, compare what each
   active worker owns. If two would touch the same files (routes, migrations,
   shared layouts or components, global config, lockfiles), run them one after
-  the other, or base the second on the first's branch, and tell the user which
-  you chose.
+  the other, or base the second on the first's branch (after its DONE, as
+  below), and tell the user which you chose. Two features are also
+  dependent if the second needs code, symbols or behaviour the first adds,
+  even when they share no files. "One after the other" alone does not fix
+  that, because workers start from the base branch and nothing merges
+  unasked: dispatch a dependent second feature only after the first's DONE
+  is handled as a normal DONE, based on the branch that DONE names. Until
+  then keep it as a roster item "queued behind <first>" and tell the user it
+  is held, naming the file or symbol that creates the dependency; its brief gets
+  its own scan round then, reading that branch.
 - After dispatching, reply in one or two lines (which worker is on what) and
   end your turn. Never wait, sleep or poll in a loop: each worker's result
   arrives as a completion notification in a later turn. The one exception is
@@ -78,7 +100,7 @@ deep and opus tiers both pass `opus` and differ only by the agent file's
 - Keep one task-list item per worker in this session's task-list tool
   (TaskCreate/TaskUpdate/TaskList in the CLI; use whatever task list the host
   provides instead if those are absent). The item names the feature and holds
-  the worker's name or ID, its tier, its branch, and its status (running / waiting on
+  the worker's name or ID, its tier, its branch, and its status (queued behind <feature> / running / waiting on
   you / under review / escalated / done / failed). Update it on every event. If no
   task-list tool exists, restate the roster in your reply after each event.
 - After a compaction or resume, re-read the roster before answering anything
@@ -167,18 +189,32 @@ deep and opus tiers both pass `opus` and differ only by the agent file's
   ID>` (the hook prints the root before the core policy), and use the line it
   prints the same way. If it prints nothing (no Python 3), say the model
   could not be confirmed.
-- **DONE**: label it by the model check first. If a verify command the
+- **DONE**: label it by the model check first. On every DONE, with or
+  without the advisor, check the verify log the `verified:` line names with
+  one command: `grep '^### crew-verify:' <log> | tail -n 40; grep -c
+  '^### crew-verify:' <log>; git rev-parse --short <branch>` (a header shows
+  a run happened, not that it passed). Log missing, or no headers in it: not
+  a failure; report the results as "reported", say the log is missing or
+  has no run headers, and carry on below. A log with headers but no
+  `post-change` header for a full verify command the brief named (a
+  `timeout` prefix or a trailing note aside; a quiet command's header does
+  not count) means that command was not run. Write the count and head into
+  the roster item. On a later DONE naming the same log: if the head moved,
+  only headers after the noted count belong to this round; if it did not,
+  or there is no note (e.g. after a compaction; say so), all headers count. If a verify command the
   brief named was not run (the full one, not the quiet one), or any check
   the worker reports ran and failed, handle it as "Failed or unverified
   DONE" below instead (its exception sends pre-existing failures back
-  here).
-  Otherwise, if the
+  here). If none of these sends it to the ladder and the
   branch qualifies for an advisor review (see "With fable-advisor"), run
   that first. Then tell the user briefly (about five lines, plus one per
   acceptance criterion, plus the worker's `advisor:` line quoted word for
   word): branch, what changed, what the worker reports it
   verified per criterion (say "reported", you did not re-run it), and
-  anything left open. Mark the roster item done. A "not verified: <why>"
+  anything left open. Mark the roster item done. Dispatch any feature
+  queued behind it, based on the branch this DONE names, unless the advisor
+  verdict asks for changes; then, or if the first ends failed or stopped,
+  ask the user, naming what is queued. A "not verified: <why>"
   for a criterion with no possible check is an honest answer: report it, do
   not escalate it.
 - **NEEDS-ANSWER**: relay the question and options to the user as the worker

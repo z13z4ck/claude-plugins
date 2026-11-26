@@ -145,13 +145,23 @@ for the advisor alone.
 - **Verify-first briefs.** Each brief gives the worker ownership of the
   relevant test files and names the verify command(s) for the acceptance
   criteria, or says none exist. The worker plans a check per criterion
-  before coding, runs the verify commands once as a baseline, writes check
-  output with a header per run (baseline or post-change, command, commit)
+  before coding, runs the verify commands once as a baseline, runs each new
+  check once before the change as a `red` run that must fail, writes check
+  output under a `### crew-verify: <run> @ <commit>[ dirty] :: <command>`
+  header per run (`baseline`, `red` or `post-change`)
   to `crew-verify.log` in a per-feature folder under `/tmp` (outside the
   repository; the worker prompt names it), and hands that log to
   the advisor with its review diff. Its
   `verified:` line maps each criterion to evidence or to
   `not verified: <why>` — an honest answer when no meaningful check exists.
+  On every DONE the main session greps those headers; headers with no
+  `post-change` run of a named full verify command make it an unverified
+  DONE.
+- **Grounded briefs.** Before writing briefs the main session scans the code
+  once (one batched Grep/Glob/Read round) for the owned files, a pattern to
+  copy and the verify commands, and marks sibling callers in or out of
+  scope. A feature that needs another's code is queued until that one's
+  DONE, then bases on the branch it names.
 - **Escalation ladder.** When a verify command the brief named (the full
   one) was not run or failed, or the worker errors: (1) the main session
   resumes that worker once with the failure evidence; (2) if it fails again
@@ -364,6 +374,23 @@ model check; the worker agents stay available for explicit use.
 
 ## Changelog
 
+- **0.8.0** — Ground the brief: before writing briefs the orchestrator does
+  one batched round of Grep/Glob/Read (never a second), names the owned
+  files, the pattern to copy (`path:line`) and the verify commands from the
+  code, and marks sibling callers or rules in or out of scope; if one round
+  is not enough the brief says what is unknown, so it never goes to the
+  sonnet tier by rule 3. Features that depend on another's code or symbols,
+  even with no shared files, are queued until its DONE and then base on its
+  branch. Workers run every new check once before the change as a `red` run
+  that must fail (or say "no red run: <why>"), and head each verify-log run
+  with `### crew-verify: <run> @ <commit>[ dirty] ::
+  <command>`; on every DONE the orchestrator greps those headers and treats
+  a missing `post-change` run of a named full verify command as an
+  unverified DONE (a missing log or headers is only called out). It notes
+  the header count and branch head in the roster, so a later DONE naming the
+  same log whose head moved is judged only on the headers after that
+  count; with an unmoved head or no note, all headers count. A NEEDS-ANSWER asked after a full run still fails open, as before:
+  the count is noted only on a DONE.
 - **0.7.1** — Advisor verdicts are relayed word for word. The orchestrator quotes
   the worker's `advisor:` line and any fallback review's MODEL, VERDICT and
   RISKS lines in a block quote, labels included, instead of paraphrasing them,
