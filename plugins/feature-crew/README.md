@@ -160,7 +160,8 @@ for the advisor alone.
 - **Grounded briefs.** Before writing briefs the main session scans the code
   once (one batched Grep/Glob/Read round) for the owned files, a pattern to
   copy and the verify commands, and marks sibling callers in or out of
-  scope. A feature that needs another's code bases on that one's branch.
+  scope. A feature that needs another's code is queued until that one's
+  DONE, then bases on the branch it names.
 - **Escalation ladder.** When a verify command the brief named (the full
   one) was not run or failed, or the worker errors: (1) the main session
   resumes that worker once with the failure evidence; (2) if it fails again
@@ -377,11 +378,12 @@ model check; the worker agents stay available for explicit use.
   one batched round of Grep/Glob/Read (never a second), names the owned
   files, the pattern to copy (`path:line`) and the verify commands from the
   code, and marks sibling callers or rules in or out of scope; if one round
-  is not enough the brief says what is unknown and never goes to the
-  sonnet tier. Features that depend on another's code or symbols, even with
-  no shared files, wait for its DONE and base on its branch. Workers run
-  every new check once before the change as a `red` run that must fail (or say "no red run: <why>"), and
-  head each verify-log run with `### crew-verify: <run> @ <commit>[ dirty] ::
+  is not enough the brief says what is unknown, so it never goes to the
+  sonnet tier by rule 3. Features that depend on another's code or symbols,
+  even with no shared files, are queued until its DONE and then base on its
+  branch. Workers run every new check once before the change as a `red` run
+  that must fail (or say "no red run: <why>"), and head each verify-log run
+  with `### crew-verify: <run> @ <commit>[ dirty] ::
   <command>`; on every DONE the orchestrator greps those headers and treats
   a missing `post-change` run of a named full verify command as an
   unverified DONE (a missing log or headers is only called out).

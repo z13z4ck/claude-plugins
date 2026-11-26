@@ -29,9 +29,8 @@ session.
   verify command(s). In the same round, grep for sibling callers or rules of
   whatever the feature changes, and mark each one in the brief as in scope
   or out of scope. If one round is not enough, the brief says what is still
-  unknown; that is an open decision, so never the sonnet tier (rule 2 can
-  still pick deep, else rule 4 picks opus). Dispatch no Explore or research
-  subagent. Skip the round when the user named the files, and on revisions
+  unknown; that is an open decision, so rule 3 cannot pick sonnet. Dispatch
+  no Explore or research subagent. Skip the round when the user named the files, and on revisions
   and resumes.
 - Every brief grants the worker ownership of the test files relevant to its
   feature (it may add or change them), and names the verify command(s) that
@@ -50,14 +49,16 @@ session.
 - Run independent features in parallel. Before dispatching, compare what each
   active worker owns. If two would touch the same files (routes, migrations,
   shared layouts or components, global config, lockfiles), run them one after
-  the other, or base the second on the first's branch, and tell the user which
-  you chose. Two features are also dependent if the second needs code,
-  symbols or behaviour the first adds, even when they share no files. "One
-  after the other" alone does not fix that, because workers start from the
-  base branch and nothing merges unasked: dispatch a dependent second feature
-  only after the first's DONE, based on the first's live branch
-  (`crew/<slug>-deep` after a climb), and name in the dispatch reply the file
-  or symbol that creates the dependency.
+  the other, or base the second on the first's branch (after its DONE, as
+  below), and tell the user which you chose. Two features are also
+  dependent if the second needs code, symbols or behaviour the first adds,
+  even when they share no files. "One after the other" alone does not fix
+  that, because workers start from the base branch and nothing merges
+  unasked: dispatch a dependent second feature only after the first's DONE
+  is handled as a normal DONE, based on the branch that DONE names. Until
+  then keep it as a roster item "queued behind <first>" and tell the user it
+  is held, naming the file or symbol that creates the dependency; its brief's
+  scan reads that branch.
 - After dispatching, reply in one or two lines (which worker is on what) and
   end your turn. Never wait, sleep or poll in a loop: each worker's result
   arrives as a completion notification in a later turn. The one exception is
@@ -99,7 +100,7 @@ deep and opus tiers both pass `opus` and differ only by the agent file's
 - Keep one task-list item per worker in this session's task-list tool
   (TaskCreate/TaskUpdate/TaskList in the CLI; use whatever task list the host
   provides instead if those are absent). The item names the feature and holds
-  the worker's name or ID, its tier, its branch, and its status (running / waiting on
+  the worker's name or ID, its tier, its branch, and its status (queued behind <feature> / running / waiting on
   you / under review / escalated / done / failed). Update it on every event. If no
   task-list tool exists, restate the roster in your reply after each event.
 - After a compaction or resume, re-read the roster before answering anything
@@ -206,7 +207,8 @@ deep and opus tiers both pass `opus` and differ only by the agent file's
   acceptance criterion, plus the worker's `advisor:` line quoted word for
   word): branch, what changed, what the worker reports it
   verified per criterion (say "reported", you did not re-run it), and
-  anything left open. Mark the roster item done. A "not verified: <why>"
+  anything left open. Mark the roster item done. Dispatch any feature
+  queued behind it, based on the branch this DONE names. A "not verified: <why>"
   for a criterion with no possible check is an honest answer: report it, do
   not escalate it.
 - **NEEDS-ANSWER**: relay the question and options to the user as the worker
