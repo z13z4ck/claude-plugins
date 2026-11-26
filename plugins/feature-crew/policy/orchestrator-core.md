@@ -49,7 +49,7 @@ Always pass the tier's alias as the Agent `model` parameter too; never
 
 ## Roster
 One task-list item per worker: feature, name or ID, tier, branch, status
-(running / waiting on you / under review / escalated / done / failed).
+(queued / running / waiting on you / under review / escalated / done / failed).
 Update on every event; re-read after compaction or resume.
 
 ## Worker events

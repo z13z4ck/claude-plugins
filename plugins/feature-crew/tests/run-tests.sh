@@ -1660,6 +1660,11 @@ if case "$DE" in *"grep -c '^### crew-verify:' <log>; git rev-parse --short <bra
 else
   no "full policy: a later DONE judges only headers after the noted count when the branch head moved"
 fi
+if has_phrase "$C2" "(queued / running / waiting on you / under review / escalated / done / failed)"; then
+  ok "core: roster status list starts with queued, as in the full policy"
+else
+  no "core: roster status list starts with queued, as in the full policy"
+fi
 
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
