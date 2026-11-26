@@ -191,13 +191,18 @@ deep and opus tiers both pass `opus` and differ only by the agent file's
   could not be confirmed.
 - **DONE**: label it by the model check first. On every DONE, with or
   without the advisor, check the verify log the `verified:` line names with
-  one command: `grep '^### crew-verify:' <log> | tail -n 40` (a header shows
+  one command: `grep '^### crew-verify:' <log> | tail -n 40; grep -c
+  '^### crew-verify:' <log>; git rev-parse --short <branch>` (a header shows
   a run happened, not that it passed). Log missing, or no headers in it: not
   a failure; report the results as "reported", say the log is missing or
   has no run headers, and carry on below. A log with headers but no
-  `post-change` header for a full verify command the brief named (a `timeout` prefix or a
-  trailing note aside; a quiet command's header does not count) means that
-  command was not run. If a verify command the
+  `post-change` header for a full verify command the brief named (a
+  `timeout` prefix or a trailing note aside; a quiet command's header does
+  not count) means that command was not run. Write the count and head into
+  the worker's roster item. On a later DONE from that worker: if the head
+  moved, only headers after the noted count belong to this round; if it did
+  not, the earlier check stands; with no note (e.g. after a compaction),
+  count all headers and say so. If a verify command the
   brief named was not run (the full one, not the quiet one), or any check
   the worker reports ran and failed, handle it as "Failed or unverified
   DONE" below instead (its exception sends pre-existing failures back

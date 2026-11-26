@@ -386,7 +386,11 @@ model check; the worker agents stay available for explicit use.
   with `### crew-verify: <run> @ <commit>[ dirty] ::
   <command>`; on every DONE the orchestrator greps those headers and treats
   a missing `post-change` run of a named full verify command as an
-  unverified DONE (a missing log or headers is only called out).
+  unverified DONE (a missing log or headers is only called out). It notes
+  the header count and branch head in the roster, so a later DONE from the
+  same worker whose head moved is judged only on the headers after that
+  count. A NEEDS-ANSWER asked after a full run still fails open, as before:
+  if the head does not move, that earlier run stands.
 - **0.7.1** — Advisor verdicts are relayed word for word. The orchestrator quotes
   the worker's `advisor:` line and any fallback review's MODEL, VERDICT and
   RISKS lines in a block quote, labels included, instead of paraphrasing them,

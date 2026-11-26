@@ -1655,6 +1655,11 @@ if grep -qF '### crew-verify:' "$O2" &&
 else
   no "full policy: every DONE greps the verify log's ### crew-verify: headers, missing log is only reported"
 fi
+if case "$DE" in *"grep -c '^### crew-verify:' <log>; git rev-parse --short <branch>"*"roster item"*"if the head moved, only headers after the noted count belong to this round"*"if it did not, the earlier check stands"*"count all headers and say so"*) true ;; *) false ;; esac; then
+  ok "full policy: a later DONE judges only headers after the noted count when the branch head moved"
+else
+  no "full policy: a later DONE judges only headers after the noted count when the branch head moved"
+fi
 
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
