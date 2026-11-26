@@ -188,18 +188,19 @@ deep and opus tiers both pass `opus` and differ only by the agent file's
   ID>` (the hook prints the root before the core policy), and use the line it
   prints the same way. If it prints nothing (no Python 3), say the model
   could not be confirmed.
-- **DONE**: label it by the model check first. If a verify command the
+- **DONE**: label it by the model check first. On every DONE, with or
+  without the advisor, check the verify log the `verified:` line names with
+  one command: `grep '^### crew-verify:' <log> | tail -n 40` (a header shows
+  a run happened, not that it passed). Log missing, or no headers in it: not
+  a failure; report the results as "reported", say the log has no run
+  headers, and carry on below. A log with headers but no `post-change`
+  header for a full verify command the brief named (a `timeout` prefix or a
+  trailing note aside; a quiet command's header does not count) means that
+  command was not run. If a verify command the
   brief named was not run (the full one, not the quiet one), or any check
   the worker reports ran and failed, handle it as "Failed or unverified
   DONE" below instead (its exception sends pre-existing failures back
-  here).
-  On every DONE, with or without the advisor, check the verify log the
-  `verified:` line names with one command: `grep '^### crew-verify:' <log>
-  | tail`. If it has headers but no `post-change` header for a full verify
-  command the brief named, handle it as "Failed or unverified DONE". Log
-  missing, or no headers in it: not a failure; report the results as
-  "reported" and say the log could not confirm them.
-  Otherwise, if the
+  here). If none of these sends it to the ladder and the
   branch qualifies for an advisor review (see "With fable-advisor"), run
   that first. Then tell the user briefly (about five lines, plus one per
   acceptance criterion, plus the worker's `advisor:` line quoted word for

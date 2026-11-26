@@ -1648,7 +1648,7 @@ for f in "$PLUGIN"/agents/feature-builder*.md; do
 done
 DE="${FB#*"**DONE**: label it"}"; DE="${DE%%"**NEEDS-ANSWER**"*}"
 if grep -qF '### crew-verify:' "$O2" &&
-  case "$DE" in *"grep '^### crew-verify:'"*"post-change"*"Failed or unverified DONE"*"Log missing, or no headers in it"*"reported"*) true ;; *) false ;; esac; then
+  case "$DE" in *"with or without the advisor"*"grep '^### crew-verify:' <log> | tail -n 40"*"a header shows a run happened, not that it passed"*"Log missing, or no headers in it: not a failure"*"post-change"*"a \`timeout\` prefix"*"a quiet command's header does not count"*"Failed or unverified DONE"*"If none of these sends it to the ladder"*) true ;; *) false ;; esac; then
   ok "full policy: every DONE greps the verify log's ### crew-verify: headers, missing log is only reported"
 else
   no "full policy: every DONE greps the verify log's ### crew-verify: headers, missing log is only reported"
