@@ -189,6 +189,12 @@ deep and opus tiers both pass `opus` and differ only by the agent file's
   the worker reports ran and failed, handle it as "Failed or unverified
   DONE" below instead (its exception sends pre-existing failures back
   here).
+  On every DONE, with or without the advisor, check the verify log the
+  `verified:` line names with one command: `grep '^### crew-verify:' <log>
+  | tail`. If it has headers but no `post-change` header for a full verify
+  command the brief named, handle it as "Failed or unverified DONE". Log
+  missing, or no headers in it: not a failure; report the results as
+  "reported" and say the log could not confirm them.
   Otherwise, if the
   branch qualifies for an advisor review (see "With fable-advisor"), run
   that first. Then tell the user briefly (about five lines, plus one per

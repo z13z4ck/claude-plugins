@@ -100,8 +100,9 @@ Work in this order:
    shell variable or `cd`), then append each check's output to
    `/tmp/crew/<slug>/crew-verify.log` as plain commands (e.g.
    `<command> >> /tmp/crew/<slug>/crew-verify.log 2>&1`). Before
-   each check, append a header line naming the run (`baseline` or
-   `post-change`), the command, and the commit you are on plus `dirty` if
+   each check, append one header line that starts with exactly
+   `### crew-verify: <run> @ <commit>[ dirty] :: <command>`, where `<run>`
+   is one of `baseline`, `red`, `post-change`, and ` dirty` is there only if
    you have uncommitted changes. Get the commit
    with `git -C <worktree> rev-parse --short HEAD` as its own command, then
    write the header with the literal value; never nest `$(git ...)`. Judge

@@ -1631,6 +1631,24 @@ for f in "$PLUGIN"/agents/feature-builder*.md; do
     no "$(basename "$f") runs every new check red before the change"
   fi
 done
+# 0.8.0: verify-log runs carry a fixed header the orchestrator greps on DONE.
+for f in "$PLUGIN"/agents/feature-builder*.md; do
+  if grep -qF '### crew-verify:' "$f" &&
+    has_phrase "$f" "\`### crew-verify: <run> @ <commit>[ dirty] :: <command>\`" &&
+    has_phrase "$f" "\`<run>\` is one of \`baseline\`, \`red\`, \`post-change\`" &&
+    has_phrase "$f" "never nest \`\$(git ...)\`"; then
+    ok "$(basename "$f") writes each verify-log run under a ### crew-verify: header"
+  else
+    no "$(basename "$f") writes each verify-log run under a ### crew-verify: header"
+  fi
+done
+DE="${FB#*"**DONE**: label it"}"; DE="${DE%%"**NEEDS-ANSWER**"*}"
+if grep -qF '### crew-verify:' "$O2" &&
+  case "$DE" in *"grep '^### crew-verify:'"*"post-change"*"Failed or unverified DONE"*"Log missing, or no headers in it"*"reported"*) true ;; *) false ;; esac; then
+  ok "full policy: every DONE greps the verify log's ### crew-verify: headers, missing log is only reported"
+else
+  no "full policy: every DONE greps the verify log's ### crew-verify: headers, missing log is only reported"
+fi
 
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
