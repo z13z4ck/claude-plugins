@@ -32,9 +32,9 @@ and the consultation is enforced rather than left to judgment.
 | `/fable-advisor:claude-md [install\|remove\|status]` | Show, (re)install or remove the advisor-policy block in your user-level CLAUDE.md. Never run by the model on its own. |
 | `/fable-advisor:health` | Verify Fable actually answers as itself and report which Fable version did; detects both failed dispatches and silent substitution, and reports whether the Opus fallback works. |
 
-Effort is set in the agent's frontmatter because the Agent tool has no
-per-invocation effort override (unlike `model`) — changing it means editing
-`agents/advisor.md`. The default is `high`. It was `xhigh` through 1.6.x,
+Effort is set in the agent's frontmatter (`agents/advisor.md`); the default
+is `high`. Since 1.12.0 a Fable session raises it per call (see
+[When your session already runs on Fable](#when-your-session-already-runs-on-fable)). It was `xhigh` through 1.6.x,
 when consultations were rare and opt-in; the enforcement hooks made them
 routine — one or two per substantive turn — and at that cadence the
 per-call cost is what matters, so 1.7.0 moved the default down one tier.
@@ -211,9 +211,18 @@ session is itself on Fable, the advisor is the same model — what you get
 is a fresh-context, read-only, file-grounded review with none of the
 session's accumulated assumptions, which Anthropic's Fable guidance rates
 above self-critique. That is still worth it before large plans; just don't
-expect a capability jump. And if your session runs at `xhigh`, note that the
-default advisor is the same model at *lower* effort — a cheaper look, not a
-deeper one. Set `effort: xhigh` in `agents/advisor.md` if you want parity.
+expect a capability jump.
+
+So the advisor is never a shallower look than the session, 1.12.0's
+PreToolUse hook gives a Fable session's advisor dispatches one effort level
+above the session's own, never below the frontmatter `high`: a session at
+`high` consults at `xhigh`, one at `xhigh` or `max` consults at `max`. It
+reads the model and effort the session last actually ran with from its
+transcript, so `/model` and `/effort` changes count; if either is unknown it
+changes nothing. The Opus retry, health checks and workers are left alone, and
+the hook sets no permission decision. Each raise is logged as
+`event=advisor-effort` in `events.log`. A `max` consultation is slower; to cap
+at parity instead, edit `advisor_effort` in `bin/advisor_hooks.py`.
 
 ## Fallback and substitution detection
 

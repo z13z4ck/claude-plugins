@@ -1468,5 +1468,36 @@ grep -q "event=stop-hold" "$FABLE_ADVISOR_HOME/events.log" && ok "events.log rec
 grep -q "event=plan-gate-deny" "$FABLE_ADVISOR_HOME/events.log" && ok "events.log records denials" || no "events.log missing denial"
 
 # =============================================================================
+section "pre-agent (main session): a Fable session gets the advisor one effort level up"
+t_run() { printf '{"type":"assistant","message":{"model":"%s","role":"assistant","content":[{"type":"text","text":"hi"}]}}\n{"type":"api-request-blob","message":{"role":"system","output_config":{"effort":"%s"}}}\n' "$1" "$2" >>"$T"; }
+ADV_IN='"tool_name":"Agent","tool_input":{"subagent_type":"fable-advisor:advisor","model":"fable","prompt":"review","description":"r"}'
+eff_of() { jget "$1" hookSpecificOutput.updatedInput.effort; }
+
+new_transcript fx1; t_run claude-fable-5-1 xhigh
+run_hook pre-agent "$ADV_IN"
+[ "$(eff_of "$HOOK_OUT")" = "max" ] && ok "Fable session at xhigh: advisor runs at max" || no "xhigh not bumped to max" "$HOOK_OUT"
+[ "$(jget "$HOOK_OUT" hookSpecificOutput.updatedInput.prompt)" = "review" ] && [ -z "$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecision)" ] \
+  && ok "updatedInput keeps the call's fields and sets no permission decision" || no "updatedInput shape wrong" "$HOOK_OUT"
+grep -q "event=advisor-effort model=claude-fable-5-1 session=xhigh to=max" "$FABLE_ADVISOR_HOME/events.log" \
+  && ok "events.log records the effort bump" || no "effort bump not logged"
+t_run claude-fable-5-1 high; run_hook pre-agent "$ADV_IN"
+[ "$(eff_of "$HOOK_OUT")" = "xhigh" ] && ok "newest effort wins: high -> xhigh" || no "high not bumped to xhigh" "$HOOK_OUT"
+t_run claude-fable-5-1 max; run_hook pre-agent "$ADV_IN"
+[ "$(eff_of "$HOOK_OUT")" = "max" ] && ok "session at max: advisor stays at max" || no "max misbehaved" "$HOOK_OUT"
+t_run claude-fable-5-1 low; run_hook pre-agent "$ADV_IN"
+[ -z "$HOOK_OUT" ] && ok "session at low: frontmatter high is kept (never a downgrade)" || no "low session changed effort" "$HOOK_OUT"
+t_run claude-fable-5-1 xhigh
+run_hook pre-agent '"tool_name":"Agent","tool_input":{"subagent_type":"fable-advisor:advisor","model":"opus","prompt":"review"}'
+[ -z "$HOOK_OUT" ] && ok "the opus retry is left alone" || no "opus retry changed" "$HOOK_OUT"
+run_hook pre-agent '"tool_name":"Agent","tool_input":{"subagent_type":"fable-advisor:advisor","model":"fable","prompt":"Health check. Reply ADVISOR OK."}'
+[ -z "$HOOK_OUT" ] && ok "health checks are left alone" || no "health check changed" "$HOOK_OUT"
+run_hook pre-agent '"tool_name":"Agent","tool_input":{"subagent_type":"Explore","prompt":"find"}'
+[ -z "$HOOK_OUT" ] && ok "other subagent types are left alone" || no "Explore changed" "$HOOK_OUT"
+t_run claude-opus-5-5 xhigh; run_hook pre-agent "$ADV_IN"
+[ -z "$HOOK_OUT" ] && ok "after a switch to Opus: no change" || no "non-Fable session changed effort" "$HOOK_OUT"
+new_transcript fx2; t_prompt "hi"; run_hook pre-agent "$ADV_IN"
+[ "$HOOK_RC" -eq 0 ] && [ -z "$HOOK_OUT" ] && ok "unknown model/effort: fails open" || no "unknown effort misbehaved" "$HOOK_OUT"
+
+# =============================================================================
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -1490,6 +1490,55 @@ def _truthy(v):
     return False
 
 
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+_RE_ROW_MODEL = re.compile(r'"model"\s*:\s*"(claude-[^"]+)"')
+_RE_ROW_EFFORT = re.compile(r'"output_config"\s*:\s*\{[^{}]*"effort"\s*:\s*"([a-z]+)"')
+
+
+def session_model_effort(path):
+    """Newest model and effort the main session actually ran with, read from its
+    transcript (assistant rows carry the model, api-request-blob rows the
+    effort). Either is None when unknown; the row format is undocumented."""
+    model = effort = None
+    try:
+        with open(path, "r", errors="replace") as f:
+            for line in f:
+                if '"model"' in line:
+                    m = _RE_ROW_MODEL.search(line)
+                    if m:
+                        model = m.group(1)
+                if '"output_config"' in line:
+                    m = _RE_ROW_EFFORT.search(line)
+                    if m and m.group(1) in EFFORTS:
+                        effort = m.group(1)
+    except (OSError, TypeError):
+        pass
+    return model, effort
+
+
+def advisor_effort(inp, sc):
+    """A Fable session consulting the Fable advisor gets it one effort level
+    above its own, never below the agent's frontmatter `high`. Fails open."""
+    tool_input = inp.get("tool_input")
+    if not isinstance(tool_input, dict) or tool_input.get("subagent_type") != ADVISOR:
+        return
+    if re.match(r"\s*health check\b", str(tool_input.get("prompt") or ""), re.I):
+        return
+    if str(tool_input.get("model") or "fable").lower() != "fable":
+        return  # e.g. the opus retry
+    model, effort = session_model_effort(sc.transcript)
+    if not model or "fable" not in model or effort not in EFFORTS:
+        return
+    target = EFFORTS[max(EFFORTS.index("high"), min(EFFORTS.index(effort) + 1, len(EFFORTS) - 1))]
+    asked = tool_input.get("effort")
+    if target == "high" or (asked in EFFORTS and EFFORTS.index(asked) >= EFFORTS.index(target)):
+        return
+    updated = dict(tool_input, effort=target)
+    # No permissionDecision: "allow" would skip any ask rule the user set for Agent.
+    emit({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": updated}})
+    log("advisor-effort", sc.sid, model=model, session=effort, to=target)
+
+
 def pre_agent(inp):
     """PreToolUse Agent|Task. A background subagent's completion notice is
     routed to the top-level session, never to the worker that started it, so a
@@ -1502,6 +1551,9 @@ def pre_agent(inp):
     if inp.get("tool_name") not in DISPATCH_TOOLS:
         return
     sc = Scope(inp)
+    if sc.kind == "main":
+        advisor_effort(inp, sc)
+        return
     if sc.kind != "worker":
         return
     tool_input = inp.get("tool_input") or {}
