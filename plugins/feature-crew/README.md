@@ -3,7 +3,8 @@
 You talk to one Claude Code session. Ask it for features or revisions; it
 hands each one to a background `feature-builder` subagent working on its own
 git branch in its own worktree, and your conversation stays free. The main
-session keeps a roster, relays any worker's question to you, resumes that
+session keeps a roster (shown as a Worker | Tier | Branch | Status table
+after every worker event and status question), relays any worker's question to you, resumes that
 worker with your answer, and tells you when each one is done.
 
 No commands to learn. Install, enable in a project, and talk normally.
@@ -274,7 +275,7 @@ folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=off` t
 
 - Hook output added to context is capped at 10,000 characters; longer stdout
   is saved to a file and only a 2,000-character preview reaches the model.
-  The full policy is about 18 KB, so the hook prints a compact core
+  The full policy is about 26 KB, so the hook prints a compact core
   (`policy/orchestrator-core.md`: delegation and briefs, tier table and
   rules, roster, one line per worker event, triggers for the rare events,
   the merge rule and the advisor check on DONE) and the absolute path of
@@ -374,6 +375,10 @@ model check; the worker agents stay available for explicit use.
 
 ## Changelog
 
+- **0.8.1** — Roster table: every reply that dispatches, resumes or reports
+  on a worker, and every status answer, ends with a `Worker | Tier | Branch |
+  Status` table listing running, queued, done and failed workers plus the
+  keep-alive, whether or not a task-list tool exists.
 - **0.8.0** — Ground the brief: before writing briefs the orchestrator does
   one batched round of Grep/Glob/Read (never a second), names the owned
   files, the pattern to copy (`path:line`) and the verify commands from the

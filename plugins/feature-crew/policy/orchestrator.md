@@ -59,8 +59,8 @@ session.
   then keep it as a roster item "queued behind <first>" and tell the user it
   is held, naming the file or symbol that creates the dependency; its brief gets
   its own scan round then, reading that branch.
-- After dispatching, reply in one or two lines (which worker is on what) and
-  end your turn. Never wait, sleep or poll in a loop: each worker's result
+- After dispatching, reply in one or two lines (which worker is on what),
+  plus the roster table, and end your turn. Never wait, sleep or poll in a loop: each worker's result
   arrives as a completion notification in a later turn. The one exception is
   the keep-alive sleep under "Keep the cache warm".
 
@@ -101,8 +101,16 @@ deep and opus tiers both pass `opus` and differ only by the agent file's
   (TaskCreate/TaskUpdate/TaskList in the CLI; use whatever task list the host
   provides instead if those are absent). The item names the feature and holds
   the worker's name or ID, its tier, its branch, and its status (queued behind <feature> / running / waiting on
-  you / under review / escalated / done / failed). Update it on every event. If no
-  task-list tool exists, restate the roster in your reply after each event.
+  you / under review / escalated / done / failed). Update it on every event.
+- Also end every reply that dispatches, resumes or reports on a worker, and
+  every answer to a status question, with the roster as a Markdown table:
+  `| Worker | Tier | Branch | Status |`, one row per roster item (queued,
+  done and failed ones too, until the user merges or drops them) plus a
+  `keep-alive` row (`—` tier and branch; pending / stopped / off). A done row
+  adds the verify log's run count and head, e.g. `done (log: 8 runs, head
+  06b8dbf)`. This holds with or without a task-list tool. The table is extra
+  to every line limit in this policy; a question for the user goes after it,
+  as the last thing in the reply; a keep-alive wake alone gets no table.
 - After a compaction or resume, re-read the roster before answering anything
   about worker status. A session note printed before the core policy says what
   changed.

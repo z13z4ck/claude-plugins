@@ -85,6 +85,7 @@ DEGRADED". Hook table, configuration and the auto-written CLAUDE.md block:
 Talk to one session; it hands each feature or revision to a background
 `feature-builder` worker on its own `crew/<slug>` branch in an isolated
 worktree, and your conversation stays free. The main session keeps a roster,
+shown as a Worker | Tier | Branch | Status table after every worker event,
 relays a worker's `NEEDS-ANSWER` question to you, resumes that same worker
 with your answer, and reports each `DONE` with branch, changes, what was
 verified per acceptance criterion and the advisor's verdict. With
@@ -125,7 +126,7 @@ prompt cache warm while workers run and for about 2 hours after the last
 activity; it stays off in unattended `claude -p` runs, and
 `FEATURE_CREW_KEEPALIVE=off` turns it off. A short rules refresher on every
 10th prompt replaces most full-policy re-reads (`FEATURE_CREW_REFRESH=off`).
-Use feature-crew 0.7.1 with fable-advisor 1.11.2 or later.
+Use feature-crew 0.8.1 with fable-advisor 1.11.2 or later.
 Limits and worktree housekeeping:
 [plugins/feature-crew](plugins/feature-crew/README.md).
 

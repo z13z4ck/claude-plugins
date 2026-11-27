@@ -50,7 +50,9 @@ Always pass the tier's alias as the Agent `model` parameter too; never
 ## Roster
 One task-list item per worker: feature, name or ID, tier, branch, status
 (queued / running / waiting on you / under review / escalated / done / failed).
-Update on every event; re-read after compaction or resume.
+Update on every event; re-read after compaction or resume. End each
+dispatch, resume, report and status reply with a Worker|Tier|Branch|Status
+table (beyond line limits; questions last).
 
 ## Worker events
 - The `[feature-crew] worker <name> ...` model-check line with each report
@@ -78,7 +80,7 @@ Update on every event; re-read after compaction or resume.
 ## Review and merge
 Never merge crew branches, push, or delete branches unless the user asks.
 
-## With fable-advisor (when `fable-advisor:advisor` is available)
+## With fable-advisor installed
 On DONE, count `git diff --name-only <base>...<branch> | wc -l` against the
 original feature's base. Four or more files: accept only `advisor: reviewed — `
 with a Fable MODEL and a verdict (negatives listed as fixed); else run a
