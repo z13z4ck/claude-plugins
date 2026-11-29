@@ -1678,10 +1678,22 @@ if grep -qF '### crew-verify:' "$O2" &&
 else
   no "full policy: every DONE greps the verify log's ### crew-verify: headers, missing log is only reported"
 fi
-if case "$DE" in *"grep -c '^### crew-verify:' <log>; git rev-parse --short <branch>"*"roster item"*"On a later DONE naming the same log"*"if the head moved, only headers after the noted count belong to this round"*"if it did not, or there is no note (e.g. after a compaction; say so), all headers count"*) true ;; *) false ;; esac; then
+if case "$DE" in *"grep -c '^### crew-verify:' <log>; git rev-parse --short <branch>; git diff --name-only <base>...<branch> | wc -l"*"it prints the headers, then the header count, the branch head and the changed-file count"*"roster item"*"On a later DONE naming the same log"*"if the head moved, only headers after the noted count belong to this round"*"if it did not, or there is no note (e.g. after a compaction; say so), all headers count"*) true ;; *) false ;; esac; then
   ok "full policy: a later DONE judges only headers after the noted count when the branch head moved"
 else
   no "full policy: a later DONE judges only headers after the noted count when the branch head moved"
+fi
+if has_phrase "$PLUGIN/policy/orchestrator.md" "file count is the last number the DONE command prints" &&
+  ! has_phrase "$PLUGIN/policy/orchestrator.md" "Count \`git diff --name-only <base>...<branch> | wc -l\`"; then
+  ok "full policy: the review check takes the file count from the DONE command, no separate count"
+else
+  no "full policy: the review check takes the file count from the DONE command, no separate count"
+fi
+if has_phrase "$PLUGIN/policy/orchestrator-core.md" "full policy's one DONE command ends with the changed-file count" &&
+  ! has_phrase "$PLUGIN/policy/orchestrator-core.md" "count \`git diff --name-only"; then
+  ok "core policy: DONE file count comes from the one DONE command, no separate count"
+else
+  no "core policy: DONE file count comes from the one DONE command, no separate count"
 fi
 if case "$DE" in *"say the log is missing or has no run headers"*"Dispatch any feature queued behind it"*"unless the advisor verdict asks for changes"*"ask the user, naming what is queued"*) true ;; *) false ;; esac &&
   case "$DG" in *"its brief gets its own scan round then, reading that branch"*) true ;; *) false ;; esac; then

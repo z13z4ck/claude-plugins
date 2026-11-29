@@ -385,6 +385,8 @@ model check; the worker agents stay available for explicit use.
   the verdict.** tells a resumed worker that each flagged behaviour bug gets a
   failing check first. Deliberately left out: an orchestrator-side check for
   stray markdown and a policy rule on CLAUDE.md versus lint configuration.
+  The DONE check is now one command that also prints the changed-file count,
+  so the separate count round trip is gone.
 - **0.8.1** — Roster table: every reply that dispatches, resumes or reports
   on a worker, and every status answer, ends with a `Worker | Tier | Branch |
   Status` table listing running, queued, done and failed workers plus the

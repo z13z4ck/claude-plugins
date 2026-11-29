@@ -200,8 +200,11 @@ deep and opus tiers both pass `opus` and differ only by the agent file's
 - **DONE**: label it by the model check first. On every DONE, with or
   without the advisor, check the verify log the `verified:` line names with
   one command: `grep '^### crew-verify:' <log> | tail -n 40; grep -c
-  '^### crew-verify:' <log>; git rev-parse --short <branch>` (a header shows
-  a run happened, not that it passed). Log missing, or no headers in it: not
+  '^### crew-verify:' <log>; git rev-parse --short <branch>; git diff
+  --name-only <base>...<branch> | wc -l` (it prints the headers, then the
+  header count, the branch head and the changed-file count, with `<base>` as
+  under "Check the worker's review on DONE"; a header shows a run happened,
+  not that it passed). Log missing, or no headers in it: not
   a failure; report the results as "reported", say the log is missing or
   has no run headers, and carry on below. A log with headers but no
   `post-change` header for a full verify command the brief named (a
@@ -362,8 +365,8 @@ worker's consultations never count for this session. You still check each DONE, 
   architectural, data-model, interface or dependency decision the user has
   not already made. Then consult the advisor (or ask the user) before
   dispatching, and put the decision in the brief.
-- **Check the worker's review on DONE.** Count
-  `git diff --name-only <base>...<branch> | wc -l`, with `<branch>` as named
+- **Check the worker's review on DONE.** The
+  file count is the last number the DONE command prints, with `<branch>` as named
   in the DONE block and `<base>` the original feature's base (for a
   `-deep` or `-r<N>` branch too). Read its `advisor:` line, and quote it word
   for word in a block quote (`> `) in the DONE report, never reworded or
