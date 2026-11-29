@@ -1639,7 +1639,7 @@ for f in "$PLUGIN"/agents/feature-builder*.md; do
 done
 # 0.9.0: rules from the talk "All code is slop (except mine)".
 for f in "$PLUGIN"/agents/feature-builder*.md; do
-  if has_phrase "$f" "For a behaviour bug it flags, first add a check that fails, logged as a \`red\` run as step 3 defines, then fix it"; then
+  if has_phrase "$f" "For a behaviour bug it flags, first add a check that fails, logged as a \`red\` run as step 3 defines, then fix it; where no failing check is possible, say \"no red run: <why>\" under \`verified:\`"; then
     ok "$(basename "$f") gives each advisor-flagged behaviour bug a red check before the fix"
   else
     no "$(basename "$f") gives each advisor-flagged behaviour bug a red check before the fix"
@@ -1655,7 +1655,7 @@ for f in "$PLUGIN"/agents/feature-builder*.md; do
     no "$(basename "$f") adds no unasked-for markdown"
   fi
 done
-if has_phrase "$PLUGIN/policy/orchestrator.md" "each bug it flags gets a failing check first"; then
+if has_phrase "$PLUGIN/policy/orchestrator.md" "telling it each behaviour bug gets a failing check first"; then
   ok "full policy: a resumed worker gives each flagged bug a failing check first"
 else
   no "full policy: a resumed worker gives each flagged bug a failing check first"

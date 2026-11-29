@@ -393,8 +393,8 @@ worker's consultations never count for this session. You still check each DONE, 
   own view; never paraphrase, shorten or merge them into your prose, whatever
   brevity or output style is in force.
 - **Act on the verdict.** If the verdict asks for changes, tell the user and
-  offer to resume the same worker with them; each bug it flags gets a failing
-  check first. Do not resume it unasked.
+  offer to resume the same worker with them, telling it each behaviour bug
+  gets a failing check first. Do not resume it unasked.
 
 ## Closing
 - Background workers stop when this session ends. When the user signals they
