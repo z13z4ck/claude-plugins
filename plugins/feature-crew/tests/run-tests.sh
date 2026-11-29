@@ -347,12 +347,12 @@ else
   no "hooks.json registers the UserPromptSubmit model check through bash, no SubagentStop"
 fi
 
-if grep -q '"version": "0.8.1"' "$PLUGIN/.claude-plugin/plugin.json" &&
+if grep -q '"version": "0.9.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'on Fable' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'Fable worker' "$PLUGIN/.claude-plugin/plugin.json"; then
-  ok "plugin.json is 0.8.1 and no longer says workers run on Fable"
+  ok "plugin.json is 0.9.0 and no longer says workers run on Fable"
 else
-  no "plugin.json is 0.8.1 and no longer says workers run on Fable"
+  no "plugin.json is 0.9.0 and no longer says workers run on Fable"
 fi
 
 # 0.6.0: Fable is the advisor only. No worker agent pins it, no dispatch
@@ -1637,6 +1637,29 @@ for f in "$PLUGIN"/agents/feature-builder*.md; do
     no "$(basename "$f") runs every new check red before the change"
   fi
 done
+# 0.9.0: rules from the talk "All code is slop (except mine)".
+for f in "$PLUGIN"/agents/feature-builder*.md; do
+  if has_phrase "$f" "For a behaviour bug it flags, first add a check that fails, logged as a \`red\` run as step 3 defines, then fix it"; then
+    ok "$(basename "$f") gives each advisor-flagged behaviour bug a red check before the fix"
+  else
+    no "$(basename "$f") gives each advisor-flagged behaviour bug a red check before the fix"
+  fi
+  if grep -qxF 'open: <follow-ups, plus every workaround or known-limit shortcut you left in the code (file — limit — proper fix), or none>' "$f"; then
+    ok "$(basename "$f") reports every workaround it left under open:"
+  else
+    no "$(basename "$f") reports every workaround it left under open:"
+  fi
+  if has_phrase "$f" "Add no markdown files, notes or docs your brief does not ask for; explanations go in the DONE report."; then
+    ok "$(basename "$f") adds no unasked-for markdown"
+  else
+    no "$(basename "$f") adds no unasked-for markdown"
+  fi
+done
+if has_phrase "$PLUGIN/policy/orchestrator.md" "each bug it flags gets a failing check first"; then
+  ok "full policy: a resumed worker gives each flagged bug a failing check first"
+else
+  no "full policy: a resumed worker gives each flagged bug a failing check first"
+fi
 # 0.8.0: verify-log runs carry a fixed header the orchestrator greps on DONE.
 for f in "$PLUGIN"/agents/feature-builder*.md; do
   if grep -qF '### crew-verify:' "$f" &&
