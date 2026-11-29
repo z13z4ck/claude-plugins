@@ -375,6 +375,18 @@ model check; the worker agents stay available for explicit use.
 
 ## Changelog
 
+- **0.9.0** — Three worker rules from Lauren Tan's talk "All code is slop
+  (except mine)": a behaviour bug the advisor flags in review first gets a
+  check that fails, logged as a `red` run, before the fix (or "no red run:
+  <why>"); the DONE `open:` line lists every workaround or known-limit
+  shortcut left in the code (file — limit — proper fix), so the orchestrator
+  sees it before the next agent copies it; and workers add no markdown
+  files, notes or docs the brief does not ask for. The full policy's **Act on
+  the verdict.** tells a resumed worker that each flagged behaviour bug gets a
+  failing check first. Deliberately left out: an orchestrator-side check for
+  stray markdown and a policy rule on CLAUDE.md versus lint configuration.
+  The DONE check is now one command that also prints the changed-file count,
+  so the separate count round trip is gone.
 - **0.8.1** — Roster table: every reply that dispatches, resumes or reports
   on a worker, and every status answer, ends with a `Worker | Tier | Branch |
   Status` table listing running, queued, done and failed workers plus the

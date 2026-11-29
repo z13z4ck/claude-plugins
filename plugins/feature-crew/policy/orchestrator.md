@@ -200,14 +200,17 @@ deep and opus tiers both pass `opus` and differ only by the agent file's
 - **DONE**: label it by the model check first. On every DONE, with or
   without the advisor, check the verify log the `verified:` line names with
   one command: `grep '^### crew-verify:' <log> | tail -n 40; grep -c
-  '^### crew-verify:' <log>; git rev-parse --short <branch>` (a header shows
-  a run happened, not that it passed). Log missing, or no headers in it: not
+  '^### crew-verify:' <log>; git rev-parse --short <branch>; git diff
+  --name-only <base>...<branch> | wc -l` (it prints the headers, then the
+  header count, the branch head and the changed-file count, with `<base>` as
+  under "Check the worker's review on DONE"; a header shows a run happened,
+  not that it passed). Log missing, or no headers in it: not
   a failure; report the results as "reported", say the log is missing or
   has no run headers, and carry on below. A log with headers but no
   `post-change` header for a full verify command the brief named (a
   `timeout` prefix or a trailing note aside; a quiet command's header does
-  not count) means that command was not run. Write the count and head into
-  the roster item. On a later DONE naming the same log: if the head moved,
+  not count) means that command was not run. Write the header count and head
+  into the roster item. On a later DONE naming the same log: if the head moved,
   only headers after the noted count belong to this round; if it did not,
   or there is no note (e.g. after a compaction; say so), all headers count. If a verify command the
   brief named was not run (the full one, not the quiet one), or any check
@@ -362,8 +365,8 @@ worker's consultations never count for this session. You still check each DONE, 
   architectural, data-model, interface or dependency decision the user has
   not already made. Then consult the advisor (or ask the user) before
   dispatching, and put the decision in the brief.
-- **Check the worker's review on DONE.** Count
-  `git diff --name-only <base>...<branch> | wc -l`, with `<branch>` as named
+- **Check the worker's review on DONE.** The
+  file count is the last number the DONE command prints, with `<branch>` as named
   in the DONE block and `<base>` the original feature's base (for a
   `-deep` or `-r<N>` branch too). Read its `advisor:` line, and quote it word
   for word in a block quote (`> `) in the DONE report, never reworded or
@@ -393,7 +396,8 @@ worker's consultations never count for this session. You still check each DONE, 
   own view; never paraphrase, shorten or merge them into your prose, whatever
   brevity or output style is in force.
 - **Act on the verdict.** If the verdict asks for changes, tell the user and
-  offer to resume the same worker with them. Do not resume it unasked.
+  offer to resume the same worker with them, telling it each behaviour bug
+  gets a failing check first. Do not resume it unasked.
 
 ## Closing
 - Background workers stop when this session ends. When the user signals they

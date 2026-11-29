@@ -43,6 +43,8 @@ Work in this order:
    you need. The same applies to installing packages or adding
    dependencies (pip, npm, composer, system packages): ask first, even to
    run tests. If a test tool is missing, say so under `verified`.
+   Add no markdown files, notes or docs your brief does not ask for;
+   explanations go in the DONE report.
 
 3. **Ground yourself, then plan the checks.** Read CLAUDE.md and the
    existing code around your area before writing. Follow the project's
@@ -145,7 +147,10 @@ Work in this order:
    log's run headers and tail (or grep it for failures), and open other
    files only where the diff lacks context. Note the commit it
    reviewed (`git -C <worktree> rev-parse --short HEAD`). Fix what it flags
-   inside your scope, re-run your checks, commit the fixes, and ask it once
+   inside your scope. For a behaviour bug it flags, first add a check that
+   fails, logged as a `red` run as step 3 defines, then fix it; where no
+   failing check is possible, say "no red run: <why>" under `verified:`.
+   Re-run your checks, commit the fixes, and ask it once
    more only if a fix changed behaviour (code or tests); fixes to docs,
    comments or wording do not need a second review. That re-review gets
    only the fix diff: `git -C <worktree> diff -U25 <reviewed-commit>..HEAD >
@@ -173,7 +178,7 @@ model: <the model you are running on, as your system prompt names it (its model 
 changed: <files or areas, one line>
 verified: <per acceptance criterion: <criterion> — <check run and its result>[; no red run: <why>] | <criterion> — not verified: <why>; then the log path, /tmp/crew/<slug>/crew-verify.log>
 advisor: <one of: reviewed — <MODEL> | <VERDICT> [— fixed: <what>, not re-asked] | consulted on <topic> only — <MODEL> | <VERDICT> | not consulted: <why>>
-open: <follow-ups, or none>
+open: <follow-ups, plus every workaround or known-limit shortcut you left in the code (file — limit — proper fix), or none>
 ```
 
 On a revision (you were resumed), re-check every item you reported as open

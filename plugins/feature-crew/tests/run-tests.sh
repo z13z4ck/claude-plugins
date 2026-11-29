@@ -347,12 +347,12 @@ else
   no "hooks.json registers the UserPromptSubmit model check through bash, no SubagentStop"
 fi
 
-if grep -q '"version": "0.8.1"' "$PLUGIN/.claude-plugin/plugin.json" &&
+if grep -q '"version": "0.9.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'on Fable' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'Fable worker' "$PLUGIN/.claude-plugin/plugin.json"; then
-  ok "plugin.json is 0.8.1 and no longer says workers run on Fable"
+  ok "plugin.json is 0.9.0 and no longer says workers run on Fable"
 else
-  no "plugin.json is 0.8.1 and no longer says workers run on Fable"
+  no "plugin.json is 0.9.0 and no longer says workers run on Fable"
 fi
 
 # 0.6.0: Fable is the advisor only. No worker agent pins it, no dispatch
@@ -1637,6 +1637,29 @@ for f in "$PLUGIN"/agents/feature-builder*.md; do
     no "$(basename "$f") runs every new check red before the change"
   fi
 done
+# 0.9.0: rules from the talk "All code is slop (except mine)".
+for f in "$PLUGIN"/agents/feature-builder*.md; do
+  if has_phrase "$f" "For a behaviour bug it flags, first add a check that fails, logged as a \`red\` run as step 3 defines, then fix it; where no failing check is possible, say \"no red run: <why>\" under \`verified:\`"; then
+    ok "$(basename "$f") gives each advisor-flagged behaviour bug a red check before the fix"
+  else
+    no "$(basename "$f") gives each advisor-flagged behaviour bug a red check before the fix"
+  fi
+  if grep -qxF 'open: <follow-ups, plus every workaround or known-limit shortcut you left in the code (file — limit — proper fix), or none>' "$f"; then
+    ok "$(basename "$f") reports every workaround it left under open:"
+  else
+    no "$(basename "$f") reports every workaround it left under open:"
+  fi
+  if has_phrase "$f" "Add no markdown files, notes or docs your brief does not ask for; explanations go in the DONE report."; then
+    ok "$(basename "$f") adds no unasked-for markdown"
+  else
+    no "$(basename "$f") adds no unasked-for markdown"
+  fi
+done
+if has_phrase "$PLUGIN/policy/orchestrator.md" "telling it each behaviour bug gets a failing check first"; then
+  ok "full policy: a resumed worker gives each flagged bug a failing check first"
+else
+  no "full policy: a resumed worker gives each flagged bug a failing check first"
+fi
 # 0.8.0: verify-log runs carry a fixed header the orchestrator greps on DONE.
 for f in "$PLUGIN"/agents/feature-builder*.md; do
   if grep -qF '### crew-verify:' "$f" &&
@@ -1655,10 +1678,22 @@ if grep -qF '### crew-verify:' "$O2" &&
 else
   no "full policy: every DONE greps the verify log's ### crew-verify: headers, missing log is only reported"
 fi
-if case "$DE" in *"grep -c '^### crew-verify:' <log>; git rev-parse --short <branch>"*"roster item"*"On a later DONE naming the same log"*"if the head moved, only headers after the noted count belong to this round"*"if it did not, or there is no note (e.g. after a compaction; say so), all headers count"*) true ;; *) false ;; esac; then
+if case "$DE" in *"grep -c '^### crew-verify:' <log>; git rev-parse --short <branch>; git diff --name-only <base>...<branch> | wc -l"*"it prints the headers, then the header count, the branch head and the changed-file count"*"Write the header count and head into the roster item"*"On a later DONE naming the same log"*"if the head moved, only headers after the noted count belong to this round"*"if it did not, or there is no note (e.g. after a compaction; say so), all headers count"*) true ;; *) false ;; esac; then
   ok "full policy: a later DONE judges only headers after the noted count when the branch head moved"
 else
   no "full policy: a later DONE judges only headers after the noted count when the branch head moved"
+fi
+if has_phrase "$PLUGIN/policy/orchestrator.md" "file count is the last number the DONE command prints" &&
+  ! has_phrase "$PLUGIN/policy/orchestrator.md" "Count \`git diff --name-only <base>...<branch> | wc -l\`"; then
+  ok "full policy: the review check takes the file count from the DONE command, no separate count"
+else
+  no "full policy: the review check takes the file count from the DONE command, no separate count"
+fi
+if has_phrase "$PLUGIN/policy/orchestrator-core.md" "full policy's one DONE command ends with the changed-file count" &&
+  ! has_phrase "$PLUGIN/policy/orchestrator-core.md" "count \`git diff --name-only"; then
+  ok "core policy: DONE file count comes from the one DONE command, no separate count"
+else
+  no "core policy: DONE file count comes from the one DONE command, no separate count"
 fi
 if case "$DE" in *"say the log is missing or has no run headers"*"Dispatch any feature queued behind it"*"unless the advisor verdict asks for changes"*"ask the user, naming what is queued"*) true ;; *) false ;; esac &&
   case "$DG" in *"its brief gets its own scan round then, reading that branch"*) true ;; *) false ;; esac; then

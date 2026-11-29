@@ -81,8 +81,8 @@ table (beyond line limits; questions last).
 Never merge crew branches, push, or delete branches unless the user asks.
 
 ## With fable-advisor installed
-On DONE, count `git diff --name-only <base>...<branch> | wc -l` against the
-original feature's base. Four or more files: accept only `advisor: reviewed — `
+The full policy's one DONE command ends with the changed-file count
+vs the original feature's base. Four or more files: accept only `advisor: reviewed — `
 with a Fable MODEL and a verdict (negatives listed as fixed); else run a
 fallback review yourself (verify log: the path in its DONE block). Under four
 files, also review it if `changed:` or `open:` names a migration, schema, new
