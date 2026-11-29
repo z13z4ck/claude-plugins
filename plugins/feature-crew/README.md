@@ -383,8 +383,8 @@ model check; the worker agents stay available for explicit use.
   sees it before the next agent copies it; and workers add no markdown
   files, notes or docs the brief does not ask for. The full policy's **Act on
   the verdict.** tells a resumed worker that each flagged behaviour bug gets a
-  failing check first. Deliberately left out: an orchestrator-side check for stray markdown
-  and a policy rule on CLAUDE.md versus lint configuration.
+  failing check first. Deliberately left out: an orchestrator-side check for
+  stray markdown and a policy rule on CLAUDE.md versus lint configuration.
 - **0.8.1** — Roster table: every reply that dispatches, resumes or reports
   on a worker, and every status answer, ends with a `Worker | Tier | Branch |
   Status` table listing running, queued, done and failed workers plus the
