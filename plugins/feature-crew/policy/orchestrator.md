@@ -209,8 +209,8 @@ deep and opus tiers both pass `opus` and differ only by the agent file's
   has no run headers, and carry on below. A log with headers but no
   `post-change` header for a full verify command the brief named (a
   `timeout` prefix or a trailing note aside; a quiet command's header does
-  not count) means that command was not run. Write the count and head into
-  the roster item. On a later DONE naming the same log: if the head moved,
+  not count) means that command was not run. Write the header count and head
+  into the roster item. On a later DONE naming the same log: if the head moved,
   only headers after the noted count belong to this round; if it did not,
   or there is no note (e.g. after a compaction; say so), all headers count. If a verify command the
   brief named was not run (the full one, not the quiet one), or any check

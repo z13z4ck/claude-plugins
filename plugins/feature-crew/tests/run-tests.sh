@@ -1678,7 +1678,7 @@ if grep -qF '### crew-verify:' "$O2" &&
 else
   no "full policy: every DONE greps the verify log's ### crew-verify: headers, missing log is only reported"
 fi
-if case "$DE" in *"grep -c '^### crew-verify:' <log>; git rev-parse --short <branch>; git diff --name-only <base>...<branch> | wc -l"*"it prints the headers, then the header count, the branch head and the changed-file count"*"roster item"*"On a later DONE naming the same log"*"if the head moved, only headers after the noted count belong to this round"*"if it did not, or there is no note (e.g. after a compaction; say so), all headers count"*) true ;; *) false ;; esac; then
+if case "$DE" in *"grep -c '^### crew-verify:' <log>; git rev-parse --short <branch>; git diff --name-only <base>...<branch> | wc -l"*"it prints the headers, then the header count, the branch head and the changed-file count"*"Write the header count and head into the roster item"*"On a later DONE naming the same log"*"if the head moved, only headers after the noted count belong to this round"*"if it did not, or there is no note (e.g. after a compaction; say so), all headers count"*) true ;; *) false ;; esac; then
   ok "full policy: a later DONE judges only headers after the noted count when the branch head moved"
 else
   no "full policy: a later DONE judges only headers after the noted count when the branch head moved"
