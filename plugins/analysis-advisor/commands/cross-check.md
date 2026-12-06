@@ -22,7 +22,8 @@ Do the following:
 4. When the reviewer reports back, look for the hook line. A product file is
    cross-checked only if an `[analysis-advisor] reviewer ran <model>:
    cross-check confirmed for <files>.` line arrived for this dispatch and
-   names that file. The hook confirms only files the reviewer actually read
+   names that file (the hook shows files relative to the session's working
+   directory). The hook confirms only files the reviewer actually read
    and that were not written after the review started. For every product
    file not confirmed (the line lists them as NOT CROSS-CHECKED, the line
    reads NOT CROSS-CHECKED, or no line arrived), put `NOT CROSS-CHECKED:

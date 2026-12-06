@@ -141,7 +141,7 @@ touch "$P"
 new_session m1
 reviewer_transcript a1 "$P" claude-mythos-5-2
 sub_stop a1
-contains "$(jget "$OUT" systemMessage)" "reviewer ran claude-mythos-5-2: cross-check confirmed for $P." && ok "Mythos-only -> confirmed" || no "mythos not confirmed" "$OUT"
+contains "$(jget "$OUT" systemMessage)" "reviewer ran claude-mythos-5-2: cross-check confirmed for products/brief.md." && ok "Mythos-only -> confirmed (file shown relative to the cwd)" || no "mythos not confirmed" "$OUT"
 [ -z "$(jget "$OUT" decision)" ] && [ -z "$(jget "$OUT" hookSpecificOutput)" ] && ok "never blocks or feeds the reviewer" || no "subagent-stop output wrong" "$OUT"
 relay a1
 contains "$(jget "$OUT" hookSpecificOutput.additionalContext)" "cross-check confirmed" && ok "post-tool relays the confirmed line" || no "relay missing" "$OUT"
@@ -262,18 +262,26 @@ new_session s14
 write_file "$A"; write_file "$B"
 reviewer_transcript pf1 "$A" claude-mythos-5-2; sub_stop pf1
 msg="$(jget "$OUT" systemMessage)"
-contains "$msg" "cross-check confirmed for $A" && contains "$msg" "Still NOT CROSS-CHECKED: $B" \
-  && ok "the confirm line names the files it covers and those still unconfirmed" || no "per-file line" "$OUT"
+contains "$msg" "cross-check confirmed for products/a.md." && contains "$msg" "Still NOT CROSS-CHECKED: products/b.md." \
+  && ! contains "$msg" "$CWD" && ok "the confirm line names, relative to the cwd, the files it covers and those still unconfirmed" || no "per-file line" "$OUT"
 stop
 reason="$(jget "$OUT" reason)"
-held && contains "$reason" "$B" && ! contains "$reason" "$A" \
+held && contains "$reason" "products/b.md" && ! contains "$reason" "products/a.md" && ! contains "$reason" "$CWD" \
   && ok "reviewer read only a.md -> b.md still held, a.md not named" || no "per-file hold" "$OUT"
 reviewer_transcript pf2 "$B" claude-mythos-5-2; sub_stop pf2; stop
 ! held && ok "once b.md is reviewed too, not held" || no "held after both reviewed" "$OUT"
 write_file "$A" Edit; stop
 reason="$(jget "$OUT" reason)"
-held && contains "$reason" "$A" && ! contains "$reason" "$B" \
+held && contains "$reason" "products/a.md" && ! contains "$reason" "products/b.md" \
   && ok "a later write to a.md makes only a.md unconfirmed again" || no "rewrite of a.md" "$OUT"
+
+new_session s16
+write_file "$A"; write_file "$B"; stop
+held && ok "a+b unconfirmed -> held" || no "a+b not held" "$OUT"
+reviewer_transcript pf4 "$B" claude-mythos-5-2; sub_stop pf4; stop
+held && contains "$(jget "$OUT" reason)" "products/a.md" && ok "confirming b alone -> held again for a (once more)" || no "no re-hold for a" "$OUT"
+stop
+! held && ok "...and not a third time" || no "held a third time" "$OUT"
 
 new_session s15
 START_OFFSET=-60 reviewer_transcript pf3 "$A" claude-mythos-5-2
@@ -281,10 +289,10 @@ printf '{"type":"assistant","isSidechain":true,"timestamp":"2026-01-01T00:00:00Z
   >>"$WORK/$SID/subagents/agent-pf3.jsonl"
 write_file "$B"; sub_stop pf3
 msg="$(jget "$OUT" systemMessage)"
-contains "$msg" "cross-check confirmed for $A." && contains "$msg" "Written after the review started, so NOT CROSS-CHECKED: $B" \
-  && ok "of two files read, the one written mid-review is not confirmed" || no "mixed read line" "$OUT"
+contains "$msg" "cross-check confirmed for products/a.md." && contains "$msg" "Written after the review started, so NOT CROSS-CHECKED: products/b.md." \
+  && ! contains "$msg" "Still NOT" && ok "of two files read, the one written mid-review is not confirmed, and is listed once" || no "mixed read line" "$OUT"
 stop
-held && contains "$(jget "$OUT" reason)" "$B" && ok "...and it stays held" || no "mid-review file not held" "$OUT"
+held && contains "$(jget "$OUT" reason)" "products/b.md" && ok "...and it stays held" || no "mid-review file not held" "$OUT"
 
 new_session s8
 ANALYSIS_ADVISOR_PRODUCT_DIR=out write_file "$CWD/out/a.md"; stop

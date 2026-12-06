@@ -36,8 +36,8 @@ cross-check is ever confirmed.
   dispatches the reviewer with the product paths, the source paths and the
   question the product answers. It passes no model parameter (a passed model
   would override the pinned one), relays `MODEL`, `VERDICT` and `RISKS` word
-  for word, and puts `NOT CROSS-CHECKED` above them unless the hook confirmed
-  the model.
+  for word, and puts a `NOT CROSS-CHECKED: <file>` line above them for every
+  product file the hook did not confirm.
 - `/analysis-advisor:health` dispatches the reviewer with a trivial prompt and
   reports the model the hook confirmed. A health check never counts as a
   cross-check of a product.
@@ -50,7 +50,7 @@ cross-check is ever confirmed.
 | PostToolUse (Edit, Write, MultiEdit) | Records the time each file under the product directory was last written. Always on, even with `ANALYSIS_ADVISOR_ENFORCE=off`. |
 | SubagentStop (`analysis-advisor:reviewer`) | Reads the reviewer's transcript (`message.model` on its assistant rows). The model checks pass only when every model contains `mythos`, no assistant row lacks a model, the run did not end on an error row, and it has a start timestamp. Confirmation is per product file: a file is confirmed only if the reviewer `Read` it, it exists, and it was not written after the review started. The line reads `reviewer ran <model>: cross-check confirmed for <files>.`, then lists any file read but written mid-review, and any written product still unconfirmed, as NOT CROSS-CHECKED. Anything else (another model, mixed models, no model, an unreadable transcript, any error) gives `NOT CROSS-CHECKED: <reason>` and confirms nothing. A Mythos run that read no product (a health check) gives `model confirmed, but it read no product file: NOT CROSS-CHECKED`. The line is shown to you as a system message. |
 | PostToolUse (Agent, Task) | Hands the session the verdict SubagentStop recorded for that reviewer run. No recorded verdict reads as NOT CROSS-CHECKED. (SubagentStop output cannot reach the main session: it would go to the reviewer and keep it running.) |
-| Stop | While any written product file is unconfirmed (never confirmed, or written again after its last confirmed review started), holds the turn once, naming those files and asking the session to cross-check them or tell you they are NOT CROSS-CHECKED. It respects `stop_hook_active` and holds once per new write, so it cannot loop. |
+| Stop | While any written product file is unconfirmed (never confirmed, or written again after its last confirmed review started), holds the turn once, naming those files and asking the session to cross-check them or tell you they are NOT CROSS-CHECKED. It respects `stop_hook_active` and does not repeat until a product file is written or confirmed again (confirming some files can re-hold once for the rest), so it cannot loop. |
 
 ## Environment variables
 
@@ -95,7 +95,16 @@ SessionStart reminder cannot enforce this.
 - Product writes are tracked through Edit, Write and MultiEdit only. A file
   written by a shell command is not seen.
 - A Read counts by its request, not its result: a Read that errored still
-  counts if the file exists when the reviewer stops.
+  counts if the file exists when the reviewer stops. A Read is also not proof
+  of review: a product the reviewer read only as a source for another product
+  is confirmed too.
+- Files are tracked by resolved path. A deleted or renamed product stays
+  unconfirmed (and named in the Stop hold) for the rest of the session. On a
+  case-insensitive filesystem, or with hard links, two spellings of one file
+  are tracked as two files, so a write through one spelling during a review
+  of the other is not caught as a mid-review write.
+- Hook messages show product files relative to the session's working
+  directory; files outside it appear as absolute resolved paths.
 - A product write between the reviewer stopping and its verdict being relayed
   does not change the relayed line; the Stop hold still catches it.
 - A model ID counts as Mythos when it contains `mythos`, so any Mythos

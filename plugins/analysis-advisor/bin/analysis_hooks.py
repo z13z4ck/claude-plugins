@@ -3,16 +3,19 @@
 
   session-start  SessionStart: inject the cross-check policy.
   post-tool      PostToolUse:
-                   Edit|Write|MultiEdit  record a write under the product directory;
+                   Edit|Write|MultiEdit  record each product file's last write time
+                                         (always, even with ENFORCE=off);
                    Agent|Task            relay the reviewer's model verdict (recorded
                                          at SubagentStop) to the main session.
   subagent-stop  SubagentStop for analysis-advisor:reviewer: read the reviewer's
-                 own transcript; a confirmed cross-check needs every model seen
-                 to be a Mythos model, a clean finish, a start time, a Read of an
-                 existing product file, and no product write since the review
-                 started. Anything else is NOT CROSS-CHECKED.
-  stop           Stop: hold the turn once when a product file was written after
-                 the start of the last confirmed cross-check.
+                 own transcript. The model checks need every model seen to be a
+                 Mythos model, a clean finish and a start time; then each existing
+                 product file the reviewer Read, and that was not written after
+                 the review started, is confirmed. Anything else is NOT
+                 CROSS-CHECKED.
+  stop           Stop: hold the turn while any written product file is
+                 unconfirmed, naming those files; once per new write or
+                 confirmation (off with ENFORCE=off).
 
 Why the verdict is relayed at PostToolUse: SubagentStop additionalContext (and
 decision "block") goes to the subagent and keeps it running; the documented
@@ -80,6 +83,14 @@ def product_dirs(cwd):
     d = os.environ.get("ANALYSIS_ADVISOR_PRODUCT_DIR") or "products"
     bases = [b for b in (os.environ.get("CLAUDE_PROJECT_DIR"), cwd) if b] or [None]
     return list(dict.fromkeys(_resolve(d, b) for b in bases))
+
+
+def show(paths, cwd):
+    """Paths for a message: relative to the realpath'd session cwd when under
+    it (the session's own names, not /private/var/... aliases), else absolute."""
+    base = _resolve(".", cwd)
+    return ", ".join(os.path.relpath(p, base) if p.startswith(base.rstrip(os.sep) + os.sep) else p
+                     for p in paths)
 
 
 def in_products(path, cwd):
@@ -401,14 +412,15 @@ def subagent_stop(inp):
             if not (_num(confirmed.get(p)) and confirmed[p] >= start):
                 confirmed[p] = start
         if done:
+            cwd = inp.get("cwd")
             line = "[analysis-advisor] reviewer ran %s: cross-check confirmed for %s." % (
-                ", ".join(models), ", ".join(done))
+                ", ".join(models), show(done, cwd))
             late = [p for p in result if p not in done]
             if late:
-                line += " Written after the review started, so NOT CROSS-CHECKED: %s." % ", ".join(late)
-            left = unconfirmed(state)
+                line += " Written after the review started, so NOT CROSS-CHECKED: %s." % show(late, cwd)
+            left = [p for p in unconfirmed(state) if p not in late]
             if left:
-                line += " Still NOT CROSS-CHECKED: %s." % ", ".join(left)
+                line += " Still NOT CROSS-CHECKED: %s." % show(left, cwd)
         else:
             ok = False
             line = ("[analysis-advisor] reviewer ran %s: model confirmed, but the product files it read were "
@@ -443,7 +455,8 @@ def stop(inp):
         "reason": (
             "[analysis-advisor] These product files have no confirmed cross-check since they were last "
             "written: %s. Before finishing, run /analysis-advisor:cross-check on them, or tell the user plainly "
-            "that they are NOT CROSS-CHECKED. This hold fires once." % ", ".join(left)
+            "that they are NOT CROSS-CHECKED. This hold does not repeat until a product file is written or "
+            "confirmed again." % show(left, inp.get("cwd"))
         ),
     })
     log("stop-hold", sid, files=len(left))
