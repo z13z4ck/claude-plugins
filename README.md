@@ -20,6 +20,7 @@ later.
 | [feature-crew](plugins/feature-crew/README.md) | Turn one session into an orchestrator: features you ask for are built by background Sonnet or Opus workers (Fable is the advisor only), each on its own `crew/*` branch in its own worktree, while your conversation stays free — with one climb to a deep (Opus `xhigh`) worker when one fails its checks |
 | [advisor-select](plugins/advisor-select/README.md) | Pick which model advises this session (`opus`, `sonnet`, `haiku`, `fable`) — e.g. main conversation on Sonnet, second opinions from Opus |
 | [pause-resume](plugins/pause-resume/README.md) | Freeze a running agent between tool calls and thaw it later with context intact — for moving locations, losing connectivity, or sleeping the laptop mid-task |
+| [analysis-advisor](plugins/analysis-advisor/README.md) | Fail-closed cross-check for assessments and research briefs: a read-only reviewer pinned to Mythos checks each product against its sources, and a hook labels any review not provably run on Mythos NOT CROSS-CHECKED |
 
 **How they fit together.** fable-advisor and feature-crew are built to run
 side by side: the orchestrator hands features to workers, each worker

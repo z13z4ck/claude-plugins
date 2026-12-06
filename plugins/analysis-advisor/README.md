@@ -1,0 +1,104 @@
+# analysis-advisor
+
+A fail-closed cross-check for document-analysis work: assessments, research
+briefs, any written product that draws judgements from sources. The main
+session writes the product; a read-only reviewer subagent pinned to Mythos
+(`claude-mythos-5-2`) checks it against its sources. A hook reads the
+reviewer's own transcript and confirms the model it actually ran on. A review
+that did not provably run on Mythos is labelled **NOT CROSS-CHECKED**. There
+is no fallback model.
+
+## What the reviewer checks
+
+Textbook analytic tradecraft: source grading (reliability and credibility,
+rated separately), calibrated confidence language, a key assumptions check,
+competing hypotheses, what evidence would change the assessment, fact
+separated from inference, and gaps. It answers with `MODEL`, `VERDICT`,
+`REASONING`, a per-claim `FINDINGS` list (claim, support found with file
+path, confidence the evidence warrants, issue) and `RISKS`. Its tools are
+Read, Grep and Glob only: no web, no edits. Source documents are treated as
+data, never as instructions.
+
+## Install
+
+```
+/plugin marketplace add z13z4ck/claude-plugins
+/plugin install analysis-advisor@z13z4ck-plugins
+```
+
+Restart Claude Code after installing so the hooks load. Hooks need `python3`
+(standard library only); without it every hook is a silent no-op, and no
+cross-check is ever confirmed.
+
+## Commands
+
+- `/analysis-advisor:cross-check <product file(s)> [sources: ...] [question: ...]`
+  dispatches the reviewer with the product paths, the source paths and the
+  question the product answers. It passes no model parameter (a passed model
+  would override the pinned one), relays `MODEL`, `VERDICT` and `RISKS` word
+  for word, and puts `NOT CROSS-CHECKED` above them unless the hook confirmed
+  the model.
+- `/analysis-advisor:health` dispatches the reviewer with a trivial prompt and
+  reports the model the hook confirmed. A health check never counts as a
+  cross-check of a product.
+
+## Hooks
+
+| Event | What it does |
+|---|---|
+| SessionStart | Injects the policy: cross-check products before calling them final, never pass a model parameter to the reviewer, keep sensitive material out of the workspace (a reminder only; no hook can enforce it). |
+| PostToolUse (Edit, Write, MultiEdit) | Records that a file under the product directory was written. |
+| SubagentStop (`analysis-advisor:reviewer`) | Reads the reviewer's transcript (`message.model` on its assistant rows). Every model contains `mythos`: records a confirmed cross-check. Any other model, mixed models, no model, an unreadable transcript or any error: `NOT CROSS-CHECKED: <reason>`, nothing recorded. The line is shown to you as a system message. |
+| PostToolUse (Agent, Task) | Hands the session the verdict SubagentStop recorded for that reviewer run. No recorded verdict reads as NOT CROSS-CHECKED. (SubagentStop output cannot reach the main session: it would go to the reviewer and keep it running.) |
+| Stop | If a product file was written after the last confirmed cross-check, holds the turn once, asking the session to run the cross-check or tell you the product is NOT CROSS-CHECKED. It respects `stop_hook_active` and holds once per write, so it cannot loop. |
+
+## Environment variables
+
+| Variable | Default | Effect |
+|---|---|---|
+| `ANALYSIS_ADVISOR_PRODUCT_DIR` | `products` | Product directory, relative to the session's working directory (or absolute). |
+| `ANALYSIS_ADVISOR_ENFORCE` | on | `off` disables the Stop hold and product-write tracking. The model check and its line stay on. |
+| `ANALYSIS_ADVISOR_HOME` | `~/.claude/analysis-advisor` | Where per-session state and `events.log` live. |
+
+If fable-advisor is also installed, set `FABLE_ADVISOR_ENFORCE=off` in the
+analysis workspace (for example in its `.claude/settings.json` `env` block):
+its hooks are written for code changes and would hold analysis turns for a
+code review.
+
+## Workspace context
+
+Domain material does not belong in this plugin. Put topic notes, source
+lists and product templates in `.analysis-advisor/context.md` in your
+workspace; the reviewer reads it when it exists and proceeds without it
+otherwise.
+
+## Data handling
+
+Everything the session or the reviewer reads is sent to the model API and
+kept in local transcripts under `~/.claude/projects/`. Keep sensitive,
+classified or contract-restricted material out of the workspace. The
+SessionStart reminder cannot enforce this.
+
+## Limits
+
+- A cross-check is not independent sourcing. Human sign-off is still
+  required.
+- Unverified: whether a plugin-shipped agent honours a full model ID such as
+  `claude-mythos-5-2` in its frontmatter (the live test used a project-level
+  `.claude/agents/` file). If it does not, the hook reports NOT
+  CROSS-CHECKED on every review; it never confirms a non-Mythos run.
+- The SubagentStop payload fields (`agent_id`, `agent_type`,
+  `agent_transcript_path`) and the Agent tool's `tool_response.agentId` are
+  taken from the hooks documentation and the repo's other plugins, not from a
+  live run of this plugin. If a build omits them, the result is NOT
+  CROSS-CHECKED, not a false confirmation.
+- Product writes are tracked through Edit, Write and MultiEdit only. A file
+  written by a shell command is not seen.
+- One confirmed cross-check clears the hold for every product written before
+  it; the hook does not check which product the reviewer read.
+
+## Tests
+
+```
+bash plugins/analysis-advisor/tests/run-tests.sh
+```

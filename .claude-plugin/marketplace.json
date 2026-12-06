@@ -62,6 +62,20 @@
         "features"
       ],
       "license": "MIT"
+    },
+    {
+      "name": "analysis-advisor",
+      "source": "./plugins/analysis-advisor",
+      "description": "Fail-closed cross-check for document-analysis work: every analytical product is reviewed by a read-only reviewer subagent pinned to Mythos for sourcing, confidence language, assumptions and competing hypotheses. A hook confirms the reviewer's model from its own transcript; anything else is labelled NOT CROSS-CHECKED, with no fallback model.",
+      "category": "productivity",
+      "keywords": [
+        "analysis",
+        "review",
+        "cross-check",
+        "mythos",
+        "hooks"
+      ],
+      "license": "MIT"
     }
   ]
 }
