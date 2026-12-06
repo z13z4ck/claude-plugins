@@ -301,8 +301,14 @@ held && ok "ANALYSIS_ADVISOR_PRODUCT_DIR is honoured" || no "custom product dir 
 new_session s10
 mkdir -p "$CWD/sub"
 CLAUDE_PROJECT_DIR="$CWD" run_hook post-tool "\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$P\"},\"cwd\":\"$CWD/sub\""
-stop
+run_hook stop "\"stop_hook_active\":false,\"cwd\":\"$CWD/sub\""
 held && ok "product dir resolves from CLAUDE_PROJECT_DIR when the cwd is a subdirectory" || no "project dir ignored" "$OUT"
+contains "$(jget "$OUT" reason)" "$P" && ok "a product outside the cwd is shown by its absolute path" || no "absolute display" "$OUT"
+
+new_session s17
+write_file "$P"
+run_hook stop '"stop_hook_active":false,"cwd":42'
+held && ok "a malformed cwd in the Stop payload still emits the hold" || no "hold lost on bad cwd" "$OUT"
 
 new_session s12
 CLAUDE_PROJECT_DIR="$WORK/elsewhere" write_file "$P"; stop
@@ -311,8 +317,11 @@ held && ok "the cwd product dir still counts when CLAUDE_PROJECT_DIR points else
 new_session s11
 ln -s "$CWD" "$WORK/ws-link" 2>/dev/null
 if [ -L "$WORK/ws-link" ]; then
-  write_file "$WORK/ws-link/products/b.md"; stop
+  write_file "$WORK/ws-link/products/b.md"
+  run_hook stop "\"stop_hook_active\":false,\"cwd\":\"$WORK/ws-link\""
   held && ok "a write through a symlinked path is tracked" || no "symlink path missed" "$OUT"
+  contains "$(jget "$OUT" reason)" "products/b.md" && ! contains "$(jget "$OUT" reason)" "ws-link" && ! contains "$(jget "$OUT" reason)" "$CWD" \
+    && ok "a symlinked cwd still gets relative names" || no "symlinked cwd display" "$OUT"
 else
   printf '  SKIP symlink case (no real symlinks here)\n'
 fi

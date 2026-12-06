@@ -88,7 +88,10 @@ def product_dirs(cwd):
 def show(paths, cwd):
     """Paths for a message: relative to the realpath'd session cwd when under
     it (the session's own names, not /private/var/... aliases), else absolute."""
-    base = _resolve(".", cwd)
+    try:
+        base = _resolve(".", cwd)
+    except (OSError, TypeError, ValueError, AttributeError):  # a bad cwd must not swallow a hold
+        return ", ".join(paths)
     return ", ".join(os.path.relpath(p, base) if p.startswith(base.rstrip(os.sep) + os.sep) else p
                      for p in paths)
 

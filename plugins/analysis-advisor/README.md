@@ -99,7 +99,8 @@ SessionStart reminder cannot enforce this.
   of review: a product the reviewer read only as a source for another product
   is confirmed too.
 - Files are tracked by resolved path. A deleted or renamed product stays
-  unconfirmed (and named in the Stop hold) for the rest of the session. On a
+  unconfirmed (named in the Stop hold and in every later confirm line) for
+  the rest of the session. On a
   case-insensitive filesystem, or with hard links, two spellings of one file
   are tracked as two files, so a write through one spelling during a review
   of the other is not caught as a mid-review write.
