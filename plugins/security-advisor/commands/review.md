@@ -24,11 +24,14 @@ Do the following:
    passed model overrides the pin. Dispatch it in the foreground.
 3. If the dispatch fails, do not retry on another model and do not do the
    review yourself in its place. Tell the user the work is NOT CROSS-CHECKED
-   and quote the exact error.
+   and quote the exact error. If the hook line says the reviewer's model is
+   not available to this account, there is no hand-over: say so, and use the
+   session's usual advisor for the task instead.
 4. When the reviewer reports back, look for the hook line. The review counts
    only if a `[security-advisor] reviewer ran <model>: security review
    confirmed` or `cross-check confirmed for <files>` line arrived for this
-   dispatch. If the line reads NOT CROSS-CHECKED, lists a report file as NOT
+   dispatch. If the reviewer runs in the background, that line arrives later,
+   with its report: wait for it before calling the work reviewed. If the line reads NOT CROSS-CHECKED, lists a report file as NOT
    CROSS-CHECKED, or no line arrived, put `NOT CROSS-CHECKED: <the hook's
    reason, or "the reviewer's model could not be confirmed">` on its own
    line above everything else. The reviewer's own MODEL line does not count

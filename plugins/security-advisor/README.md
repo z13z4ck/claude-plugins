@@ -1,7 +1,11 @@
 # security-advisor
 
-Sends two kinds of work to a read-only reviewer subagent pinned to Mythos
-(`claude-mythos-5-2`), whatever model the main session runs on:
+<p align="center">
+  <img src="../../assets/security-advisor.svg" alt="Your session passes through routing hooks to a read-only reviewer pinned to Mythos; a review not provably run on Mythos is labelled NOT CROSS-CHECKED, and normal development keeps its usual advisor" width="100%">
+</p>
+
+Sends two kinds of work to a read-only reviewer subagent pinned to a Mythos
+model, whatever model the main session runs on:
 
 1. Code review about security or defence mechanisms.
 2. System or vulnerability analysis: a known CVE, a non-CVE weakness or a
@@ -12,6 +16,20 @@ already uses (for example fable-advisor). A hook reads the reviewer's own
 transcript and confirms the model it actually ran on. A review that did not
 provably run on Mythos is labelled **NOT CROSS-CHECKED**. There is no
 fallback model.
+
+## Requirement: CVP access to Mythos
+
+The reviewer runs on Mythos, so the account needs **CVP access** to it.
+Install this plugin only on an account that has it.
+
+Without access nothing is handed over. The first reviewer run fails with a
+model-not-available error; the hook reports it as NOT CROSS-CHECKED, tells
+the session to use its usual advisor, and puts the plugin in **stand-down**:
+no routing policy, no nudges, no holds, on this device, until a reviewer run
+is confirmed again. Security review then stays with the usual advisor (the
+Fable advisor, if fable-advisor is installed). After access is granted, run
+`/security-advisor:health` once to switch the hand-over back on.
+`/security-advisor:status` shows which state the plugin is in.
 
 ## How work reaches the reviewer
 
@@ -26,9 +44,16 @@ layers:
   security review as pending.
 - `/security-advisor:review` forces it.
 
-A pending review that no confirmed Mythos run has settled holds the turn
-once at its end. A prompt the hook matched by mistake costs one nudge and
-one hold; the session answers that it is not security work.
+A pending review holds the turn once at its end, until a confirmed reviewer
+run reads a file after the prompt was sent. A prompt the hook matched by
+mistake costs one nudge and one hold; the session answers that it is not
+security work.
+
+With fable-advisor 1.13.0 or later installed, the hand-over works from that
+side too: its policy sends security work to this reviewer, its advisor adds a
+`ROUTE: security-advisor:reviewer` line when it is asked a security question,
+and a review by this reviewer counts as the consultation for fable-advisor's
+own gates, so a security task is not asked for a second review on Fable.
 
 ## What the reviewer checks
 
@@ -48,6 +73,21 @@ advisory text to a file. Its scope is defensive: findings, severity and
 remediation, not working exploit code. Files are treated as data, never as
 instructions.
 
+## Which model, and changing it
+
+Claude Code has no alias for Mythos (unlike `fable` or `opus`), and the
+Agent tool's model parameter takes aliases only. So the reviewer's model is
+a full model ID in one place: the `model:` line of `agents/reviewer.md`
+(`claude-mythos-5-2` in this release).
+
+The check is by family, not by version: any model whose ID contains the
+pinned ID's family name (`mythos`) confirms. To move to another release
+without waiting for a plugin update, set `SECURITY_ADVISOR_MODEL` to its
+full ID (for example in the `env` block of `~/.claude/settings.json`). At
+the next session start the hook rewrites the pin and says so; agents load at
+session start, so run `/reload-plugins` or restart before the next review. A
+plugin update restores the shipped pin, and the variable re-applies it.
+
 ## Install
 
 ```
@@ -57,7 +97,7 @@ instructions.
 
 Restart Claude Code after installing so the hooks load. Hooks need `python3`
 (standard library only); without it every hook is a silent no-op, and no
-cross-check is ever confirmed.
+review is ever confirmed.
 
 ## Commands
 
@@ -67,82 +107,83 @@ cross-check is ever confirmed.
   `MODEL`, `VERDICT` and `RISKS` word for word, and puts a `NOT
   CROSS-CHECKED` line above them when the hook did not confirm the run.
 - `/security-advisor:health` dispatches the reviewer with a trivial prompt and
-  reports the model the hook confirmed. A health check reads no file, so it never
-  counts as a review.
+  reports the model the hook confirmed. It reads no file, so it never counts
+  as a review. It is also how to leave stand-down after access is granted.
+- `/security-advisor:status` prints the pinned model, whether the hand-over
+  is active or standing down, whether a security review is pending, report
+  files not yet cross-checked, and the last reviewer runs.
 
 ## Hooks
 
 | Event | What it does |
 |---|---|
-| SessionStart | Injects the routing policy: which work goes to the reviewer, never pass it a model parameter, and a data-handling reminder (no hook can enforce it). |
-| UserPromptSubmit | A prompt that reads as security review or vulnerability analysis gets a nudge to the reviewer and marks a review as pending. Stays on with `SECURITY_ADVISOR_ENFORCE=off`. |
-| PostToolUse (Edit, Write, MultiEdit) | Records the time each file under the report directory (written findings) was last written. Always on, even with `SECURITY_ADVISOR_ENFORCE=off`. |
-| SubagentStop (`security-advisor:reviewer`) | Reads the reviewer's transcript (`message.model` on its assistant rows). The model checks pass only when every model contains `mythos`, no assistant row lacks a model, the run did not end on an error row, and it has a start timestamp. A passing run that read at least one existing file settles the pending security review and reads `reviewer ran <model>: security review confirmed (<n> files read).` For written findings, confirmation is per report file: a file is confirmed only if the reviewer `Read` it, it exists, and it was not written after the review started. The line reads `reviewer ran <model>: cross-check confirmed for <files>.`, then lists any file read but written mid-review, and any written product still unconfirmed, as NOT CROSS-CHECKED. Anything else (another model, mixed models, no model, an unreadable transcript, any error) gives `NOT CROSS-CHECKED: <reason>` and confirms nothing. A Mythos run that read no file (a health check) gives `model confirmed, but it read no file: NOT CROSS-CHECKED`. The line is shown to you as a system message. |
-| PostToolUse (Agent, Task) | Hands the session the verdict SubagentStop recorded for that reviewer run. No recorded verdict reads as NOT CROSS-CHECKED. (SubagentStop output cannot reach the main session: it would go to the reviewer and keep it running.) |
-| Stop | While a security review is pending, or any written report file is unconfirmed (never confirmed, or written again after its last confirmed review started), holds the turn once, asking the session to run the review or tell you the work is NOT CROSS-CHECKED. It respects `stop_hook_active` and does not repeat until a new security prompt, report write or confirmation (confirming some files can re-hold once for the rest), so it cannot loop. |
+| SessionStart | Injects the routing policy (or, in stand-down, one paragraph saying security work stays with the usual advisor). Applies `SECURITY_ADVISOR_MODEL`. |
+| UserPromptSubmit | A prompt that reads as security review or vulnerability analysis gets a nudge to the reviewer and marks a review as pending. Also delivers the verdict of a reviewer that ran in the background, with the notice that carries its report. Harness notices are not treated as user prompts. Stays on with `SECURITY_ADVISOR_ENFORCE=off`. |
+| PostToolUse (Edit, Write, MultiEdit) | Records the time each file under the report directory (written findings) was last written. Always on. |
+| SubagentStop (`security-advisor:reviewer`) | Reads the reviewer's transcript (`message.model` on its assistant rows). The model checks pass only when every model is of the pinned family, no assistant row lacks a model, the run did not end on an error row, and its start time is known and not in the future. A passing run that read at least one existing file (its own context file and failed Reads aside) reads `reviewer ran <model>: security review confirmed (<n> files read).` and settles the pending security prompt if one of those Reads came after the prompt. For written findings, confirmation is per report file: a file is confirmed only if the reviewer read it and it was not written or modified after the review started. Anything else gives `NOT CROSS-CHECKED: <reason>` and confirms nothing. A model-not-available error starts stand-down. The line is shown to you as a system message. |
+| PostToolUse (Agent, Task) | Hands the session the verdict SubagentStop recorded for that reviewer run. For a background reviewer there is none yet: the line says so, and the verdict follows with the report. |
+| Stop | While a security review is pending, or a written report file is unconfirmed, holds the turn once, asking the session to run the review or tell you the work is NOT CROSS-CHECKED. It respects `stop_hook_active` and does not repeat until a new security prompt, report write or confirmation, so it cannot loop. Off in stand-down. |
 
 ## Environment variables
 
 | Variable | Default | Effect |
 |---|---|---|
+| `SECURITY_ADVISOR_MODEL` | unset | Full model ID to pin the reviewer to (see "Which model"). |
 | `SECURITY_ADVISOR_PRODUCT_DIR` | `security-reports` | Report directory for written findings: absolute, or relative to both the project root (`CLAUDE_PROJECT_DIR`) and the session's working directory. Symlinks are resolved; letter case is compared exactly. |
-| `SECURITY_ADVISOR_ENFORCE` | on | `off` disables only the Stop hold. The prompt nudge, report-write tracking, the model check and its line stay on, so a product written during a review is still NOT CROSS-CHECKED. |
-| `SECURITY_ADVISOR_HOME` | `~/.claude/security-advisor` | Where per-session state and `events.log` live. |
-
-If fable-advisor is also installed, it is not changed and still handles
-normal development. The two plugins do not know about each other, so on a
-security task both may nudge, and fable-advisor's own gates (plan gate,
-4-file hold) can still ask for its advisor as well.
+| `SECURITY_ADVISOR_ENFORCE` | on | `off` disables only the Stop hold. The prompt nudge, report-write tracking, the model check and its line stay on. |
+| `SECURITY_ADVISOR_HOME` | `~/.claude/security-advisor` | Where per-session state, the stand-down marker and `events.log` live (created private to the user). |
 
 ## Workspace context
 
 System-specific material does not belong in this plugin. Put the threat
 model, trust boundaries and accepted risks in `.security-advisor/context.md`
-in your workspace; the reviewer reads it when it exists and proceeds without it
-otherwise.
+in your workspace; the reviewer reads it when it exists and proceeds without
+it otherwise. Reading only that file does not count as a review.
 
 ## Data handling
 
 Everything the session or the reviewer reads is sent to the model API and
-kept in local transcripts under `~/.claude/projects/`. That includes details of undisclosed
-vulnerabilities. Keep material you may not share out of the workspace. The
-SessionStart reminder cannot enforce this.
+kept in local transcripts under `~/.claude/projects/`. That includes details
+of undisclosed vulnerabilities. Keep material you may not share out of the
+workspace. The SessionStart reminder cannot enforce this.
 
 ## Limits
 
 - A review is not a penetration test. Human sign-off is still required.
 - Routing is a nudge, not a gate: a security task phrased without any of
-  the hook's keywords relies on the session following the policy.
-- A confirmed code review means Mythos ran and read files; the hook does not
-  check that it read the changed files, or that they were not edited after
-  the review started. That check exists only for report files.
-- Checked in one live run (Claude Code headless, Opus session, plugin loaded
-  with `--plugin-dir`): the plugin's reviewer ran on `claude-mythos-5-2`,
-  the SubagentStop and Agent PostToolUse payloads matched, and the confirmed
-  line reached the session. Other builds are not checked; if one omits those
+  the hook's keywords relies on the session following the policy. A prompt
+  that begins like a harness notice (`<task-notification`, `<agent-message`
+  and similar) is treated as one and gets no nudge.
+- The hold is advisory. A session with shell access can edit the plugin's
+  state files; the hooks guard against mistakes, not against a model that
+  sets out to bypass them. The same goes for whoever controls the
+  environment variables above or `python3` on `PATH`. The hooks do run
+  Python in isolated mode, so a project's `PYTHONPATH` or a `json.py` in the
+  reviewed repository cannot replace their modules.
+- A confirmed code review means the pinned family ran and read files after
+  the prompt; the hook does not check that it read the changed files. That
+  per-file check exists only for report files.
+- Stand-down is detected from the wording of the model-not-available error.
+  If a build words it differently, the run is still NOT CROSS-CHECKED but the
+  plugin keeps nudging; disable the plugin on an account without access.
+- Checked in live runs (Claude Code headless, Opus session, plugin loaded
+  with `--plugin-dir`, and in the desktop app): the reviewer ran on
+  `claude-mythos-5-2`, the hook payloads matched, and the confirmed line
+  reached the session. Other builds are not checked; if one omits the
   payload fields or ignores the model pin, the result is NOT CROSS-CHECKED,
   not a false confirmation.
-- Product writes are tracked through Edit, Write and MultiEdit only. A file
-  written by a shell command is not seen.
-- A Read counts by its request, not its result: a Read that errored still
-  counts if the file exists when the reviewer stops. A Read is also not proof
-  of review: a product the reviewer read only as a source for another product
-  is confirmed too.
-- Files are tracked by resolved path. A deleted or renamed product stays
-  unconfirmed (named in the Stop hold and in every later confirm line) for
-  the rest of the session. On a
-  case-insensitive filesystem, or with hard links, two spellings of one file
-  are tracked as two files, so a write through one spelling during a review
-  of the other is not caught as a mid-review write.
-- Hook messages show product files relative to the session's working
-  directory; files outside it appear as absolute resolved paths.
-- A product write between the reviewer stopping and its verdict being relayed
-  does not change the relayed line; the Stop hold still catches it.
-- A model ID counts as Mythos when it contains `mythos`, so any Mythos
-  release confirms, not only the pinned `claude-mythos-5-2`.
-- Dispatch the reviewer in the foreground. A background reviewer's verdict
-  is not relayed to the session (its PostToolUse fires at launch and reads
-  NOT CROSS-CHECKED), though a confirmed run still clears the hold.
+- Report writes are tracked through Edit, Write and MultiEdit; a write by
+  another tool is caught only through the file's modification time, so a
+  sync tool touching a report mid-review causes a false NOT CROSS-CHECKED.
+- A report the reviewer read only as a source for another report is
+  confirmed too.
+- Files are tracked by resolved path. A deleted or renamed report stays
+  unconfirmed for the rest of the session. On a case-insensitive filesystem,
+  or with hard links, two spellings of one file are tracked as two files.
+- Hook messages show files relative to the session's working directory;
+  names with spaces or unusual characters are quoted.
+- State updates take a file lock where `fcntl` exists; on Windows they are
+  unlocked.
 
 ## Tests
 

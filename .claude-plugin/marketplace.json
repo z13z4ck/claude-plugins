@@ -66,7 +66,7 @@
     {
       "name": "security-advisor",
       "source": "./plugins/security-advisor",
-      "description": "Routes security code review and vulnerability analysis to a read-only reviewer subagent pinned to Mythos, leaving normal development to the session's usual advisor. A prompt hook nudges security work to the reviewer, a hook confirms the reviewer's model from its own transcript (anything else is labelled NOT CROSS-CHECKED, with no fallback model), and a pending security review or an unreviewed findings file holds the turn once.",
+      "description": "Routes security code review and vulnerability analysis to a read-only reviewer subagent pinned to a Mythos model (requires CVP access to Mythos on the account), leaving normal development to the session's usual advisor. A prompt hook nudges security work to the reviewer, a hook confirms from the reviewer's own transcript that it ran on Mythos (anything else is labelled NOT CROSS-CHECKED, with no fallback model), and unreviewed security work holds the turn once. Without access the plugin stands down and security work stays with the usual advisor.",
       "category": "productivity",
       "keywords": [
         "security",

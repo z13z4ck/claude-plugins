@@ -83,6 +83,11 @@ import tempfile
 import time
 
 ADVISOR = "fable-advisor:advisor"
+# security-advisor's reviewer (pinned to Mythos) takes security code review and
+# vulnerability analysis; a dispatch to it counts as a consultation here, so a
+# security task is not asked for a second review on Fable.
+SECURITY_REVIEWER = "security-advisor:reviewer"
+CONSULT_AGENTS = (ADVISOR, SECURITY_REVIEWER)
 DISPATCH_TOOLS = {"Agent", "Task"}
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 STATE_MAX_AGE = 7 * 86400
@@ -724,7 +729,7 @@ class Scan:
             inp = b.get("input") or {}
             if not isinstance(inp, dict):
                 inp = {}
-            if name in DISPATCH_TOOLS and inp.get("subagent_type") == ADVISOR:
+            if name in DISPATCH_TOOLS and inp.get("subagent_type") in CONSULT_AGENTS:
                 prompt = str(inp.get("prompt") or "")
                 if re.match(r"\s*health check\b", prompt, re.I):
                     self.health_checks.append(n)
@@ -894,6 +899,14 @@ def policy_text():
         "with no consultation is held once at its end for a verification review. Consulting early is "
         "cheaper than being held later. /fable-advisor:status shows the tally; "
         "FABLE_ADVISOR_ENFORCE=nudge|off relaxes the gates." % (CFG.threshold, CFG.threshold),
+        "",
+        "4. SECURITY WORK: if `%s` is among your agent types, send code review about security or "
+        "defence mechanisms, and system or vulnerability analysis, to that agent instead of this advisor "
+        "(dispatch it with no model parameter: its model is pinned). Its review counts as the consultation "
+        "for these hooks. If the advisor's reply has a ROUTE line naming it, do the same. No hand-over when a "
+        "`[security-advisor]` line says it is standing down or that the reviewer's model is not available "
+        "to this account (it needs CVP access): then this advisor handles the security work too. "
+        "Everything else stays with this advisor." % SECURITY_REVIEWER,
     ]
     return "\n".join(lines)
 
@@ -1585,7 +1598,7 @@ def post_tool(inp):
             # pre-agent denies this call; should a build still report it here,
             # the advisor never ran for the worker, so it is no consultation.
             return
-        if tool_input.get("subagent_type") == ADVISOR and \
+        if tool_input.get("subagent_type") in CONSULT_AGENTS and \
                 not re.match(r"\s*health check\b", str(tool_input.get("prompt") or ""), re.I):
             record_consult(sc.key, tool_use_id=inp.get("tool_use_id"),
                            note=str(tool_input.get("description") or "")[:60],

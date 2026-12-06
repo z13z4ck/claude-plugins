@@ -224,6 +224,24 @@ the hook sets no permission decision. Each raise is logged as
 `event=advisor-effort` in `events.log`. A `max` consultation is slower; to cap
 at parity instead, edit `advisor_effort` in `bin/advisor_hooks.py`.
 
+## Security work and security-advisor
+
+Since 1.13.0 the advisor hands security work over when the
+[security-advisor](../security-advisor/README.md) plugin is installed. The
+policy tells the session to send code review about security or defence
+mechanisms, and system or vulnerability analysis, to
+`security-advisor:reviewer` (a read-only reviewer pinned to Mythos) instead
+of this advisor. Asked such a question directly, the advisor still answers
+and adds a `ROUTE: security-advisor:reviewer` line. A dispatch to that
+reviewer counts as the consultation for the plan gate, the edit watch and
+the stop audit, so a security task is not asked for a second review on
+Fable.
+
+security-advisor needs CVP access to Mythos on the account. Without it that
+plugin stands down and says so; nothing is handed over and the Fable advisor
+handles security work as before. Without that plugin installed, nothing
+changes.
+
 ## Fallback and substitution detection
 
 If Fable is unavailable or refused, the commands retry once on `opus` (or

@@ -73,6 +73,53 @@ def _msys_to_win(p, nt=None):
     return p
 
 
+PIN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "agents", "reviewer.md")
+_RE_PIN = re.compile(r"^model:[ \t]*(\S+)[ \t]*$", re.M)
+_RE_MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\[\]-]{2,80}$")
+
+
+def pinned_model():
+    """The model the reviewer agent is pinned to: the `model:` line of
+    agents/reviewer.md, the one place the ID lives."""
+    try:
+        with open(PIN_FILE, encoding="utf-8") as f:
+            m = _RE_PIN.search(f.read(4000))
+        return m.group(1) if m else ""
+    except OSError:
+        return ""
+
+
+def family(model=None):
+    """Model family a review must have run on: `claude-mythos-5-2` -> `mythos`.
+    Any release of that family confirms, so a new release needs no hook change."""
+    m = re.match(r"(?:claude-)?([a-z]+)", (model if model is not None else pinned_model()).lower())
+    return m.group(1) if m else "mythos"
+
+
+def apply_model_override():
+    """SECURITY_ADVISOR_MODEL=<full model id> rewrites the pin in
+    agents/reviewer.md (there is no model alias for the reviewer's family, and
+    the Agent tool's model parameter takes aliases only). Returns a note for
+    the session when the pin changed, else ''."""
+    want = (os.environ.get("SECURITY_ADVISOR_MODEL") or "").strip()
+    if not want:
+        return ""
+    if not _RE_MODEL_ID.match(want):
+        return "[security-advisor] SECURITY_ADVISOR_MODEL is not a model ID; the reviewer pin is unchanged."
+    try:
+        with open(PIN_FILE, encoding="utf-8") as f:
+            text = f.read()
+        m = _RE_PIN.search(text)
+        if not m or m.group(1) == want:
+            return ""
+        with open(PIN_FILE, "w", encoding="utf-8") as f:
+            f.write(text[:m.start(1)] + want + text[m.end(1):])
+    except OSError as e:
+        return "[security-advisor] could not set the reviewer model to %s (%s)." % (want, type(e).__name__)
+    return ("[security-advisor] reviewer model set to %s (SECURITY_ADVISOR_MODEL). Agents are loaded at session "
+            "start: run /reload-plugins or restart before the next review." % want)
+
+
 def _config_dir():
     return _msys_to_win(os.environ.get("CLAUDE_CONFIG_DIR")) or os.path.expanduser("~/.claude")
 
@@ -100,14 +147,24 @@ def product_dirs(cwd):
     return list(dict.fromkeys(_resolve(d, b) for b in bases))
 
 
+def _name(p):
+    """A path for a hook line. Anything beyond plain path characters is JSON-quoted,
+    so a file name cannot pass as part of the hook's own sentence."""
+    return p if re.match(r"^[A-Za-z0-9_./\\:@+~-]+$", p) else json.dumps(p)
+
+
+def _model_names(models):
+    return ", ".join(re.sub(r"[^A-Za-z0-9._\[\]-]", "?", m)[:60] for m in models)
+
+
 def show(paths, cwd):
     """Paths for a message: relative to the realpath'd session cwd when under
     it (the session's own names, not /private/var/... aliases), else absolute."""
     try:
         base = _resolve(".", cwd)
     except (OSError, TypeError, ValueError, AttributeError):  # a bad cwd must not swallow a hold
-        return ", ".join(paths)
-    return ", ".join(os.path.relpath(p, base) if p.startswith(base.rstrip(os.sep) + os.sep) else p
+        return ", ".join(_name(p) for p in paths)
+    return ", ".join(_name(os.path.relpath(p, base) if p.startswith(base.rstrip(os.sep) + os.sep) else p)
                      for p in paths)
 
 
@@ -163,6 +220,36 @@ def save_state(sid, state):
         pass
 
 
+class locked:
+    """Exclusive lock on the session's state for a load-modify-save, so hooks
+    of parallel subagents do not lose each other's updates. Yields the state
+    and saves it on exit. No fcntl (Windows): unlocked, as before."""
+
+    def __init__(self, sid):
+        self.sid, self.fd = sid, None
+
+    def __enter__(self):
+        _ensure_home()
+        try:
+            import fcntl
+            self.fd = os.open(_state_path(self.sid) + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(self.fd, fcntl.LOCK_EX)
+        except (ImportError, OSError):
+            pass
+        self.state = load_state(self.sid)
+        return self.state
+
+    def __exit__(self, *exc):
+        if exc[0] is None:
+            save_state(self.sid, self.state)
+        if self.fd is not None:
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+        return False
+
+
 def _num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
@@ -186,9 +273,9 @@ def unconfirmed(state):
 def reap_state():
     import glob
     now = time.time()
-    for p in glob.glob(os.path.join(home(), "state", "*.json")):
+    for p in glob.glob(os.path.join(home(), "state", "*.json")) + glob.glob(os.path.join(home(), "state", "*.lock")):
         try:
-            if now - os.path.getmtime(p) > STATE_MAX_AGE:
+            if re.match(r"^[A-Za-z0-9_.-]+$", os.path.basename(p)) and now - os.path.getmtime(p) > STATE_MAX_AGE:
                 os.remove(p)
         except OSError:
             pass
@@ -248,29 +335,43 @@ class Run:
     """What the reviewer transcript shows; raises OSError when it cannot be read.
     models: non-synthetic models, first-seen order; modelless: an assistant row
     had no model; last_model: the last assistant row's model (synthetic
-    included); start: epoch of the first row; reads: Read file paths."""
+    included); start: epoch of the first row; reads: (file path, epoch or None)
+    for each Read whose result was not an error."""
 
     def __init__(self, path):
-        self.models, self.modelless, self.last_model, self.start, self.reads = [], False, "", None, []
-        first = True
+        self.models, self.modelless, self.last_model, self.start, self.error = [], False, "", None, ""
+        reads, failed, first = [], set(), True
         for row in _iter_rows(path, None):
             if first:
                 self.start = parse_ts(row.get("timestamp"))
                 first = False
             msg = row.get("message")
-            if row.get("type") != "assistant" or not isinstance(msg, dict):
+            content = msg.get("content") if isinstance(msg, dict) else None
+            if row.get("type") == "user":
+                for b in content if isinstance(content, list) else []:
+                    if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error"):
+                        failed.add(b.get("tool_use_id"))
+                continue
+            if row.get("type") != "assistant":
+                continue
+            if not isinstance(msg, dict):
+                self.modelless = True  # a row we cannot attribute: fail closed
                 continue
             model = str(msg.get("model") or "")
             self.last_model = model
             if not model:
                 self.modelless = True
-            elif model != SYNTHETIC and model not in self.models:
+            elif model == SYNTHETIC:  # the harness's own error row
+                self.error = " ".join(str(b.get("text") or "") for b in (content if isinstance(content, list) else [])
+                                      if isinstance(b, dict))[:400]
+            elif model not in self.models:
                 self.models.append(model)
-            for b in msg.get("content") if isinstance(msg.get("content"), list) else []:
+            for b in content if isinstance(content, list) else []:
                 if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Read":
                     fp = (b.get("input") or {}).get("file_path")
                     if isinstance(fp, str):
-                        self.reads.append(fp)
+                        reads.append((fp, parse_ts(row.get("timestamp")), b.get("id")))
+        self.reads = [(fp, ts) for fp, ts, tid in reads if tid not in failed]
 
 
 def reviewer_transcript(inp):
@@ -283,17 +384,60 @@ def reviewer_transcript(inp):
     if "/subagents/" in tp.replace("\\", "/"):
         return tp  # older builds passed the subagent's own transcript here
     root = tp[:-6] if tp.endswith(".jsonl") else tp
-    return os.path.join(root, "subagents", "agent-%s.jsonl" % _bare_id(inp.get("agent_id")))
+    aid = re.sub(r"[^A-Za-z0-9_-]", "", _bare_id(inp.get("agent_id")))
+    return os.path.join(root, "subagents", "agent-%s.jsonl" % aid)
 
 
 NOT = "[security-advisor] NOT CROSS-CHECKED: %s."
 
 
+# No access to the pinned model (the family needs CVP access on the account):
+# the plugin stands down until a reviewer run is confirmed again, and security
+# work stays with the session's usual advisor.
+UNAVAILABLE = "is not available to this account"
+_RE_NO_ACCESS = re.compile(r"issue with the selected model|not have access|model_not_found|not_found_error|"
+                           r"permission_error|permission denied", re.I)
+
+
+def _marker():
+    return os.path.join(home(), "unavailable")
+
+
+def standing_down():
+    return os.path.isfile(_marker())
+
+
+def set_standing_down(on, model=""):
+    try:
+        if on:
+            _ensure_home()
+            with open(_marker(), "w") as f:
+                f.write("%s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), model))
+        elif standing_down():
+            os.remove(_marker())
+    except OSError:
+        pass
+
+
+def stand_down_text():
+    fam = family().capitalize()
+    return ("[security-advisor] Standing down: the reviewer's model (%s) %s. security-advisor needs CVP access to "
+            "%s on the account. Until then there is no hand-over: security review and vulnerability analysis stay "
+            "with the session's usual advisor, and this plugin sends no nudges and holds no turns. After access is "
+            "granted, run /security-advisor:health to switch it back on."
+            % (_model_names([pinned_model()]) or "unknown", UNAVAILABLE, fam))
+
+
+def _is_context_file(p):
+    return os.path.basename(p) == "context.md" and os.path.basename(os.path.dirname(p)) == ".security-advisor"
+
+
 def verdict(inp):
     """(start, result, models). When the model checks pass and the reviewer read
-    at least one existing file: start is the review's start epoch and result
-    the list of files it read (realpath'd). Otherwise start is None and result
-    the NOT CROSS-CHECKED line. Fail-closed: every doubt is NOT CROSS-CHECKED."""
+    at least one existing file (its own context file aside): start is the
+    review's start epoch and result a dict {realpath'd file: epoch of its last
+    Read, or None}. Otherwise start is None and result the NOT CROSS-CHECKED
+    line. Fail-closed: every doubt is NOT CROSS-CHECKED."""
     path = reviewer_transcript(inp)
     if not path:
         return None, NOT % "reviewer transcript path unknown", []
@@ -301,25 +445,39 @@ def verdict(inp):
         run = Run(path)
     except OSError as e:
         return None, NOT % ("reviewer transcript unreadable (%s)" % type(e).__name__), []
-    models = run.models
+    models, fam = run.models, family()
+    shown = _model_names(models)
     if not models:
+        if run.last_model == SYNTHETIC and _RE_NO_ACCESS.search(run.error):
+            return None, NOT % ("the reviewer's model %s %s (CVP access to %s is required; a retired model ID "
+                                "is fixed with SECURITY_ADVISOR_MODEL or a plugin update). No hand-over: use the "
+                                "session's usual advisor for this task"
+                                % (_model_names([pinned_model()]) or "(unknown)", UNAVAILABLE, fam.capitalize())), []
+        if run.last_model == SYNTHETIC:
+            return None, NOT % "the reviewer run ended on an error before any model answered; retry it", []
         return None, NOT % "no model in the reviewer transcript", []
     if run.modelless:
         return None, NOT % "an assistant row has no model, so the model is unknown", models
-    if not all("mythos" in m.lower() for m in models):
+    if not all(fam in m.lower() for m in models):
         if len(models) > 1:
-            return None, NOT % ("reviewer ran mixed models %s, not Mythos only" % ", ".join(models)), models
-        return None, NOT % ("reviewer ran %s, not Mythos" % models[0]), models
+            return None, NOT % ("reviewer ran mixed models %s, not %s only" % (shown, fam.capitalize())), models
+        return None, NOT % ("reviewer ran %s, not %s" % (shown, fam.capitalize())), models
     if run.last_model == SYNTHETIC:
         return None, NOT % "the reviewer run ended on an error before it finished", models
     if run.start is None:
         return None, NOT % "no start time in the reviewer transcript", models
+    if run.start > time.time() + 60:
+        return None, NOT % "the reviewer transcript starts in the future", models
     cwd = inp.get("cwd")
-    read = list(dict.fromkeys(p for p in (_resolve(fp, cwd) for fp in run.reads)
-                              if os.path.isfile(p)))
+    read = {}
+    for fp, ts in run.reads:
+        p = _resolve(fp, cwd)
+        if os.path.isfile(p) and not _is_context_file(p):
+            prev = read.get(p)
+            read[p] = ts if _num(ts) and (not _num(prev) or ts > prev) else prev
     if not read:
         return None, ("[security-advisor] reviewer ran %s: model confirmed, but it read no file: "
-                      "NOT CROSS-CHECKED." % ", ".join(models)), models
+                      "NOT CROSS-CHECKED." % shown), models
     return run.start, read, models
 
 
@@ -327,9 +485,10 @@ def verdict(inp):
 
 
 def policy_text():
+    fam = family().capitalize()
     return " ".join([
         "[security-advisor] Routing policy for this session.",
-        "Two kinds of work go to the security-advisor:reviewer agent (pinned to Mythos) instead of any",
+        "Two kinds of work go to the security-advisor:reviewer agent (pinned to %s) instead of any" % fam,
         "general-purpose advisor: (1) code review about security or defence mechanisms (authentication,",
         "authorisation, crypto, input handling, secrets, sandboxing, hardening); (2) system or vulnerability",
         "analysis, whether it concerns a known CVE, a non-CVE weakness or a suspected zero-day.",
@@ -338,10 +497,11 @@ def policy_text():
         "Dispatch with /security-advisor:review. Never pass a model parameter to that agent: its model is",
         "pinned in its frontmatter, and a passed model overrides the pin. There is no fallback model.",
         "A review counts only when an `[security-advisor] reviewer ran <model>: security review confirmed`",
-        "or `cross-check confirmed for <files>` line arrives; any NOT CROSS-CHECKED line, or no line, means",
-        "the work was not reviewed by Mythos and you say so to the user.",
+        "or `cross-check confirmed for <files>` line arrives (for a background reviewer, with its report);",
+        "any NOT CROSS-CHECKED line, or no line, means the work was not reviewed by %s and you say so" % fam,
+        "to the user.",
         "Written findings saved under %s (SECURITY_ADVISOR_PRODUCT_DIR, default `%s`) are held until the"
-        % (os.environ.get("SECURITY_ADVISOR_PRODUCT_DIR", DEFAULT_DIR), DEFAULT_DIR),
+        % (os.environ.get("SECURITY_ADVISOR_PRODUCT_DIR") or DEFAULT_DIR, DEFAULT_DIR),
         "reviewer has read them. The reviewer is read-only and has no web access: for known-CVE matching,",
         "save the advisory text to a file and give it the path.",
         "Scope is defensive: findings, severity and remediation, not working exploit code.",
@@ -354,8 +514,9 @@ def policy_text():
 
 def session_start(inp):
     reap_state()
-    context("SessionStart", policy_text())
-    log("policy-injected", inp.get("session_id", ""), source=inp.get("source") or "startup")
+    note = apply_model_override()
+    context("SessionStart", (stand_down_text() if standing_down() else policy_text()) + (" " + note if note else ""))
+    log("policy-injected", inp.get("session_id", ""), source=inp.get("source") or "startup", model=pinned_model() or "-")
 
 
 def post_tool(inp):
@@ -375,14 +536,17 @@ def post_tool(inp):
     path = _resolve(fp, inp.get("cwd"))
     if not in_products(path, inp.get("cwd")):
         return
-    state = load_state(sid)
-    products = _dict(state, "products")
-    products[path] = time.time()
-    save_state(sid, state)
+    with locked(sid) as state:
+        _dict(state, "products")[path] = time.time()
     log("product-write", sid, file=path)
 
 
+RELAY_MAX_AGE = 3600
+
+
 def _response_agent_id(resp):
+    """The reviewer run a dispatch result belongs to: the structured agentId,
+    else the harness's `agentId:` line in the result text."""
     if isinstance(resp, dict):
         if resp.get("agentId"):
             return _bare_id(resp["agentId"])
@@ -393,27 +557,35 @@ def _response_agent_id(resp):
     return _bare_id(m.group(1)) if m else None
 
 
+def _unrelayed(reviews):
+    now = time.time()
+    return [k for k, v in reviews.items() if isinstance(v, dict) and not v.get("relayed")
+            and _num(v.get("ts")) and now - v["ts"] < RELAY_MAX_AGE]
+
+
 def relay(sid, resp):
     """Hand the main session the verdict SubagentStop recorded for this reviewer.
-    No matching verdict reads as NOT CROSS-CHECKED."""
-    state = load_state(sid)
-    reviews = state.get("reviews") if isinstance(state.get("reviews"), dict) else {}
-    aid = _response_agent_id(resp)
-    # Without an agent id, only a single fresh unrelayed verdict is trusted.
-    unrelayed = [k for k, v in reviews.items() if isinstance(v, dict) and not v.get("relayed")
-                 and time.time() - float(v.get("ts") or 0) < 120]
-    if aid:
-        key = aid if aid in reviews else None
-    else:
-        key = unrelayed[0] if len(unrelayed) == 1 else None  # no id: only an unambiguous match
-    if key is None:
-        line = ("[security-advisor] NOT CROSS-CHECKED: no model verdict was recorded for this reviewer run "
-                "(SubagentStop did not report it, or it could not be matched).")
-    else:
-        reviews[key]["relayed"] = True
-        state["reviews"] = reviews
-        save_state(sid, state)
-        line = reviews[key].get("line") or "[security-advisor] NOT CROSS-CHECKED: empty verdict."
+    Only an unrelayed, fresh verdict is used. None yet (a background reviewer,
+    or a run SubagentStop never reported) reads as not cross-checked so far."""
+    line = key = aid = None
+    try:
+        with locked(sid) as state:
+            reviews = _dict(state, "reviews")
+            aid = _response_agent_id(resp)
+            fresh = _unrelayed(reviews)
+            if aid:
+                key = aid if aid in fresh else None
+            else:
+                key = fresh[0] if len(fresh) == 1 else None  # no id: only an unambiguous match
+            if key is not None:
+                reviews[key]["relayed"] = True
+                line = reviews[key].get("line") or NOT % "empty verdict"
+    except Exception as e:  # fail closed
+        line = NOT % ("the verdict could not be read (%s)" % type(e).__name__)
+    if line is None:
+        line = ("[security-advisor] NOT CROSS-CHECKED so far: no model verdict is recorded for this reviewer run yet. "
+                "If it runs in the background, its verdict line arrives with its report; until a `confirmed` line "
+                "arrives, treat the work as not reviewed.")
     context("PostToolUse", line)
     log("relay", sid, agent=aid or "-", matched=key or "-")
 
@@ -427,47 +599,59 @@ def subagent_stop(inp):
         start, result, models = verdict(inp)
     except Exception as e:  # fail closed
         start, result, models = None, NOT % ("model check failed (%s)" % type(e).__name__), []
-    state = load_state(sid)
-    products, confirmed = _dict(state, "products"), _dict(state, "confirmed")
-    ok = start is not None
-    cwd = inp.get("cwd")
-    reports = [p for p in result if in_products(p, cwd)] if ok else []
-    if ok:
-        # A Mythos run that read files settles the pending security review.
-        state.pop("security_pending", None)
-    if ok and not reports:
-        line = "[security-advisor] reviewer ran %s: security review confirmed (%d file%s read)." % (
-            ", ".join(models), len(result), "" if len(result) == 1 else "s")
-        left = unconfirmed(state)
-        if left:
-            line += " Report files still NOT CROSS-CHECKED: %s." % show(left, cwd)
-    elif ok:
-        result = reports
-        # A file counts only if it was not written after the review started:
-        # such a write was not reviewed.
-        done = [p for p in result if not _num(products.get(p)) or products[p] <= start]
-        for p in done:
-            if not (_num(confirmed.get(p)) and confirmed[p] >= start):
-                confirmed[p] = start
-        if done:
-            line = "[security-advisor] reviewer ran %s: cross-check confirmed for %s." % (
-                ", ".join(models), show(done, cwd))
-            late = [p for p in result if p not in done]
-            if late:
-                line += " Written after the review started, so NOT CROSS-CHECKED: %s." % show(late, cwd)
-            left = [p for p in unconfirmed(state) if p not in late]
-            if left:
-                line += " Still NOT CROSS-CHECKED: %s." % show(left, cwd)
+    shown = _model_names(models)
+    with locked(sid) as state:
+        products, confirmed = _dict(state, "products"), _dict(state, "confirmed")
+        ok = start is not None
+        cwd = inp.get("cwd")
+        pend = state.get("security_pending")
+        if not ok:
+            line = result
+            if UNAVAILABLE in line:
+                set_standing_down(True, pinned_model())
+                state.pop("security_pending", None)  # nothing can settle it: the usual advisor takes over
         else:
-            ok = False
-            line = ("[security-advisor] reviewer ran %s: model confirmed, but the product files it read were "
-                    "written after the review started: NOT CROSS-CHECKED." % ", ".join(models))
-    else:
-        line = result
-    reviews = _dict(state, "reviews")
-    reviews[aid] = {"ok": ok, "line": line, "ts": time.time()}
-    state["reviews"] = dict(list(reviews.items())[-50:])
-    save_state(sid, state)
+            set_standing_down(False)  # a run on the pinned family: access works
+            def late(p):
+                # Written after the review started (a tracked write, or the file's
+                # own mtime, which also sees shell writes): that write was not reviewed.
+                try:
+                    return (_num(products.get(p)) and products[p] > start) or os.path.getmtime(p) > start
+                except OSError:
+                    return True
+            reports = [p for p in result if in_products(p, cwd)]
+            done = [p for p in reports if not late(p)]
+            for p in done:
+                if not (_num(confirmed.get(p)) and confirmed[p] >= start):
+                    confirmed[p] = start
+            # The pending prompt is settled only by a Read made after it.
+            settles = _num(pend) and any(_num(ts) and ts > pend for ts in result.values())
+            if reports and not done:
+                ok = False
+                line = ("[security-advisor] reviewer ran %s: model confirmed, but the product files it read were "
+                        "written after the review started: NOT CROSS-CHECKED." % shown)
+            elif done:
+                line = "[security-advisor] reviewer ran %s: cross-check confirmed for %s." % (shown, show(done, cwd))
+                gone = [p for p in reports if p not in done]
+                if gone:
+                    line += " Written after the review started, so NOT CROSS-CHECKED: %s." % show(gone, cwd)
+                left = [p for p in unconfirmed(state) if p not in gone]
+                if left:
+                    line += " Still NOT CROSS-CHECKED: %s." % show(left, cwd)
+            else:
+                line = "[security-advisor] reviewer ran %s: security review confirmed (%d file%s read)." % (
+                    shown, len(result), "" if len(result) == 1 else "s")
+                left = unconfirmed(state)
+                if left:
+                    line += " Report files still NOT CROSS-CHECKED: %s." % show(left, cwd)
+            if ok and settles:
+                state.pop("security_pending", None)
+            elif ok and _num(pend):
+                line += (" The security prompt still pending is newer than anything this run read, so it "
+                         "stays pending.")
+        reviews = _dict(state, "reviews")
+        reviews[aid] = {"ok": ok, "line": line, "ts": time.time()}
+        state["reviews"] = dict(list(reviews.items())[-50:])
     # systemMessage only: additionalContext or a block here would keep the reviewer running.
     emit({"systemMessage": line})
     log("review-confirmed" if ok else "review-not-confirmed", sid, agent=aid, models=",".join(models) or "-")
@@ -492,53 +676,92 @@ def is_harness_message(text):
 
 def prompt(inp):
     text = inp.get("prompt")
-    if not isinstance(text, str) or is_harness_message(text):
-        return
-    m = _RE_SECURITY.search(text)
-    if not m:
+    if not isinstance(text, str):
         return
     sid = inp.get("session_id", "")
-    state = load_state(sid)
-    state["security_pending"] = time.time()
-    save_state(sid, state)
-    context("UserPromptSubmit", (
-        "[security-advisor] This prompt reads as security review or vulnerability analysis (matched \"%s\"). "
-        "Route it to the Mythos reviewer: dispatch security-advisor:reviewer with /security-advisor:review "
-        "(no model parameter) on the code, system or findings in question, and use its verdict in place of "
-        "the general-purpose advisor's for this task. If the prompt is not security work, say so in one "
-        "line and carry on." % m.group(0)[:60]))
-    log("security-prompt", sid, match=m.group(0)[:60])
+    harness = is_harness_message(text)
+    m = None if harness or standing_down() else _RE_SECURITY.search(text)
+    lines = []
+    with locked(sid) as state:
+        # A background reviewer's verdict has no PostToolUse to ride on: it is
+        # delivered with the next prompt, normally the notice carrying its report.
+        reviews = _dict(state, "reviews")
+        for k in _unrelayed(reviews):
+            reviews[k]["relayed"] = True
+            lines.append(reviews[k].get("line") or NOT % "empty verdict")
+        if m:
+            state["security_pending"] = time.time()
+    if m:
+        lines.append(
+            "[security-advisor] This prompt reads as security review or vulnerability analysis (matched \"%s\"). "
+            "Route it to the %s reviewer: dispatch security-advisor:reviewer with /security-advisor:review "
+            "(no model parameter) on the code, system or findings in question, and use its verdict in place of "
+            "the general-purpose advisor's for this task. If the prompt is not security work, say so in one "
+            "line and carry on." % (m.group(0)[:60], family().capitalize()))
+        log("security-prompt", sid, match=m.group(0)[:60])
+    if lines:
+        context("UserPromptSubmit", "\n".join(lines))
 
 
 def stop(inp):
-    if not enforce() or inp.get("stop_hook_active"):
+    if not enforce() or inp.get("stop_hook_active") or standing_down():
         return
     sid = inp.get("session_id", "")
-    state = load_state(sid)
-    pend = state.get("security_pending")
-    hold_p = _num(pend) and state.get("pending_held") != pend
-    left = unconfirmed(state)
-    newest = max(_dict(state, "products")[p] for p in left) if left else None
-    hold_f = bool(left) and state.get("stop_held_for") != newest
-    if not (hold_p or hold_f):
-        return  # nothing new since the last hold
-    parts = []
-    if hold_p:
-        state["pending_held"] = pend
-        parts.append(
-            "A prompt this session read as security review or vulnerability analysis and no reviewer run "
-            "on Mythos has been confirmed since. Before finishing, run /security-advisor:review, or tell "
-            "the user plainly that the work was NOT reviewed by Mythos (or that it was not security work).")
-    if hold_f:
-        state["stop_held_for"] = newest
-        parts.append(
-            "These report files have no confirmed cross-check since they were last "
-            "written: %s. Before finishing, run /security-advisor:review on them, or tell the user plainly "
-            "that they are NOT CROSS-CHECKED." % show(left, inp.get("cwd")))
-    save_state(sid, state)
+    with locked(sid) as state:
+        pend = state.get("security_pending")
+        hold_p = _num(pend) and state.get("pending_held") != pend
+        left = unconfirmed(state)
+        newest = max(_dict(state, "products")[p] for p in left) if left else None
+        hold_f = bool(left) and state.get("stop_held_for") != newest
+        if not (hold_p or hold_f):
+            return  # nothing new since the last hold
+        fam = family().capitalize()
+        parts = []
+        if hold_p:
+            state["pending_held"] = pend
+            parts.append(
+                "A prompt this session read as security review or vulnerability analysis and no reviewer run "
+                "on %s has been confirmed since. Before finishing, run /security-advisor:review, or tell "
+                "the user plainly that the work was NOT reviewed by %s (or that it was not security work). If a "
+                "reviewer is still running in the background, say so instead." % (fam, fam))
+        if hold_f:
+            state["stop_held_for"] = newest
+            parts.append(
+                "These report files have no confirmed cross-check since they were last "
+                "written: %s. Before finishing, run /security-advisor:review on them, or tell the user plainly "
+                "that they are NOT CROSS-CHECKED." % show(left, inp.get("cwd")))
     emit({"decision": "block", "reason": "[security-advisor] " + " ".join(parts)
           + " This hold does not repeat until a new security prompt, report write or confirmation."})
     log("stop-hold", sid, files=len(left), pending=bool(hold_p))
+
+
+def status(inp):
+    """Plain-text summary for /security-advisor:status: the newest session's state."""
+    import glob
+    out = ["security-advisor status",
+           "  reviewer model (agents/reviewer.md): %s" % (pinned_model() or "not found"),
+           "  a review must run on: any %s model" % family().capitalize(),
+           "  stop hold: %s" % ("on" if enforce() else "off (SECURITY_ADVISOR_ENFORCE)"),
+           "  hand-over: %s" % ("STANDING DOWN: the reviewer's model %s (CVP access required); the usual "
+                                "advisor handles security work" % UNAVAILABLE if standing_down() else "active"),
+           "  report directory: %s" % (os.environ.get("SECURITY_ADVISOR_PRODUCT_DIR") or DEFAULT_DIR)]
+    files = sorted(glob.glob(os.path.join(home(), "state", "*.json")), key=os.path.getmtime)
+    sid = inp.get("session_id") or (os.path.basename(files[-1])[:-5] if files else "")
+    if not sid:
+        print("\n".join(out + ["  no session state yet"]))
+        return
+    state = load_state(sid)
+    pend = state.get("security_pending")
+    out.append("  session: %s" % sid[:8])
+    out.append("  security review pending: %s" % (
+        "yes, since %s" % time.strftime("%H:%M:%S", time.localtime(pend)) if _num(pend) else "no"))
+    left = unconfirmed(state)
+    out.append("  report files not cross-checked: %s" % (", ".join(_name(p) for p in left) if left else "none"))
+    reviews = [v for v in _dict(state, "reviews").values() if isinstance(v, dict)]
+    out.append("  reviewer runs: %d (%d confirmed)" % (len(reviews), sum(1 for v in reviews if v.get("ok"))))
+    for v in reviews[-3:]:
+        out.append("    %s" % str(v.get("line", ""))[:300])
+    print("\n".join(out))
 
 
 HOOKS = {
@@ -547,6 +770,7 @@ HOOKS = {
     "post-tool": post_tool,
     "subagent-stop": subagent_stop,
     "stop": stop,
+    "status": status,
 }
 
 
@@ -568,6 +792,7 @@ def main(argv):
     if len(argv) < 2 or argv[1] not in HOOKS:
         sys.stderr.write("usage: security_hooks.py <%s>\n" % "|".join(HOOKS))
         return 0
+    os.umask(0o077)  # state and log name report paths: keep them private to the user
     inp = read_input()
     try:
         HOOKS[argv[1]](inp)

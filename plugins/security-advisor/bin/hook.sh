@@ -25,7 +25,8 @@ case "${OSTYPE:-}" in
     ;;
 esac
 
-# Hook payloads and transcripts are UTF-8; Windows Python otherwise decodes
-# pipes and files with the ANSI code page.
-export PYTHONUTF8=1
-exec $PY "$DIR/security_hooks.py" "$@"
+# -I: isolated mode, so a PYTHONPATH or a json.py in the reviewed project cannot
+# shadow the standard library and disable or impersonate the hooks.
+# -X utf8: hook payloads and transcripts are UTF-8; Windows Python otherwise
+# decodes pipes and files with the ANSI code page (-I ignores PYTHONUTF8).
+exec $PY -I -X utf8 "$DIR/security_hooks.py" "$@"

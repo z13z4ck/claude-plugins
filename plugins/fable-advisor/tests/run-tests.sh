@@ -627,6 +627,20 @@ t_consult
 run_hook plan-gate '"tool_name":"ExitPlanMode"'
 [ -z "$HOOK_OUT" ] && ok "consultation after EnterPlanMode opens the gate" || no "gate stayed shut" "$HOOK_OUT"
 
+new_transcript gsec
+t_prompt "plan the auth hardening"; t_enter_plan
+t_tool_use Agent '{"subagent_type":"security-advisor:reviewer","description":"security review","prompt":"Mode: code review. Files: auth.py"}'
+run_hook plan-gate '"tool_name":"ExitPlanMode"'
+[ -z "$HOOK_OUT" ] && ok "a security-advisor review counts as the consultation" || no "security review not counted" "$HOOK_OUT"
+new_transcript gsec2
+t_prompt "plan the auth hardening"; t_enter_plan
+t_tool_use Agent '{"subagent_type":"general-purpose","description":"look around","prompt":"find auth code"}'
+run_hook plan-gate '"tool_name":"ExitPlanMode"'
+[ "$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecision)" = "deny" ] && ok "another subagent still does not count" || no "any subagent counted" "$HOOK_OUT"
+run_hook session-start '"source":"startup"'
+contains "$(context_of "$HOOK_OUT")" "4. SECURITY WORK: if \`security-advisor:reviewer\` is among your agent types" && ok "policy hands security work to the security reviewer" || no "security hand-over missing" "$HOOK_OUT"
+grep -q 'ROUTE: security-advisor:reviewer' "$BIN/../agents/advisor.md" && ok "advisor prompt has the ROUTE line" || no "ROUTE rule missing"
+
 new_transcript g2
 t_consult; t_prompt "now plan the migration"; t_enter_plan
 run_hook plan-gate '"tool_name":"ExitPlanMode"'
