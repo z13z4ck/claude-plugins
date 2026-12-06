@@ -24,6 +24,7 @@ open (any error is logged and the hook prints nothing). Python 3 standard
 library only.
 """
 
+import calendar
 import json
 import os
 import re
@@ -65,9 +66,20 @@ def home():
     return _msys_to_win(os.environ.get("ANALYSIS_ADVISOR_HOME")) or os.path.join(_config_dir(), "analysis-advisor")
 
 
+def _resolve(path, base):
+    base = _msys_to_win(base or "") or os.getcwd()
+    return os.path.realpath(os.path.join(base, os.path.expanduser(_msys_to_win(path))))
+
+
 def product_dir(cwd):
-    d = _msys_to_win(os.environ.get("ANALYSIS_ADVISOR_PRODUCT_DIR")) or "products"
-    return os.path.normpath(os.path.join(cwd or os.getcwd(), os.path.expanduser(d)))
+    """The product directory, realpath'd; a relative setting is taken from the
+    project root (CLAUDE_PROJECT_DIR) when set, else the session cwd."""
+    d = os.environ.get("ANALYSIS_ADVISOR_PRODUCT_DIR") or "products"
+    return _resolve(d, os.environ.get("CLAUDE_PROJECT_DIR") or cwd)
+
+
+def _in_dir(path, d):
+    return path == d or path.startswith(d.rstrip(os.sep) + os.sep)
 
 
 # --- state + log ------------------------------------------------------------
@@ -162,31 +174,48 @@ def _iter_rows(path, needles):
                 yield row
 
 
-def _text(content):
-    if isinstance(content, list):
-        return " ".join(str(b.get("text", "")) for b in content if isinstance(b, dict))
-    return str(content or "")
+_RE_TS = re.compile(r"^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d+))?Z$")
 
 
-def reviewer_run(path):
-    """(models, first prompt): the models the reviewer's assistant rows ran on,
-    first-seen order (skipping "<synthetic>"), and the text of its first user
-    row; raises OSError when the transcript cannot be read."""
-    models, prompt = [], None
-    for row in _iter_rows(path, ['"assistant"', '"user"']):
-        if row.get("type") == "user" and prompt is None:
+def parse_ts(value):
+    """ISO-8601 UTC transcript timestamp -> epoch seconds, or None."""
+    m = _RE_TS.match(value) if isinstance(value, str) else None
+    if not m:
+        return None
+    try:
+        t = calendar.timegm(tuple(int(x) for x in m.groups()[:6]) + (0, 0, 0))
+    except (ValueError, OverflowError):
+        return None
+    return float(t) + (float("0." + m.group(7)) if m.group(7) else 0.0)
+
+
+class Run:
+    """What the reviewer transcript shows; raises OSError when it cannot be read.
+    models: non-synthetic models, first-seen order; modelless: an assistant row
+    had no model; last_model: the last assistant row's model (synthetic
+    included); start: epoch of the first row; reads: Read file paths."""
+
+    def __init__(self, path):
+        self.models, self.modelless, self.last_model, self.start, self.reads = [], False, "", None, []
+        first = True
+        for row in _iter_rows(path, None):
+            if first:
+                self.start = parse_ts(row.get("timestamp"))
+                first = False
             msg = row.get("message")
-            prompt = _text(msg.get("content") if isinstance(msg, dict) else "")
-            continue
-        if row.get("type") != "assistant":
-            continue
-        msg = row.get("message")
-        if not isinstance(msg, dict):
-            continue
-        model = str(msg.get("model") or "")
-        if model and model != SYNTHETIC and model not in models:
-            models.append(model)
-    return models, prompt or ""
+            if row.get("type") != "assistant" or not isinstance(msg, dict):
+                continue
+            model = str(msg.get("model") or "")
+            self.last_model = model
+            if not model:
+                self.modelless = True
+            elif model != SYNTHETIC and model not in self.models:
+                self.models.append(model)
+            for b in msg.get("content") if isinstance(msg.get("content"), list) else []:
+                if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Read":
+                    fp = (b.get("input") or {}).get("file_path")
+                    if isinstance(fp, str):
+                        self.reads.append(fp)
 
 
 def reviewer_transcript(inp):
@@ -202,26 +231,38 @@ def reviewer_transcript(inp):
     return os.path.join(root, "subagents", "agent-%s.jsonl" % _bare_id(inp.get("agent_id")))
 
 
+NOT = "[analysis-advisor] NOT CROSS-CHECKED: %s."
+
+
 def verdict(inp):
-    """(confirmed, line, models, health). Fail-closed: only an all-Mythos transcript confirms."""
+    """(confirmed_at, line, models). confirmed_at is the epoch the review
+    started when it is a confirmed cross-check, else None. Fail-closed: every
+    doubt is NOT CROSS-CHECKED."""
     path = reviewer_transcript(inp)
     if not path:
-        return False, "[analysis-advisor] NOT CROSS-CHECKED: reviewer transcript path unknown.", [], False
+        return None, NOT % "reviewer transcript path unknown", []
     try:
-        models, prompt = reviewer_run(path)
+        run = Run(path)
     except OSError as e:
-        return False, "[analysis-advisor] NOT CROSS-CHECKED: reviewer transcript unreadable (%s)." % (
-            type(e).__name__), [], False
-    health = bool(re.match(r"\s*health check\b", prompt, re.I))
+        return None, NOT % ("reviewer transcript unreadable (%s)" % type(e).__name__), []
+    models = run.models
     if not models:
-        return False, "[analysis-advisor] NOT CROSS-CHECKED: no model in the reviewer transcript.", [], health
-    if all("mythos" in m.lower() for m in models):
-        return True, "[analysis-advisor] reviewer ran %s: cross-check confirmed." % ", ".join(models), models, health
-    if len(models) > 1:
-        why = "reviewer ran mixed models %s, not Mythos only" % ", ".join(models)
-    else:
-        why = "reviewer ran %s, not Mythos" % models[0]
-    return False, "[analysis-advisor] NOT CROSS-CHECKED: %s." % why, models, health
+        return None, NOT % "no model in the reviewer transcript", []
+    if run.modelless:
+        return None, NOT % "an assistant row has no model, so the model is unknown", models
+    if not all("mythos" in m.lower() for m in models):
+        if len(models) > 1:
+            return None, NOT % ("reviewer ran mixed models %s, not Mythos only" % ", ".join(models)), models
+        return None, NOT % ("reviewer ran %s, not Mythos" % models[0]), models
+    if run.last_model == SYNTHETIC:
+        return None, NOT % "the reviewer run ended on an error before it finished", models
+    if run.start is None:
+        return None, NOT % "no start time in the reviewer transcript", models
+    pdir = product_dir(inp.get("cwd"))
+    if not any(_in_dir(_resolve(fp, inp.get("cwd")), pdir) for fp in run.reads):
+        return None, ("[analysis-advisor] reviewer ran %s: model confirmed, but it read no product file: "
+                      "NOT CROSS-CHECKED." % ", ".join(models)), models
+    return run.start, "[analysis-advisor] reviewer ran %s: cross-check confirmed." % ", ".join(models), models
 
 
 # --- hooks ------------------------------------------------------------------
@@ -250,10 +291,6 @@ def session_start(inp):
     log("policy-injected", inp.get("session_id", ""), source=inp.get("source") or "startup")
 
 
-def _in_dir(path, d):
-    return path == d or path.startswith(d.rstrip(os.sep) + os.sep)
-
-
 def post_tool(inp):
     tool = inp.get("tool_name")
     ti = inp.get("tool_input") if isinstance(inp.get("tool_input"), dict) else {}
@@ -267,9 +304,8 @@ def post_tool(inp):
     fp = ti.get("file_path")
     if not isinstance(fp, str) or not fp:
         return
-    cwd = _msys_to_win(inp.get("cwd") or "") or os.getcwd()
-    path = os.path.normpath(os.path.join(cwd, os.path.expanduser(_msys_to_win(fp))))
-    if not _in_dir(path, product_dir(cwd)):
+    path = _resolve(fp, inp.get("cwd"))
+    if not _in_dir(path, product_dir(inp.get("cwd"))):
         return
     state = load_state(sid)
     state["last_product_write"] = time.time()
@@ -295,7 +331,9 @@ def relay(sid, resp):
     state = load_state(sid)
     reviews = state.get("reviews") if isinstance(state.get("reviews"), dict) else {}
     aid = _response_agent_id(resp)
-    unrelayed = [k for k, v in reviews.items() if isinstance(v, dict) and not v.get("relayed")]
+    # Without an agent id, only a single fresh unrelayed verdict is trusted.
+    unrelayed = [k for k, v in reviews.items() if isinstance(v, dict) and not v.get("relayed")
+                 and time.time() - float(v.get("ts") or 0) < 120]
     if aid:
         key = aid if aid in reviews else None
     else:
@@ -318,16 +356,18 @@ def subagent_stop(inp):
     sid = inp.get("session_id", "")
     aid = _bare_id(inp.get("agent_id")) or "unknown"
     try:
-        ok, line, models, health = verdict(inp)
+        confirmed_at, line, models = verdict(inp)
     except Exception as e:  # fail closed
-        ok, line, models, health = False, "[analysis-advisor] NOT CROSS-CHECKED: model check failed (%s)." % (
-            type(e).__name__), [], False
+        confirmed_at, line, models = None, NOT % ("model check failed (%s)" % type(e).__name__), []
+    ok = confirmed_at is not None
     state = load_state(sid)
     reviews = state.get("reviews") if isinstance(state.get("reviews"), dict) else {}
     reviews[aid] = {"ok": ok, "line": line, "ts": time.time()}
     state["reviews"] = dict(list(reviews.items())[-50:])
-    if ok and not health:  # a health check proves the model, not a review of any product
-        state["last_confirmed"] = time.time()
+    last = state.get("last_confirmed")
+    if ok and not (isinstance(last, (int, float)) and last >= confirmed_at):
+        # The review's start, not its end: a write made while it ran was not reviewed.
+        state["last_confirmed"] = confirmed_at
     save_state(sid, state)
     # systemMessage only: additionalContext or a block here would keep the reviewer running.
     emit({"systemMessage": line})

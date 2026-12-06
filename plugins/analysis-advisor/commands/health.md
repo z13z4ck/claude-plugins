@@ -15,9 +15,11 @@ Health-check the reviewer pipeline:
 3. Do not retry on another model.
 4. Conclude with one line, one of:
    - "Reviewer operational on <model from the hook line>" — only when the hook
-     line reads `reviewer ran <model>: cross-check confirmed.`
-   - "Reviewer NOT operational: <the hook's NOT CROSS-CHECKED reason>" — when
-     the hook line says NOT CROSS-CHECKED.
+     line reads `reviewer ran <model>: model confirmed, but it read no product
+     file: NOT CROSS-CHECKED.` That is the expected line for a health check:
+     the model is confirmed, and no product was reviewed.
+   - "Reviewer NOT operational: <the hook's NOT CROSS-CHECKED reason>" — for
+     any other NOT CROSS-CHECKED line.
    - "Reviewer NOT operational: no hook line arrived, the model could not be
      confirmed" — when no `[analysis-advisor]` line arrived (hooks not
      loaded, or python3 missing).

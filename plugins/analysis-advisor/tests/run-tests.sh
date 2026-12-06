@@ -22,7 +22,7 @@ case "$(uname -s)" in
     ;;
 esac
 trap 'rm -rf "$ANALYSIS_ADVISOR_HOME" "$WORK"' EXIT
-unset ANALYSIS_ADVISOR_ENFORCE ANALYSIS_ADVISOR_PRODUCT_DIR
+unset ANALYSIS_ADVISOR_ENFORCE ANALYSIS_ADVISOR_PRODUCT_DIR CLAUDE_PROJECT_DIR
 export PYTHONUTF8=1
 
 ok() {
@@ -76,14 +76,28 @@ new_session() {
   : >"$T"
   mkdir -p "$WORK/$SID/subagents"
 }
-# reviewer_transcript <agent id> <prompt> <model>...  (one assistant row per model)
+# reviewer_transcript <agent id> <file it Reads, or -> <model>...
+# One assistant row per model ("-" = a row with no model); the first one Reads
+# the file. Rows are stamped now + START_OFFSET seconds (default 0); with
+# NO_TS=1 they carry no timestamp.
 reviewer_transcript() {
-  local aid="$1" prompt="$2" f
+  local aid="$1" read="$2" f ts first=1 content
   shift 2
   f="$WORK/$SID/subagents/agent-$aid.jsonl"
-  printf '{"type":"user","isSidechain":true,"message":{"role":"user","content":"%s"}}\n' "$prompt" >"$f"
+  ts="$(py -c 'import datetime,sys; print((datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(seconds=float(sys.argv[1]))).strftime("%Y-%m-%dT%H:%M:%S.%fZ"))' "${START_OFFSET:-0}")"
+  [ "${NO_TS:-0}" = 1 ] && ts=""
+  printf '{"type":"user","isSidechain":true,%s"message":{"role":"user","content":"Cross-check the brief."}}\n' "${ts:+\"timestamp\":\"$ts\",}" >"$f"
   for m in "$@"; do
-    printf '{"type":"assistant","isSidechain":true,"message":{"id":"msg-%s","role":"assistant","model":"%s","content":[{"type":"text","text":"MODEL: x"}]}}\n' "$m" "$m" >>"$f"
+    content='[{"type":"text","text":"MODEL: x"}]'
+    if [ "$first" = 1 ] && [ "$read" != "-" ]; then
+      content="[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Read\",\"input\":{\"file_path\":\"$read\"}}]"
+    fi
+    first=0
+    if [ "$m" = "-" ]; then
+      printf '{"type":"assistant","isSidechain":true,%s"message":{"role":"assistant","content":%s}}\n' "${ts:+\"timestamp\":\"$ts\",}" "$content" >>"$f"
+    else
+      printf '{"type":"assistant","isSidechain":true,%s"message":{"id":"msg-%s","role":"assistant","model":"%s","content":%s}}\n' "${ts:+\"timestamp\":\"$ts\",}" "$m" "$m" "$content" >>"$f"
+    fi
   done
 }
 
@@ -109,7 +123,8 @@ grep -qx 'model: claude-mythos-5-2' "$PLUGIN/agents/reviewer.md" && ok "reviewer
 grep -qx 'tools: Read, Grep, Glob' "$PLUGIN/agents/reviewer.md" && ok "reviewer tools are Read, Grep, Glob" || no "tools wrong"
 grep -q 'Do NOT pass' "$PLUGIN/commands/cross-check.md" && ! grep -qiE '\b(opus|sonnet|haiku|fable)\b' "$PLUGIN/commands/cross-check.md" \
   && ok "cross-check passes no model and names no fallback" || no "cross-check model/fallback wrong"
-[ -z "$(grep -rniE 'defen[cs]e|mili''tary' "$PLUGIN")" ] && ok "no restricted words in the plugin" || no "restricted words found"
+[ -z "$(grep -rniE 'defen[cs]e|mili''tary' "$PLUGIN" "$PLUGIN/../../.claude-plugin/marketplace.json" "$PLUGIN/../../README.md")" ] \
+  && ok "no restricted words in the plugin, marketplace or root README" || no "restricted words found"
 
 # =============================================================================
 section "session-start"
@@ -121,30 +136,49 @@ contains "$ctx" "/analysis-advisor:cross-check" && contains "$ctx" "Never pass a
 
 # =============================================================================
 section "subagent-stop: fail-closed model check"
+P="$CWD/products/brief.md"
 new_session m1
-reviewer_transcript a1 "review products/x.md" claude-mythos-5-2 "<synthetic>"
+reviewer_transcript a1 "$P" claude-mythos-5-2
 sub_stop a1
 contains "$(jget "$OUT" systemMessage)" "reviewer ran claude-mythos-5-2: cross-check confirmed." && ok "Mythos-only -> confirmed" || no "mythos not confirmed" "$OUT"
 [ -z "$(jget "$OUT" decision)" ] && [ -z "$(jget "$OUT" hookSpecificOutput)" ] && ok "never blocks or feeds the reviewer" || no "subagent-stop output wrong" "$OUT"
 relay a1
 contains "$(jget "$OUT" hookSpecificOutput.additionalContext)" "cross-check confirmed" && ok "post-tool relays the confirmed line" || no "relay missing" "$OUT"
 
-reviewer_transcript a2 "review" claude-opus-5-5
+reviewer_transcript a2 "$P" claude-opus-5-5
 sub_stop a2
 contains "$(jget "$OUT" systemMessage)" "NOT CROSS-CHECKED: reviewer ran claude-opus-5-5, not Mythos" && ok "Opus -> NOT CROSS-CHECKED" || no "opus accepted" "$OUT"
-relay a2
-contains "$(jget "$OUT" hookSpecificOutput.additionalContext)" "NOT CROSS-CHECKED" && ok "post-tool relays NOT CROSS-CHECKED" || no "relay wrong" "$OUT"
+run_hook post-tool '"tool_name":"Agent","tool_input":{"subagent_type":"analysis-advisor:reviewer"},"tool_response":[{"type":"text","text":"VERDICT: x\nagentId: a2 (use SendMessage)"}]'
+contains "$(jget "$OUT" hookSpecificOutput.additionalContext)" "NOT CROSS-CHECKED: reviewer ran claude-opus-5-5" && ok "post-tool relays NOT CROSS-CHECKED, matched by agentId in the result text" || no "relay wrong" "$OUT"
 
-reviewer_transcript a3 "review" claude-mythos-5-2 claude-opus-5-5
+reviewer_transcript a3 "$P" claude-mythos-5-2 claude-opus-5-5
 sub_stop a3
 contains "$(jget "$OUT" systemMessage)" "NOT CROSS-CHECKED: reviewer ran mixed models" && ok "mixed -> NOT CROSS-CHECKED" || no "mixed accepted" "$OUT"
 
 sub_stop a-missing
 contains "$(jget "$OUT" systemMessage)" "NOT CROSS-CHECKED: reviewer transcript unreadable" && ok "missing transcript -> NOT CROSS-CHECKED" || no "missing transcript" "$OUT"
 
-reviewer_transcript a4 "review"
+reviewer_transcript a4 "$P"
 sub_stop a4
 contains "$(jget "$OUT" systemMessage)" "NOT CROSS-CHECKED: no model" && ok "no model rows -> NOT CROSS-CHECKED" || no "empty transcript" "$OUT"
+
+reviewer_transcript a6 "$P" claude-mythos-5-2 "<synthetic>"
+sub_stop a6
+contains "$(jget "$OUT" systemMessage)" "NOT CROSS-CHECKED: the reviewer run ended on an error" && ok "run ending on a synthetic error row -> NOT CROSS-CHECKED" || no "error-ended run confirmed" "$OUT"
+
+reviewer_transcript a7 "$P" claude-mythos-5-2 -
+sub_stop a7
+contains "$(jget "$OUT" systemMessage)" "NOT CROSS-CHECKED: an assistant row has no model" && ok "a model-less assistant row -> NOT CROSS-CHECKED" || no "model-less row confirmed" "$OUT"
+
+NO_TS=1 reviewer_transcript a8 "$P" claude-mythos-5-2
+sub_stop a8
+contains "$(jget "$OUT" systemMessage)" "NOT CROSS-CHECKED: no start time" && ok "no timestamp -> NOT CROSS-CHECKED" || no "untimed run confirmed" "$OUT"
+
+reviewer_transcript a9 - claude-mythos-5-2
+sub_stop a9
+msg="$(jget "$OUT" systemMessage)"
+contains "$msg" "model confirmed, but it read no product file: NOT CROSS-CHECKED" && ! contains "$msg" "cross-check confirmed" \
+  && ok "Mythos run that read no product -> model confirmed, NOT CROSS-CHECKED" || no "no-read run" "$OUT"
 
 sub_stop a5 "general-purpose"
 [ -z "$OUT" ] && ok "other agent types are ignored" || no "other agent type acted on" "$OUT"
@@ -156,7 +190,6 @@ contains "$(jget "$OUT" hookSpecificOutput.additionalContext)" "NOT CROSS-CHECKE
 
 # =============================================================================
 section "stop hold"
-P="$CWD/products/brief.md"
 
 new_session s1
 write_file "$P"; stop
@@ -166,7 +199,7 @@ stop
 
 new_session s2
 write_file products/brief.md MultiEdit
-reviewer_transcript r1 "review products/brief.md" claude-mythos-5-2; sub_stop r1; stop
+reviewer_transcript r1 "$P" claude-mythos-5-2; sub_stop r1; stop
 ! held && ok "product write, confirmed cross-check, Stop -> not held" || no "held after confirmation" "$OUT"
 write_file "$P" Edit; stop
 held && ok "later product write after a confirmed cross-check -> held again" || no "later write not held" "$OUT"
@@ -185,23 +218,40 @@ new_session s5
 ANALYSIS_ADVISOR_ENFORCE=off write_file "$P"
 ANALYSIS_ADVISOR_ENFORCE=off stop
 ! held && ok "ENFORCE=off -> not held" || no "held despite off" "$OUT"
-reviewer_transcript o1 "review" claude-opus-5-5
+reviewer_transcript o1 "$P" claude-opus-5-5
 ANALYSIS_ADVISOR_ENFORCE=off sub_stop o1
 contains "$(jget "$OUT" systemMessage)" "NOT CROSS-CHECKED" && ok "ENFORCE=off keeps the model line" || no "model line off" "$OUT"
 
 new_session s6
 write_file "$P"
-reviewer_transcript a3 "review" claude-mythos-5-2 claude-opus-5-5; sub_stop a3; stop
+reviewer_transcript a3 "$P" claude-mythos-5-2 claude-opus-5-5; sub_stop a3; stop
 held && ok "a NOT CROSS-CHECKED review does not clear the hold" || no "unconfirmed review cleared hold" "$OUT"
 
 new_session s7
 write_file "$P"
-reviewer_transcript h1 "Health check. Do not read any files." claude-mythos-5-2; sub_stop h1; stop
-held && ok "a confirmed health check does not count as a cross-check" || no "health check cleared hold" "$OUT"
+reviewer_transcript h1 - claude-mythos-5-2; sub_stop h1; stop
+held && ok "a health check (reads no product) does not clear the hold" || no "health check cleared hold" "$OUT"
+
+new_session s9
+START_OFFSET=-60 reviewer_transcript w1 "$P" claude-mythos-5-2
+write_file "$P"
+sub_stop w1; stop
+held && ok "a write made while the review ran is not counted as reviewed" || no "write during review cleared" "$OUT"
 
 new_session s8
 ANALYSIS_ADVISOR_PRODUCT_DIR=out write_file "$CWD/out/a.md"; stop
 held && ok "ANALYSIS_ADVISOR_PRODUCT_DIR is honoured" || no "custom product dir ignored" "$OUT"
+
+new_session s10
+mkdir -p "$CWD/sub"
+CLAUDE_PROJECT_DIR="$CWD" run_hook post-tool "\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$P\"},\"cwd\":\"$CWD/sub\""
+stop
+held && ok "product dir resolves from CLAUDE_PROJECT_DIR when the cwd is a subdirectory" || no "project dir ignored" "$OUT"
+
+new_session s11
+ln -s "$CWD" "$WORK/ws-link"
+write_file "$WORK/ws-link/products/b.md"; stop
+held && ok "a write through a symlinked path is tracked" || no "symlink path missed" "$OUT"
 
 # =============================================================================
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

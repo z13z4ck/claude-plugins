@@ -4,11 +4,11 @@
 
 # z13z4ck-plugins — Claude Code plugin marketplace
 
-Four plugins for running Claude Code on bigger work: a second-opinion advisor
+Five plugins for running Claude Code on bigger work: a second-opinion advisor
 that the harness actually makes the model use, a crew of background workers
 that build features on their own branches while you keep talking, a model
-picker for the advisor, and a way to freeze an agent mid-task and pick it up
-later.
+picker for the advisor, a way to freeze an agent mid-task and pick it up
+later, and a fail-closed cross-check for analytical documents.
 
 ```
 /plugin marketplace add z13z4ck/claude-plugins

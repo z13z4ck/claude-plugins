@@ -48,7 +48,7 @@ cross-check is ever confirmed.
 |---|---|
 | SessionStart | Injects the policy: cross-check products before calling them final, never pass a model parameter to the reviewer, keep sensitive material out of the workspace (a reminder only; no hook can enforce it). |
 | PostToolUse (Edit, Write, MultiEdit) | Records that a file under the product directory was written. |
-| SubagentStop (`analysis-advisor:reviewer`) | Reads the reviewer's transcript (`message.model` on its assistant rows). Every model contains `mythos`: records a confirmed cross-check. Any other model, mixed models, no model, an unreadable transcript or any error: `NOT CROSS-CHECKED: <reason>`, nothing recorded. The line is shown to you as a system message. |
+| SubagentStop (`analysis-advisor:reviewer`) | Reads the reviewer's transcript (`message.model` on its assistant rows). A confirmed cross-check needs all of: every model contains `mythos`, no assistant row without a model, the run did not end on an error row, a start timestamp, and a `Read` of a file under the product directory. Then it records the review's start time as the last confirmed cross-check. Anything else (another model, mixed models, no model, an unreadable transcript, any error) gives `NOT CROSS-CHECKED: <reason>` and clears nothing. A Mythos run that read no product (a health check) gives `model confirmed, but it read no product file: NOT CROSS-CHECKED`. The line is shown to you as a system message. |
 | PostToolUse (Agent, Task) | Hands the session the verdict SubagentStop recorded for that reviewer run. No recorded verdict reads as NOT CROSS-CHECKED. (SubagentStop output cannot reach the main session: it would go to the reviewer and keep it running.) |
 | Stop | If a product file was written after the last confirmed cross-check, holds the turn once, asking the session to run the cross-check or tell you the product is NOT CROSS-CHECKED. It respects `stop_hook_active` and holds once per write, so it cannot loop. |
 
@@ -56,7 +56,7 @@ cross-check is ever confirmed.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `ANALYSIS_ADVISOR_PRODUCT_DIR` | `products` | Product directory, relative to the session's working directory (or absolute). |
+| `ANALYSIS_ADVISOR_PRODUCT_DIR` | `products` | Product directory: absolute, or relative to the project root (`CLAUDE_PROJECT_DIR`, else the session's working directory). Symlinks are resolved. |
 | `ANALYSIS_ADVISOR_ENFORCE` | on | `off` disables the Stop hold and product-write tracking. The model check and its line stay on. |
 | `ANALYSIS_ADVISOR_HOME` | `~/.claude/analysis-advisor` | Where per-session state and `events.log` live. |
 
@@ -95,7 +95,13 @@ SessionStart reminder cannot enforce this.
 - Product writes are tracked through Edit, Write and MultiEdit only. A file
   written by a shell command is not seen.
 - One confirmed cross-check clears the hold for every product written before
-  it; the hook does not check which product the reviewer read.
+  the review started; the hook checks that the reviewer read some product
+  file, not which one.
+- A model ID counts as Mythos when it contains `mythos`, so any Mythos
+  release confirms, not only the pinned `claude-mythos-5-2`.
+- Dispatch the reviewer in the foreground. A background reviewer's verdict
+  is not relayed to the session (its PostToolUse fires at launch and reads
+  NOT CROSS-CHECKED), though a confirmed run still clears the hold.
 
 ## Tests
 
