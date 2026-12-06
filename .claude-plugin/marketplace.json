@@ -8,7 +8,7 @@
     {
       "name": "fable-advisor",
       "source": "./plugins/fable-advisor",
-      "description": "Read-only Fable advisor subagent for decisions, plan reviews, stalled debugging and change-set verification \u2014 tracks the newest Fable release via the fable alias (Fable 5.2 today), with Opus fallback when Fable is unavailable. Enforcement hooks inject the advisor policy every session, gate ExitPlanMode on a consultation, hold unadvised multi-file turns for review, and enforce consultation inside background worker subagents.",
+      "description": "Read-only Fable advisor subagent for decisions, plan reviews, stalled debugging and change-set verification — tracks the newest Fable release via the fable alias (Fable 5.2 today), with Opus fallback when Fable is unavailable. Enforcement hooks inject the advisor policy every session, gate ExitPlanMode on a consultation, hold unadvised multi-file turns for review, and enforce consultation inside background worker subagents.",
       "category": "productivity",
       "keywords": [
         "advisor",
@@ -23,7 +23,7 @@
     {
       "name": "advisor-select",
       "source": "./plugins/advisor-select",
-      "description": "Pick which model advises the current session \u2014 e.g. main conversation on Sonnet, second opinions from Opus. Session-scoped selection with fallback and substitution detection.",
+      "description": "Pick which model advises the current session — e.g. main conversation on Sonnet, second opinions from Opus. Session-scoped selection with fallback and substitution detection.",
       "category": "productivity",
       "keywords": [
         "advisor",
@@ -36,7 +36,7 @@
     {
       "name": "pause-resume",
       "source": "./plugins/pause-resume",
-      "description": "Freeze a running agent between tool calls and thaw it later with full context intact \u2014 for moving locations, losing connectivity, or sleeping the laptop mid-task. Auto-resumes when the network returns, and rebuilds resume briefs from the transcript when a session is cut off.",
+      "description": "Freeze a running agent between tool calls and thaw it later with full context intact — for moving locations, losing connectivity, or sleeping the laptop mid-task. Auto-resumes when the network returns, and rebuilds resume briefs from the transcript when a session is cut off.",
       "category": "productivity",
       "keywords": [
         "pause",
@@ -60,6 +60,21 @@
         "worktree",
         "parallel",
         "features"
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "security-advisor",
+      "source": "./plugins/security-advisor",
+      "description": "Routes security code review and vulnerability analysis to a read-only reviewer subagent pinned to Mythos, leaving normal development to the session's usual advisor. A prompt hook nudges security work to the reviewer, a hook confirms the reviewer's model from its own transcript (anything else is labelled NOT CROSS-CHECKED, with no fallback model), and a pending security review or an unreviewed findings file holds the turn once.",
+      "category": "productivity",
+      "keywords": [
+        "security",
+        "code-review",
+        "vulnerability",
+        "mythos",
+        "hooks",
+        "second-opinion"
       ],
       "license": "MIT"
     }

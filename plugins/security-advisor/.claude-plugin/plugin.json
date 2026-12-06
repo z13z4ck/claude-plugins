@@ -1,0 +1,17 @@
+{
+  "name": "security-advisor",
+  "description": "Routes security code review and vulnerability analysis to a read-only reviewer subagent pinned to Mythos, leaving normal development to the session's usual advisor. A prompt hook nudges security work to the reviewer, a hook confirms the reviewer's model from its own transcript (anything else is labelled NOT CROSS-CHECKED, with no fallback model), and a pending security review or an unreviewed findings file holds the turn once.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Aziz"
+  },
+  "keywords": [
+    "security",
+    "code-review",
+    "vulnerability",
+    "mythos",
+    "hooks",
+    "second-opinion"
+  ],
+  "license": "MIT"
+}

@@ -4,11 +4,11 @@
 
 # z13z4ck-plugins — Claude Code plugin marketplace
 
-Four plugins for running Claude Code on bigger work: a second-opinion advisor
+Five plugins for running Claude Code on bigger work: a second-opinion advisor
 that the harness actually makes the model use, a crew of background workers
 that build features on their own branches while you keep talking, a model
-picker for the advisor, and a way to freeze an agent mid-task and pick it up
-later.
+picker for the advisor, a way to freeze an agent mid-task and pick it up
+later, and a fail-closed cross-check for analytical documents.
 
 ```
 /plugin marketplace add z13z4ck/claude-plugins
@@ -20,6 +20,7 @@ later.
 | [feature-crew](plugins/feature-crew/README.md) | Turn one session into an orchestrator: features you ask for are built by background Sonnet or Opus workers (Fable is the advisor only), each on its own `crew/*` branch in its own worktree, while your conversation stays free — with one climb to a deep (Opus `xhigh`) worker when one fails its checks |
 | [advisor-select](plugins/advisor-select/README.md) | Pick which model advises this session (`opus`, `sonnet`, `haiku`, `fable`) — e.g. main conversation on Sonnet, second opinions from Opus |
 | [pause-resume](plugins/pause-resume/README.md) | Freeze a running agent between tool calls and thaw it later with context intact — for moving locations, losing connectivity, or sleeping the laptop mid-task |
+| [security-advisor](plugins/security-advisor/README.md) | Routes security code review and vulnerability analysis to a read-only reviewer pinned to Mythos, while normal development keeps its usual advisor; a hook labels any review not provably run on Mythos NOT CROSS-CHECKED |
 
 **How they fit together.** fable-advisor and feature-crew are built to run
 side by side: the orchestrator hands features to workers, each worker
