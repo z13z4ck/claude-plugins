@@ -137,6 +137,7 @@ contains "$ctx" "/analysis-advisor:cross-check" && contains "$ctx" "Never pass a
 # =============================================================================
 section "subagent-stop: fail-closed model check"
 P="$CWD/products/brief.md"
+touch "$P"
 new_session m1
 reviewer_transcript a1 "$P" claude-mythos-5-2
 sub_stop a1
@@ -179,6 +180,13 @@ sub_stop a9
 msg="$(jget "$OUT" systemMessage)"
 contains "$msg" "model confirmed, but it read no product file: NOT CROSS-CHECKED" && ! contains "$msg" "cross-check confirmed" \
   && ok "Mythos run that read no product -> model confirmed, NOT CROSS-CHECKED" || no "no-read run" "$OUT"
+
+reviewer_transcript a10 "$CWD/products/nope.md" claude-mythos-5-2
+sub_stop a10
+contains "$(jget "$OUT" systemMessage)" "read no product file" && ok "a Read of a product file that does not exist does not count" || no "missing-file read counted" "$OUT"
+reviewer_transcript a11 "$CWD/products" claude-mythos-5-2
+sub_stop a11
+contains "$(jget "$OUT" systemMessage)" "read no product file" && ok "a Read of the product directory itself does not count" || no "dir read counted" "$OUT"
 
 sub_stop a5 "general-purpose"
 [ -z "$OUT" ] && ok "other agent types are ignored" || no "other agent type acted on" "$OUT"
@@ -235,7 +243,10 @@ held && ok "a health check (reads no product) does not clear the hold" || no "he
 new_session s9
 START_OFFSET=-60 reviewer_transcript w1 "$P" claude-mythos-5-2
 write_file "$P"
-sub_stop w1; stop
+sub_stop w1
+contains "$(jget "$OUT" systemMessage)" "a product file was written after the review started: NOT CROSS-CHECKED" \
+  && ok "a write made while the review ran -> NOT CROSS-CHECKED line" || no "write during review line" "$OUT"
+stop
 held && ok "a write made while the review ran is not counted as reviewed" || no "write during review cleared" "$OUT"
 
 new_session s8
@@ -248,10 +259,18 @@ CLAUDE_PROJECT_DIR="$CWD" run_hook post-tool "\"tool_name\":\"Write\",\"tool_inp
 stop
 held && ok "product dir resolves from CLAUDE_PROJECT_DIR when the cwd is a subdirectory" || no "project dir ignored" "$OUT"
 
+new_session s12
+CLAUDE_PROJECT_DIR="$WORK/elsewhere" write_file "$P"; stop
+held && ok "the cwd product dir still counts when CLAUDE_PROJECT_DIR points elsewhere" || no "cwd product dir lost" "$OUT"
+
 new_session s11
-ln -s "$CWD" "$WORK/ws-link"
-write_file "$WORK/ws-link/products/b.md"; stop
-held && ok "a write through a symlinked path is tracked" || no "symlink path missed" "$OUT"
+ln -s "$CWD" "$WORK/ws-link" 2>/dev/null
+if [ -L "$WORK/ws-link" ]; then
+  write_file "$WORK/ws-link/products/b.md"; stop
+  held && ok "a write through a symlinked path is tracked" || no "symlink path missed" "$OUT"
+else
+  printf '  SKIP symlink case (no real symlinks here)\n'
+fi
 
 # =============================================================================
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

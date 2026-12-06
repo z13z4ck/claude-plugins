@@ -8,9 +8,11 @@
                                          at SubagentStop) to the main session.
   subagent-stop  SubagentStop for analysis-advisor:reviewer: read the reviewer's
                  own transcript; a confirmed cross-check needs every model seen
-                 to be a Mythos model. Anything else is NOT CROSS-CHECKED.
+                 to be a Mythos model, a clean finish, a start time, a Read of an
+                 existing product file, and no product write since the review
+                 started. Anything else is NOT CROSS-CHECKED.
   stop           Stop: hold the turn once when a product file was written after
-                 the last confirmed cross-check.
+                 the start of the last confirmed cross-check.
 
 Why the verdict is relayed at PostToolUse: SubagentStop additionalContext (and
 decision "block") goes to the subagent and keeps it running; the documented
@@ -71,15 +73,18 @@ def _resolve(path, base):
     return os.path.realpath(os.path.join(base, os.path.expanduser(_msys_to_win(path))))
 
 
-def product_dir(cwd):
-    """The product directory, realpath'd; a relative setting is taken from the
-    project root (CLAUDE_PROJECT_DIR) when set, else the session cwd."""
+def product_dirs(cwd):
+    """The product directory, realpath'd; a relative setting is taken from both
+    the project root (CLAUDE_PROJECT_DIR) and the session cwd, which differ in
+    a subdirectory or a worktree."""
     d = os.environ.get("ANALYSIS_ADVISOR_PRODUCT_DIR") or "products"
-    return _resolve(d, os.environ.get("CLAUDE_PROJECT_DIR") or cwd)
+    bases = [b for b in (os.environ.get("CLAUDE_PROJECT_DIR"), cwd) if b] or [None]
+    return list(dict.fromkeys(_resolve(d, b) for b in bases))
 
 
-def _in_dir(path, d):
-    return path == d or path.startswith(d.rstrip(os.sep) + os.sep)
+def in_products(path, cwd):
+    """True for a path strictly under a product directory."""
+    return any(path.startswith(d.rstrip(os.sep) + os.sep) for d in product_dirs(cwd))
 
 
 # --- state + log ------------------------------------------------------------
@@ -153,7 +158,8 @@ def context(event, text):
 
 
 # --- the reviewer's transcript ------------------------------------------------
-# Copied from feature-crew/bin/model-check.py (worker_run), models only.
+# Row reading and the model scan follow feature-crew/bin/model-check.py
+# (worker_run), made fail-closed.
 
 
 def _bare_id(agent_id):
@@ -258,8 +264,8 @@ def verdict(inp):
         return None, NOT % "the reviewer run ended on an error before it finished", models
     if run.start is None:
         return None, NOT % "no start time in the reviewer transcript", models
-    pdir = product_dir(inp.get("cwd"))
-    if not any(_in_dir(_resolve(fp, inp.get("cwd")), pdir) for fp in run.reads):
+    cwd = inp.get("cwd")
+    if not any(in_products(p, cwd) and os.path.isfile(p) for p in (_resolve(fp, cwd) for fp in run.reads)):
         return None, ("[analysis-advisor] reviewer ran %s: model confirmed, but it read no product file: "
                       "NOT CROSS-CHECKED." % ", ".join(models)), models
     return run.start, "[analysis-advisor] reviewer ran %s: cross-check confirmed." % ", ".join(models), models
@@ -305,7 +311,7 @@ def post_tool(inp):
     if not isinstance(fp, str) or not fp:
         return
     path = _resolve(fp, inp.get("cwd"))
-    if not _in_dir(path, product_dir(inp.get("cwd"))):
+    if not in_products(path, inp.get("cwd")):
         return
     state = load_state(sid)
     state["last_product_write"] = time.time()
@@ -361,6 +367,11 @@ def subagent_stop(inp):
         confirmed_at, line, models = None, NOT % ("model check failed (%s)" % type(e).__name__), []
     ok = confirmed_at is not None
     state = load_state(sid)
+    wrote = state.get("last_product_write")
+    if ok and isinstance(wrote, (int, float)) and wrote > confirmed_at:
+        ok = False
+        line = ("[analysis-advisor] reviewer ran %s: model confirmed, but a product file was written after "
+                "the review started: NOT CROSS-CHECKED." % ", ".join(models))
     reviews = state.get("reviews") if isinstance(state.get("reviews"), dict) else {}
     reviews[aid] = {"ok": ok, "line": line, "ts": time.time()}
     state["reviews"] = dict(list(reviews.items())[-50:])
@@ -392,7 +403,7 @@ def stop(inp):
     emit({
         "decision": "block",
         "reason": (
-            "[analysis-advisor] A product file (%s) was written after the last confirmed cross-check. Before "
+            "[analysis-advisor] A product file (%s) was written after the start of the last confirmed cross-check. Before "
             "finishing, run /analysis-advisor:cross-check on it, or tell the user plainly that the product is "
             "NOT CROSS-CHECKED. This hold fires once." % state.get("last_product_file", "?")
         ),
