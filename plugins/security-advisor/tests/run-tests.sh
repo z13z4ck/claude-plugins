@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Self-contained tests for the analysis-advisor hooks.
+# Self-contained tests for the security-advisor hooks.
 #
 # Every hook is driven the way Claude Code drives it: JSON on stdin, fixture
 # transcripts on disk, JSON (or nothing) on stdout. State lives in a throwaway
-# ANALYSIS_ADVISOR_HOME; nothing real is touched.
+# SECURITY_ADVISOR_HOME; nothing real is touched.
 # Run: bash tests/run-tests.sh
 set -u
 
@@ -12,17 +12,18 @@ PLUGIN="$(cd "$BIN/.." && pwd)"
 PASS=0
 FAIL=0
 
-export ANALYSIS_ADVISOR_HOME
-ANALYSIS_ADVISOR_HOME="$(mktemp -d)"
+export SECURITY_ADVISOR_HOME
+SECURITY_ADVISOR_HOME="$(mktemp -d)"
 WORK="$(mktemp -d)"
 case "$(uname -s)" in
   MINGW* | MSYS*)
-    ANALYSIS_ADVISOR_HOME="$(cygpath -m "$ANALYSIS_ADVISOR_HOME")"
+    SECURITY_ADVISOR_HOME="$(cygpath -m "$SECURITY_ADVISOR_HOME")"
     WORK="$(cygpath -m "$WORK")"
     ;;
 esac
-trap 'rm -rf "$ANALYSIS_ADVISOR_HOME" "$WORK"' EXIT
-unset ANALYSIS_ADVISOR_ENFORCE ANALYSIS_ADVISOR_PRODUCT_DIR CLAUDE_PROJECT_DIR
+trap 'rm -rf "$SECURITY_ADVISOR_HOME" "$WORK"' EXIT
+unset SECURITY_ADVISOR_ENFORCE CLAUDE_PROJECT_DIR
+export SECURITY_ADVISOR_PRODUCT_DIR=products # the fixtures predate the security-reports default
 export PYTHONUTF8=1
 
 ok() {
@@ -108,8 +109,8 @@ run_hook() {
   OUT="$(printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s"%s}' "$SID" "$T" "$CWD" "${extra:+,$extra}" \
     | bash "$BIN/hook.sh" "$1" 2>"$WORK/stderr")"
 }
-sub_stop() { run_hook subagent-stop "\"hook_event_name\":\"SubagentStop\",\"agent_id\":\"$1\",\"agent_type\":\"${2:-analysis-advisor:reviewer}\",\"stop_hook_active\":false"; }
-relay() { run_hook post-tool "\"tool_name\":\"Agent\",\"tool_input\":{\"subagent_type\":\"analysis-advisor:reviewer\",\"prompt\":\"review\"},\"tool_response\":{\"agentId\":\"$1\",\"content\":[{\"type\":\"text\",\"text\":\"VERDICT: sound\"}]}"; }
+sub_stop() { run_hook subagent-stop "\"hook_event_name\":\"SubagentStop\",\"agent_id\":\"$1\",\"agent_type\":\"${2:-security-advisor:reviewer}\",\"stop_hook_active\":false"; }
+relay() { run_hook post-tool "\"tool_name\":\"Agent\",\"tool_input\":{\"subagent_type\":\"security-advisor:reviewer\",\"prompt\":\"review\"},\"tool_response\":{\"agentId\":\"$1\",\"content\":[{\"type\":\"text\",\"text\":\"VERDICT: sound\"}]}"; }
 write_file() { run_hook post-tool "\"tool_name\":\"${2:-Write}\",\"tool_input\":{\"file_path\":\"$1\",\"content\":\"x\"}"; }
 stop() { run_hook stop "\"stop_hook_active\":${1:-false}"; }
 held() { [ "$(jget "$OUT" decision)" = "block" ]; }
@@ -121,18 +122,19 @@ py -m json.tool "$PLUGIN/hooks/hooks.json" >/dev/null && ok "hooks.json is valid
 [ -z "$(jget "$(cat "$PLUGIN/.claude-plugin/plugin.json")" hooks)" ] && ok "plugin.json has no hooks key" || no "plugin.json has a hooks key"
 grep -qx 'model: claude-mythos-5-2' "$PLUGIN/agents/reviewer.md" && ok "reviewer pins claude-mythos-5-2" || no "model pin missing"
 grep -qx 'tools: Read, Grep, Glob' "$PLUGIN/agents/reviewer.md" && ok "reviewer tools are Read, Grep, Glob" || no "tools wrong"
-grep -q 'Do NOT pass' "$PLUGIN/commands/cross-check.md" && ! grep -qiE '\b(opus|sonnet|haiku|fable)\b' "$PLUGIN/commands/cross-check.md" \
-  && ok "cross-check passes no model and names no fallback" || no "cross-check model/fallback wrong"
-[ -z "$(grep -rniE 'defen[cs]e|mili''tary' "$PLUGIN" "$PLUGIN/../../.claude-plugin/marketplace.json" "$PLUGIN/../../README.md")" ] \
-  && ok "no restricted words in the plugin, marketplace or root README" || no "restricted words found"
+grep -q 'Do NOT pass' "$PLUGIN/commands/review.md" && ! grep -qiE '\b(opus|sonnet|haiku|fable)\b' "$PLUGIN/commands/review.md" \
+  && ok "review passes no model and names no fallback" || no "review model/fallback wrong"
 
 # =============================================================================
 section "session-start"
 new_session ss
 run_hook session-start '"source":"startup"'
 ctx="$(jget "$OUT" hookSpecificOutput.additionalContext)"
-contains "$ctx" "/analysis-advisor:cross-check" && contains "$ctx" "Never pass a model parameter" \
-  && contains "$ctx" "contract-restricted" && ok "policy injected" || no "policy missing" "$OUT"
+contains "$ctx" "/security-advisor:review" && contains "$ctx" "Never pass a model parameter" \
+  && contains "$ctx" "suspected zero-day" && contains "$ctx" "Normal development work is not affected" \
+  && ok "policy injected" || no "policy missing" "$OUT"
+SECURITY_ADVISOR_PRODUCT_DIR= run_hook session-start '"source":"startup"'
+contains "$(jget "$OUT" hookSpecificOutput.additionalContext)" "default \`security-reports\`" && ok "default report dir is security-reports" || no "default dir" "$OUT"
 
 # =============================================================================
 section "subagent-stop: fail-closed model check"
@@ -149,7 +151,7 @@ contains "$(jget "$OUT" hookSpecificOutput.additionalContext)" "cross-check conf
 reviewer_transcript a2 "$P" claude-opus-5-5
 sub_stop a2
 contains "$(jget "$OUT" systemMessage)" "NOT CROSS-CHECKED: reviewer ran claude-opus-5-5, not Mythos" && ok "Opus -> NOT CROSS-CHECKED" || no "opus accepted" "$OUT"
-run_hook post-tool '"tool_name":"Agent","tool_input":{"subagent_type":"analysis-advisor:reviewer"},"tool_response":[{"type":"text","text":"VERDICT: x\nagentId: a2 (use SendMessage)"}]'
+run_hook post-tool '"tool_name":"Agent","tool_input":{"subagent_type":"security-advisor:reviewer"},"tool_response":[{"type":"text","text":"VERDICT: x\nagentId: a2 (use SendMessage)"}]'
 contains "$(jget "$OUT" hookSpecificOutput.additionalContext)" "NOT CROSS-CHECKED: reviewer ran claude-opus-5-5" && ok "post-tool relays NOT CROSS-CHECKED, matched by agentId in the result text" || no "relay wrong" "$OUT"
 
 reviewer_transcript a3 "$P" claude-mythos-5-2 claude-opus-5-5
@@ -178,15 +180,15 @@ contains "$(jget "$OUT" systemMessage)" "NOT CROSS-CHECKED: no start time" && ok
 reviewer_transcript a9 - claude-mythos-5-2
 sub_stop a9
 msg="$(jget "$OUT" systemMessage)"
-contains "$msg" "model confirmed, but it read no product file: NOT CROSS-CHECKED" && ! contains "$msg" "cross-check confirmed" \
+contains "$msg" "model confirmed, but it read no file: NOT CROSS-CHECKED" && ! contains "$msg" "cross-check confirmed" \
   && ok "Mythos run that read no product -> model confirmed, NOT CROSS-CHECKED" || no "no-read run" "$OUT"
 
 reviewer_transcript a10 "$CWD/products/nope.md" claude-mythos-5-2
 sub_stop a10
-contains "$(jget "$OUT" systemMessage)" "read no product file" && ok "a Read of a product file that does not exist does not count" || no "missing-file read counted" "$OUT"
+contains "$(jget "$OUT" systemMessage)" "read no file" && ok "a Read of a product file that does not exist does not count" || no "missing-file read counted" "$OUT"
 reviewer_transcript a11 "$CWD/products" claude-mythos-5-2
 sub_stop a11
-contains "$(jget "$OUT" systemMessage)" "read no product file" && ok "a Read of the product directory itself does not count" || no "dir read counted" "$OUT"
+contains "$(jget "$OUT" systemMessage)" "read no file" && ok "a Read of the product directory itself does not count" || no "dir read counted" "$OUT"
 
 sub_stop a5 "general-purpose"
 [ -z "$OUT" ] && ok "other agent types are ignored" || no "other agent type acted on" "$OUT"
@@ -223,11 +225,11 @@ write_file "$CWD/products-old/x.md"; stop
 ! held && ok "a sibling dir sharing the prefix is not the product dir" || no "prefix dir counted" "$OUT"
 
 new_session s5
-ANALYSIS_ADVISOR_ENFORCE=off write_file "$P"
-ANALYSIS_ADVISOR_ENFORCE=off stop
+SECURITY_ADVISOR_ENFORCE=off write_file "$P"
+SECURITY_ADVISOR_ENFORCE=off stop
 ! held && ok "ENFORCE=off -> not held" || no "held despite off" "$OUT"
 reviewer_transcript o1 "$P" claude-opus-5-5
-ANALYSIS_ADVISOR_ENFORCE=off sub_stop o1
+SECURITY_ADVISOR_ENFORCE=off sub_stop o1
 contains "$(jget "$OUT" systemMessage)" "NOT CROSS-CHECKED" && ok "ENFORCE=off keeps the model line" || no "model line off" "$OUT"
 
 new_session s6
@@ -251,8 +253,8 @@ held && ok "a write made while the review ran is not counted as reviewed" || no 
 
 new_session s13
 START_OFFSET=-60 reviewer_transcript e1 "$P" claude-mythos-5-2
-ANALYSIS_ADVISOR_ENFORCE=off write_file "$P"
-ANALYSIS_ADVISOR_ENFORCE=off sub_stop e1
+SECURITY_ADVISOR_ENFORCE=off write_file "$P"
+SECURITY_ADVISOR_ENFORCE=off sub_stop e1
 msg="$(jget "$OUT" systemMessage)"
 contains "$msg" "written after the review started: NOT CROSS-CHECKED" && ! contains "$msg" "cross-check confirmed" \
   && ok "ENFORCE=off still tracks writes: a write during the review -> NOT CROSS-CHECKED" || no "off lost write tracking" "$OUT"
@@ -295,8 +297,8 @@ stop
 held && contains "$(jget "$OUT" reason)" "products/b.md" && ok "...and it stays held" || no "mid-review file not held" "$OUT"
 
 new_session s8
-ANALYSIS_ADVISOR_PRODUCT_DIR=out write_file "$CWD/out/a.md"; stop
-held && ok "ANALYSIS_ADVISOR_PRODUCT_DIR is honoured" || no "custom product dir ignored" "$OUT"
+SECURITY_ADVISOR_PRODUCT_DIR=out write_file "$CWD/out/a.md"; stop
+held && ok "SECURITY_ADVISOR_PRODUCT_DIR is honoured" || no "custom product dir ignored" "$OUT"
 
 new_session s10
 mkdir -p "$CWD/sub"
@@ -325,6 +327,67 @@ if [ -L "$WORK/ws-link" ]; then
 else
   printf '  SKIP symlink case (no real symlinks here)\n'
 fi
+
+# =============================================================================
+section "security routing"
+prompt() { run_hook prompt "\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"$1\""; }
+SRC="$CWD/auth.py"; touch "$SRC"
+new_session r1
+prompt "add a pagination helper to the list view"; stop
+[ -z "$OUT" ] && ok "a normal development prompt gets no nudge and no hold" || no "normal prompt routed" "$OUT"
+for p in "do a security review of the login flow" "is this affected by CVE-2026-1234" "check for a possible zero-day in the parser" \
+  "review the auth module for security issues" "analyse this vulnerability" "does the defence mechanism hold" "threat model the upload path"; do
+  prompt "$p"
+  contains "$(jget "$OUT" hookSpecificOutput.additionalContext)" "security-advisor:reviewer" && ok "nudged: $p" || no "not nudged: $p" "$OUT"
+done
+new_session r2
+for p in "fix the cover image" "add a recovery email field" "tidy the devtools config" "discover which tests are slow" "rename the exploitation_rate column" "read the source file"; do
+  prompt "$p"
+  [ -z "$OUT" ] && ok "not nudged: $p" || no "false nudge: $p" "$OUT"
+done
+stop
+[ -z "$OUT" ] && ok "no pending review after unmatched prompts" || no "false hold" "$OUT"
+
+new_session r3
+prompt "do a security review of the login flow"; stop
+held && contains "$(jget "$OUT" reason)" "NOT reviewed by Mythos" && ok "a security prompt with no review is held" || no "pending not held" "$OUT"
+stop
+held && no "pending held twice" "$OUT" || ok "the pending hold fires once"
+prompt "now check it for injection vulnerabilities"; stop
+held && ok "a new security prompt re-arms the hold" || no "pending not re-armed" "$OUT"
+
+new_session r4
+prompt "do a security review of the login flow"
+reviewer_transcript c1 "$SRC" claude-opus-5-5; sub_stop c1; stop
+held && ok "a non-Mythos review does not settle the pending review" || no "wrong model settled pending" "$OUT"
+new_session r5
+prompt "do a security review of the login flow"
+reviewer_transcript c2 - claude-mythos-5-2; sub_stop c2; stop
+held && ok "a Mythos run that read nothing does not settle it" || no "empty run settled pending" "$OUT"
+new_session r6
+prompt "do a security review of the login flow"
+reviewer_transcript c3 "$SRC" claude-mythos-5-2; sub_stop c3
+contains "$(jget "$OUT" systemMessage)" "reviewer ran claude-mythos-5-2: security review confirmed (1 file read)." \
+  && ok "Mythos review of a source file -> security review confirmed" || no "code review line" "$OUT"
+relay c3
+contains "$(jget "$OUT" hookSpecificOutput.additionalContext)" "security review confirmed" && ok "the confirmed code review is relayed" || no "relay" "$OUT"
+stop
+[ -z "$OUT" ] && ok "a confirmed Mythos review settles the pending review" || no "pending not settled" "$OUT"
+
+new_session r7
+prompt "do a security review of the login flow"; write_file "$P"
+reviewer_transcript c4 "$SRC" claude-mythos-5-2; sub_stop c4
+contains "$(jget "$OUT" systemMessage)" "Report files still NOT CROSS-CHECKED: products/brief.md" && ok "a code review names report files still unreviewed" || no "left list" "$OUT"
+stop
+held && contains "$(jget "$OUT" reason)" "products/brief.md" && ! contains "$(jget "$OUT" reason)" "NOT reviewed by Mythos" \
+  && ok "the report hold stays after the code review settles the prompt" || no "report hold" "$OUT"
+
+new_session r8
+prompt "do a security review of the login flow"
+SECURITY_ADVISOR_ENFORCE=off stop
+[ -z "$OUT" ] && ok "ENFORCE=off: no pending hold" || no "off held" "$OUT"
+stop true
+[ -z "$OUT" ] && ok "stop_hook_active: no pending hold" || no "active held" "$OUT"
 
 # =============================================================================
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

@@ -7,7 +7,18 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/bin/hook.sh\" session-start",
             "timeout": 15,
-            "statusMessage": "Loading cross-check policy..."
+            "statusMessage": "Loading security review policy..."
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/bin/hook.sh\" prompt",
+            "timeout": 15
           }
         ]
       }

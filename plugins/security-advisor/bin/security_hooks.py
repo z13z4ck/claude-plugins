@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
-"""analysis-advisor hooks: fail-closed cross-check tracking for analytical products.
+"""security-advisor hooks: route security review and vulnerability analysis to
+the Mythos reviewer, and confirm fail-closed that it ran on Mythos.
 
-  session-start  SessionStart: inject the cross-check policy.
+  session-start  SessionStart: inject the routing policy.
+  prompt         UserPromptSubmit: a prompt that reads as security review or
+                 vulnerability analysis is nudged to the reviewer and marks a
+                 review as pending (cleared by a confirmed reviewer run).
   post-tool      PostToolUse:
                    Edit|Write|MultiEdit  record each product file's last write time
                                          (always, even with ENFORCE=off);
                    Agent|Task            relay the reviewer's model verdict (recorded
                                          at SubagentStop) to the main session.
-  subagent-stop  SubagentStop for analysis-advisor:reviewer: read the reviewer's
+  subagent-stop  SubagentStop for security-advisor:reviewer: read the reviewer's
                  own transcript. The model checks need every model seen to be a
                  Mythos model, a clean finish and a start time; then each existing
                  product file the reviewer Read, and that was not written after
                  the review started, is confirmed. Anything else is NOT
                  CROSS-CHECKED.
-  stop           Stop: hold the turn while any written product file is
-                 unconfirmed, naming those files; once per new write or
+  stop           Stop: hold the turn while a security review is pending or any
+                 written report file is unconfirmed; once per prompt, write or
                  confirmation (off with ENFORCE=off).
 
 Why the verdict is relayed at PostToolUse: SubagentStop additionalContext (and
@@ -36,12 +40,23 @@ import re
 import sys
 import time
 
-REVIEWER = "analysis-advisor:reviewer"
+REVIEWER = "security-advisor:reviewer"
 DISPATCH_TOOLS = ("Agent", "Task")
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit")
 SYNTHETIC = "<synthetic>"
 STATE_MAX_AGE = 14 * 86400
+DEFAULT_DIR = "security-reports"  # not `products`: that is a common source directory
 _RE_AGENT_ID_TEXT = re.compile(r"agentId:\s*([A-Za-z0-9_-]+)")
+# Prompts that read as security review or vulnerability analysis. A miss is
+# covered by the SessionStart policy; a false hit costs one nudge and one hold.
+_RE_SECURITY = re.compile(
+    r"(?<![A-Za-z0-9_])(?:security[ -](?:review|audit|analysis|assessment|check|hardening|posture)"
+    r"|(?:review|audit|analy[sz]e|assess|check)\b[^.\n]{0,60}\bsecurity|vulnerabilit(?:y|ies)|vulns?"
+    r"|cve(?:-\d{4}-\d+)?|cwe-\d+|zero[ -]?days?|0[ -]?days?|exploit(?:s|able|ability|ation)?"
+    r"|threat[ -]model(?:s|ing|ling)?|attack[ -](?:surface|vector|path)s?|pen(?:etration)?[ -]?test(?:s|ing)?"
+    r"|privilege[ -]escalation|(?:sql|command|code|prompt)[ -]injection|xss|csrf|ssrf|rce"
+    r"|auth(?:entication|orization)?[ -]bypass|defen[cs]e[ -](?:mechanism|in[ -]depth)s?|defen[cs]ive[ -]measures?"
+    r")(?![A-Za-z0-9_])", re.I)
 
 
 # --- configuration ----------------------------------------------------------
@@ -63,12 +78,12 @@ def _config_dir():
 
 
 def enforce():
-    v = (os.environ.get("ANALYSIS_ADVISOR_ENFORCE") or "on").strip().lower()
+    v = (os.environ.get("SECURITY_ADVISOR_ENFORCE") or "on").strip().lower()
     return v not in ("0", "false", "no", "off")
 
 
 def home():
-    return _msys_to_win(os.environ.get("ANALYSIS_ADVISOR_HOME")) or os.path.join(_config_dir(), "analysis-advisor")
+    return _msys_to_win(os.environ.get("SECURITY_ADVISOR_HOME")) or os.path.join(_config_dir(), "security-advisor")
 
 
 def _resolve(path, base):
@@ -80,7 +95,7 @@ def product_dirs(cwd):
     """The product directory, realpath'd; a relative setting is taken from both
     the project root (CLAUDE_PROJECT_DIR) and the session cwd, which differ in
     a subdirectory or a worktree."""
-    d = os.environ.get("ANALYSIS_ADVISOR_PRODUCT_DIR") or "products"
+    d = os.environ.get("SECURITY_ADVISOR_PRODUCT_DIR") or DEFAULT_DIR
     bases = [b for b in (os.environ.get("CLAUDE_PROJECT_DIR"), cwd) if b] or [None]
     return list(dict.fromkeys(_resolve(d, b) for b in bases))
 
@@ -271,14 +286,14 @@ def reviewer_transcript(inp):
     return os.path.join(root, "subagents", "agent-%s.jsonl" % _bare_id(inp.get("agent_id")))
 
 
-NOT = "[analysis-advisor] NOT CROSS-CHECKED: %s."
+NOT = "[security-advisor] NOT CROSS-CHECKED: %s."
 
 
 def verdict(inp):
     """(start, result, models). When the model checks pass and the reviewer read
-    product files: start is the review's start epoch and result the list of
-    product files it read (realpath'd). Otherwise start is None and result the
-    NOT CROSS-CHECKED line. Fail-closed: every doubt is NOT CROSS-CHECKED."""
+    at least one existing file: start is the review's start epoch and result
+    the list of files it read (realpath'd). Otherwise start is None and result
+    the NOT CROSS-CHECKED line. Fail-closed: every doubt is NOT CROSS-CHECKED."""
     path = reviewer_transcript(inp)
     if not path:
         return None, NOT % "reviewer transcript path unknown", []
@@ -301,9 +316,9 @@ def verdict(inp):
         return None, NOT % "no start time in the reviewer transcript", models
     cwd = inp.get("cwd")
     read = list(dict.fromkeys(p for p in (_resolve(fp, cwd) for fp in run.reads)
-                              if in_products(p, cwd) and os.path.isfile(p)))
+                              if os.path.isfile(p)))
     if not read:
-        return None, ("[analysis-advisor] reviewer ran %s: model confirmed, but it read no product file: "
+        return None, ("[security-advisor] reviewer ran %s: model confirmed, but it read no file: "
                       "NOT CROSS-CHECKED." % ", ".join(models)), models
     return run.start, read, models
 
@@ -313,19 +328,27 @@ def verdict(inp):
 
 def policy_text():
     return " ".join([
-        "[analysis-advisor] Cross-check policy for this session.",
-        "Analytical products are files written under %s (ANALYSIS_ADVISOR_PRODUCT_DIR, default `products`)."
-        % os.environ.get("ANALYSIS_ADVISOR_PRODUCT_DIR", "products"),
-        "Before calling a product final, cross-check it with /analysis-advisor:cross-check, which dispatches",
-        "the analysis-advisor:reviewer agent. Never pass a model parameter to that agent: its model is pinned",
-        "in its frontmatter, and a passed model overrides the pin.",
-        "A cross-check counts only for the files named in an `[analysis-advisor] reviewer ran <model>:",
-        "cross-check confirmed for <files>.` line; any other outcome, any file that line lists as NOT",
-        "CROSS-CHECKED, or no line at all, means that product is NOT CROSS-CHECKED and you say so to the user.",
-        "There is no fallback model.",
-        "A cross-check is not independent sourcing; human sign-off is still required.",
-        "Reminder (not enforced by any hook): keep sensitive, classified or contract-restricted material out",
-        "of this workspace; everything read here is sent to the API and kept in local transcripts.",
+        "[security-advisor] Routing policy for this session.",
+        "Two kinds of work go to the security-advisor:reviewer agent (pinned to Mythos) instead of any",
+        "general-purpose advisor: (1) code review about security or defence mechanisms (authentication,",
+        "authorisation, crypto, input handling, secrets, sandboxing, hardening); (2) system or vulnerability",
+        "analysis, whether it concerns a known CVE, a non-CVE weakness or a suspected zero-day.",
+        "Decide this yourself for every task; the prompt hook only catches obvious wording.",
+        "Normal development work is not affected: it keeps whatever advisor the session already uses.",
+        "Dispatch with /security-advisor:review. Never pass a model parameter to that agent: its model is",
+        "pinned in its frontmatter, and a passed model overrides the pin. There is no fallback model.",
+        "A review counts only when an `[security-advisor] reviewer ran <model>: security review confirmed`",
+        "or `cross-check confirmed for <files>` line arrives; any NOT CROSS-CHECKED line, or no line, means",
+        "the work was not reviewed by Mythos and you say so to the user.",
+        "Written findings saved under %s (SECURITY_ADVISOR_PRODUCT_DIR, default `%s`) are held until the"
+        % (os.environ.get("SECURITY_ADVISOR_PRODUCT_DIR", DEFAULT_DIR), DEFAULT_DIR),
+        "reviewer has read them. The reviewer is read-only and has no web access: for known-CVE matching,",
+        "save the advisory text to a file and give it the path.",
+        "Scope is defensive: findings, severity and remediation, not working exploit code.",
+        "A review is not a penetration test; human sign-off is still required.",
+        "Reminder (not enforced by any hook): everything read here is sent to the API and kept in local",
+        "transcripts, including details of undisclosed vulnerabilities; keep material you may not share out",
+        "of this workspace.",
     ])
 
 
@@ -384,13 +407,13 @@ def relay(sid, resp):
     else:
         key = unrelayed[0] if len(unrelayed) == 1 else None  # no id: only an unambiguous match
     if key is None:
-        line = ("[analysis-advisor] NOT CROSS-CHECKED: no model verdict was recorded for this reviewer run "
+        line = ("[security-advisor] NOT CROSS-CHECKED: no model verdict was recorded for this reviewer run "
                 "(SubagentStop did not report it, or it could not be matched).")
     else:
         reviews[key]["relayed"] = True
         state["reviews"] = reviews
         save_state(sid, state)
-        line = reviews[key].get("line") or "[analysis-advisor] NOT CROSS-CHECKED: empty verdict."
+        line = reviews[key].get("line") or "[security-advisor] NOT CROSS-CHECKED: empty verdict."
     context("PostToolUse", line)
     log("relay", sid, agent=aid or "-", matched=key or "-")
 
@@ -407,7 +430,19 @@ def subagent_stop(inp):
     state = load_state(sid)
     products, confirmed = _dict(state, "products"), _dict(state, "confirmed")
     ok = start is not None
+    cwd = inp.get("cwd")
+    reports = [p for p in result if in_products(p, cwd)] if ok else []
     if ok:
+        # A Mythos run that read files settles the pending security review.
+        state.pop("security_pending", None)
+    if ok and not reports:
+        line = "[security-advisor] reviewer ran %s: security review confirmed (%d file%s read)." % (
+            ", ".join(models), len(result), "" if len(result) == 1 else "s")
+        left = unconfirmed(state)
+        if left:
+            line += " Report files still NOT CROSS-CHECKED: %s." % show(left, cwd)
+    elif ok:
+        result = reports
         # A file counts only if it was not written after the review started:
         # such a write was not reviewed.
         done = [p for p in result if not _num(products.get(p)) or products[p] <= start]
@@ -415,8 +450,7 @@ def subagent_stop(inp):
             if not (_num(confirmed.get(p)) and confirmed[p] >= start):
                 confirmed[p] = start
         if done:
-            cwd = inp.get("cwd")
-            line = "[analysis-advisor] reviewer ran %s: cross-check confirmed for %s." % (
+            line = "[security-advisor] reviewer ran %s: cross-check confirmed for %s." % (
                 ", ".join(models), show(done, cwd))
             late = [p for p in result if p not in done]
             if late:
@@ -426,7 +460,7 @@ def subagent_stop(inp):
                 line += " Still NOT CROSS-CHECKED: %s." % show(left, cwd)
         else:
             ok = False
-            line = ("[analysis-advisor] reviewer ran %s: model confirmed, but the product files it read were "
+            line = ("[security-advisor] reviewer ran %s: model confirmed, but the product files it read were "
                     "written after the review started: NOT CROSS-CHECKED." % ", ".join(models))
     else:
         line = result
@@ -439,34 +473,58 @@ def subagent_stop(inp):
     log("review-confirmed" if ok else "review-not-confirmed", sid, agent=aid, models=",".join(models) or "-")
 
 
+def prompt(inp):
+    text = inp.get("prompt")
+    m = _RE_SECURITY.search(text) if isinstance(text, str) else None
+    if not m:
+        return
+    sid = inp.get("session_id", "")
+    state = load_state(sid)
+    state["security_pending"] = time.time()
+    save_state(sid, state)
+    context("UserPromptSubmit", (
+        "[security-advisor] This prompt reads as security review or vulnerability analysis (matched \"%s\"). "
+        "Route it to the Mythos reviewer: dispatch security-advisor:reviewer with /security-advisor:review "
+        "(no model parameter) on the code, system or findings in question, and use its verdict in place of "
+        "the general-purpose advisor's for this task. If the prompt is not security work, say so in one "
+        "line and carry on." % m.group(0)[:60]))
+    log("security-prompt", sid, match=m.group(0)[:60])
+
+
 def stop(inp):
     if not enforce() or inp.get("stop_hook_active"):
         return
     sid = inp.get("session_id", "")
     state = load_state(sid)
+    pend = state.get("security_pending")
+    hold_p = _num(pend) and state.get("pending_held") != pend
     left = unconfirmed(state)
-    if not left:
-        return
-    products = _dict(state, "products")
-    newest = max(products[p] for p in left)
-    if state.get("stop_held_for") == newest:
-        return  # held once for these writes already
-    state["stop_held_for"] = newest
+    newest = max(_dict(state, "products")[p] for p in left) if left else None
+    hold_f = bool(left) and state.get("stop_held_for") != newest
+    if not (hold_p or hold_f):
+        return  # nothing new since the last hold
+    parts = []
+    if hold_p:
+        state["pending_held"] = pend
+        parts.append(
+            "A prompt this session read as security review or vulnerability analysis and no reviewer run "
+            "on Mythos has been confirmed since. Before finishing, run /security-advisor:review, or tell "
+            "the user plainly that the work was NOT reviewed by Mythos (or that it was not security work).")
+    if hold_f:
+        state["stop_held_for"] = newest
+        parts.append(
+            "These report files have no confirmed cross-check since they were last "
+            "written: %s. Before finishing, run /security-advisor:review on them, or tell the user plainly "
+            "that they are NOT CROSS-CHECKED." % show(left, inp.get("cwd")))
     save_state(sid, state)
-    emit({
-        "decision": "block",
-        "reason": (
-            "[analysis-advisor] These product files have no confirmed cross-check since they were last "
-            "written: %s. Before finishing, run /analysis-advisor:cross-check on them, or tell the user plainly "
-            "that they are NOT CROSS-CHECKED. This hold does not repeat until a product file is written or "
-            "confirmed again." % show(left, inp.get("cwd"))
-        ),
-    })
-    log("stop-hold", sid, files=len(left))
+    emit({"decision": "block", "reason": "[security-advisor] " + " ".join(parts)
+          + " This hold does not repeat until a new security prompt, report write or confirmation."})
+    log("stop-hold", sid, files=len(left), pending=bool(hold_p))
 
 
 HOOKS = {
     "session-start": session_start,
+    "prompt": prompt,
     "post-tool": post_tool,
     "subagent-stop": subagent_stop,
     "stop": stop,
@@ -489,7 +547,7 @@ def read_input():
 
 def main(argv):
     if len(argv) < 2 or argv[1] not in HOOKS:
-        sys.stderr.write("usage: analysis_hooks.py <%s>\n" % "|".join(HOOKS))
+        sys.stderr.write("usage: security_hooks.py <%s>\n" % "|".join(HOOKS))
         return 0
     inp = read_input()
     try:

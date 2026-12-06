@@ -28,4 +28,4 @@ esac
 # Hook payloads and transcripts are UTF-8; Windows Python otherwise decodes
 # pipes and files with the ANSI code page.
 export PYTHONUTF8=1
-exec $PY "$DIR/analysis_hooks.py" "$@"
+exec $PY "$DIR/security_hooks.py" "$@"
