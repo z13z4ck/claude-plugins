@@ -24,6 +24,10 @@ Health-check the reviewer pipeline:
      that run cleared a hold without a real review.
    - "Reviewer NOT operational: <the hook's NOT CROSS-CHECKED reason>" — for
      any other NOT CROSS-CHECKED line.
+   - "Reviewer NOT available to this account: security-advisor is standing
+     down and security work stays with the usual advisor (CVP access to the
+     reviewer's model is required)" — when the line says the model is not
+     available to this account.
    - "Reviewer NOT operational: no hook line arrived, the model could not be
      confirmed" — when no `[security-advisor]` line arrived (hooks not
      loaded, or python3 missing).

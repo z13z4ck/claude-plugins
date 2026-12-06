@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="z13z4ck-plugins: Claude Code plugins for second opinions, background feature work, and pausing agents mid-task" width="100%">
+  <img src="assets/banner.svg" alt="z13z4ck-plugins: Claude Code plugins for second opinions, background feature work, pausing agents mid-task, and security review on Mythos" width="100%">
 </p>
 
 # z13z4ck-plugins — Claude Code plugin marketplace
@@ -8,7 +8,8 @@ Five plugins for running Claude Code on bigger work: a second-opinion advisor
 that the harness actually makes the model use, a crew of background workers
 that build features on their own branches while you keep talking, a model
 picker for the advisor, a way to freeze an agent mid-task and pick it up
-later, and a fail-closed cross-check for analytical documents.
+later, and a security reviewer on Mythos for code review and vulnerability
+analysis.
 
 ```
 /plugin marketplace add z13z4ck/claude-plugins
@@ -20,7 +21,7 @@ later, and a fail-closed cross-check for analytical documents.
 | [feature-crew](plugins/feature-crew/README.md) | Turn one session into an orchestrator: features you ask for are built by background Sonnet or Opus workers (Fable is the advisor only), each on its own `crew/*` branch in its own worktree, while your conversation stays free — with one climb to a deep (Opus `xhigh`) worker when one fails its checks |
 | [advisor-select](plugins/advisor-select/README.md) | Pick which model advises this session (`opus`, `sonnet`, `haiku`, `fable`) — e.g. main conversation on Sonnet, second opinions from Opus |
 | [pause-resume](plugins/pause-resume/README.md) | Freeze a running agent between tool calls and thaw it later with context intact — for moving locations, losing connectivity, or sleeping the laptop mid-task |
-| [security-advisor](plugins/security-advisor/README.md) | Routes security code review and vulnerability analysis to a read-only reviewer pinned to Mythos, while normal development keeps its usual advisor; a hook labels any review not provably run on Mythos NOT CROSS-CHECKED |
+| [security-advisor](plugins/security-advisor/README.md) | Routes security code review and vulnerability analysis to a read-only reviewer pinned to Mythos (needs CVP access), while normal development keeps its usual advisor; a hook labels any review not provably run on Mythos NOT CROSS-CHECKED, and without access the plugin stands down |
 
 **How they fit together.** fable-advisor and feature-crew are built to run
 side by side: the orchestrator hands features to workers, each worker
@@ -28,7 +29,10 @@ consults Fable on its own design calls and gets its diff reviewed before it
 reports, and fable-advisor's hooks hold any worker that tries to finish a
 large change unreviewed. advisor-select is the lighter alternative when you
 want to choose the advisor model per session instead of always using Fable.
-pause-resume works with any of them.
+pause-resume works with any of them. security-advisor sits beside
+fable-advisor: security code review and vulnerability analysis go to its
+Mythos reviewer (on accounts with CVP access to Mythos), and everything else
+keeps the advisor it already had.
 
 # fable-advisor — a Fable second opinion the harness makes you use
 
@@ -191,12 +195,47 @@ a resume brief from the transcript Claude Code was writing to disk all along.
 How it fails safe when the hook itself is killed:
 [plugins/pause-resume](plugins/pause-resume/README.md).
 
+# security-advisor — security review and vulnerability analysis on Mythos
+
+<p align="center">
+  <img src="assets/security-advisor.svg" alt="Your session passes through routing hooks (policy at start, security prompt watch, model check, hold on unreviewed work) to a read-only reviewer pinned to Mythos that returns MODEL, VERDICT, FINDINGS and RISKS; a review not provably run on Mythos is labelled NOT CROSS-CHECKED, and normal development keeps its usual advisor" width="100%">
+</p>
+
+Run your session on any model and send two kinds of work to a read-only
+reviewer pinned to a Mythos model: code review about security or defence
+mechanisms, and system or vulnerability analysis (a known CVE, a non-CVE
+weakness or a suspected zero-day). Normal development is left alone.
+**Requires CVP access to Mythos on the account.** Without it the plugin
+stands down and security work stays with your usual advisor.
+
+```
+/plugin install security-advisor@z13z4ck-plugins
+/security-advisor:review <files, dirs or "the current diff">   # security review or vulnerability analysis
+/security-advisor:health                                       # confirm the reviewer answers on Mythos
+/security-advisor:status                                       # pending reviews and what was confirmed
+```
+
+A session-start policy and a prompt hook route security work to the
+reviewer; you can also call it directly. The reviewer reports each weakness
+with its location, class, impact, severity and fix direction, and stays
+defensive: no working exploit code. Mythos has no model alias, so the
+reviewer is pinned to a full model ID in its own definition
+(`SECURITY_ADVISOR_MODEL` moves it to another release) and there is no
+fallback: a hook reads the reviewer's transcript, and a review that did not
+provably run on Mythos is labelled **NOT CROSS-CHECKED**. A security prompt
+with no confirmed review holds the turn once. With fable-advisor 1.13.0 or
+later, the Fable advisor hands security questions over and counts the Mythos
+review as its consultation. Limits and data handling:
+[plugins/security-advisor](plugins/security-advisor/README.md).
+
 ## Requirements
 
 - Claude Code 2.1.321 or later for Fable 5.2 through the `fable` alias
   (`claude update`); 2.1.257 to 2.1.320 give Fable 5.1. Restart after installing or updating a plugin: hooks
   load at session start.
-- fable-advisor's hooks need Python 3 on `PATH` (`python3`, or `python` /
+- security-advisor needs CVP access to Mythos on the account; without it
+  the plugin stands down and hands nothing over.
+- fable-advisor's and security-advisor's hooks need Python 3 on `PATH` (`python3`, or `python` /
   `py -3` on Windows); without it they are a silent no-op.
 - feature-crew needs a git repository; its hook needs only bash and git.
   pause-resume's pause and resume need only bash; the resume brief it writes
