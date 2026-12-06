@@ -116,15 +116,12 @@ SessionStart reminder cannot enforce this.
 - A confirmed code review means Mythos ran and read files; the hook does not
   check that it read the changed files, or that they were not edited after
   the review started. That check exists only for report files.
-- Unverified: whether a plugin-shipped agent honours a full model ID such as
-  `claude-mythos-5-2` in its frontmatter (the live test used a project-level
-  `.claude/agents/` file). If it does not, the hook reports NOT
-  CROSS-CHECKED on every review; it never confirms a non-Mythos run.
-- The SubagentStop payload fields (`agent_id`, `agent_type`,
-  `agent_transcript_path`) and the Agent tool's `tool_response.agentId` are
-  taken from the hooks documentation and the repo's other plugins, not from a
-  live run of this plugin. If a build omits them, the result is NOT
-  CROSS-CHECKED, not a false confirmation.
+- Checked in one live run (Claude Code headless, Opus session, plugin loaded
+  with `--plugin-dir`): the plugin's reviewer ran on `claude-mythos-5-2`,
+  the SubagentStop and Agent PostToolUse payloads matched, and the confirmed
+  line reached the session. Other builds are not checked; if one omits those
+  payload fields or ignores the model pin, the result is NOT CROSS-CHECKED,
+  not a false confirmation.
 - Product writes are tracked through Edit, Write and MultiEdit only. A file
   written by a shell command is not seen.
 - A Read counts by its request, not its result: a Read that errored still

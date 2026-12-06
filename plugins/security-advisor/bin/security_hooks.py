@@ -473,7 +473,7 @@ def subagent_stop(inp):
     log("review-confirmed" if ok else "review-not-confirmed", sid, agent=aid, models=",".join(models) or "-")
 
 
-_HARNESS_PREFIXES = ("<task-notification", "<side-sessions-event", "[SYSTEM NOTIFICATION",
+_HARNESS_PREFIXES = ("<task-notification", "<agent-message", "<side-sessions-event", "[SYSTEM NOTIFICATION",
                      "Another Claude session sent a message", "<cross-session-message")
 _RE_REMINDER_OPEN = re.compile(r"<system-reminder>\s*")
 
