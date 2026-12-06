@@ -134,6 +134,26 @@ def save_state(sid, state):
         pass
 
 
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _dict(state, key):
+    """state[key] as a dict, created (or replaced, if corrupt) in place."""
+    if not isinstance(state.get(key), dict):
+        state[key] = {}
+    return state[key]
+
+
+def unconfirmed(state):
+    """Product files written since their last confirmed cross-check started.
+    state: products = {path: last write epoch}, confirmed = {path: start epoch
+    of the newest confirmed review that read it}."""
+    products, confirmed = _dict(state, "products"), _dict(state, "confirmed")
+    return [p for p, w in products.items()
+            if _num(w) and not (_num(confirmed.get(p)) and confirmed[p] >= w)]
+
+
 def reap_state():
     import glob
     now = time.time()
@@ -241,9 +261,10 @@ NOT = "[analysis-advisor] NOT CROSS-CHECKED: %s."
 
 
 def verdict(inp):
-    """(confirmed_at, line, models). confirmed_at is the epoch the review
-    started when it is a confirmed cross-check, else None. Fail-closed: every
-    doubt is NOT CROSS-CHECKED."""
+    """(start, result, models). When the model checks pass and the reviewer read
+    product files: start is the review's start epoch and result the list of
+    product files it read (realpath'd). Otherwise start is None and result the
+    NOT CROSS-CHECKED line. Fail-closed: every doubt is NOT CROSS-CHECKED."""
     path = reviewer_transcript(inp)
     if not path:
         return None, NOT % "reviewer transcript path unknown", []
@@ -265,10 +286,12 @@ def verdict(inp):
     if run.start is None:
         return None, NOT % "no start time in the reviewer transcript", models
     cwd = inp.get("cwd")
-    if not any(in_products(p, cwd) and os.path.isfile(p) for p in (_resolve(fp, cwd) for fp in run.reads)):
+    read = list(dict.fromkeys(p for p in (_resolve(fp, cwd) for fp in run.reads)
+                              if in_products(p, cwd) and os.path.isfile(p)))
+    if not read:
         return None, ("[analysis-advisor] reviewer ran %s: model confirmed, but it read no product file: "
                       "NOT CROSS-CHECKED." % ", ".join(models)), models
-    return run.start, "[analysis-advisor] reviewer ran %s: cross-check confirmed." % ", ".join(models), models
+    return run.start, read, models
 
 
 # --- hooks ------------------------------------------------------------------
@@ -282,9 +305,10 @@ def policy_text():
         "Before calling a product final, cross-check it with /analysis-advisor:cross-check, which dispatches",
         "the analysis-advisor:reviewer agent. Never pass a model parameter to that agent: its model is pinned",
         "in its frontmatter, and a passed model overrides the pin.",
-        "A cross-check counts only when an `[analysis-advisor] reviewer ran <model>: cross-check confirmed.`",
-        "line arrives; any other outcome, or no line at all, means the product is NOT CROSS-CHECKED and you",
-        "say so to the user. There is no fallback model.",
+        "A cross-check counts only for the files named in an `[analysis-advisor] reviewer ran <model>:",
+        "cross-check confirmed for <files>.` line; any other outcome, any file that line lists as NOT",
+        "CROSS-CHECKED, or no line at all, means that product is NOT CROSS-CHECKED and you say so to the user.",
+        "There is no fallback model.",
         "A cross-check is not independent sourcing; human sign-off is still required.",
         "Reminder (not enforced by any hook): keep sensitive, classified or contract-restricted material out",
         "of this workspace; everything read here is sent to the API and kept in local transcripts.",
@@ -305,8 +329,9 @@ def post_tool(inp):
         if ti.get("subagent_type") == REVIEWER:
             relay(sid, inp.get("tool_response"))
         return
-    if tool not in EDIT_TOOLS or not enforce():
+    if tool not in EDIT_TOOLS:
         return
+    # Tracked even with ENFORCE=off: the reviewer's verdict depends on it.
     fp = ti.get("file_path")
     if not isinstance(fp, str) or not fp:
         return
@@ -314,8 +339,8 @@ def post_tool(inp):
     if not in_products(path, inp.get("cwd")):
         return
     state = load_state(sid)
-    state["last_product_write"] = time.time()
-    state["last_product_file"] = path
+    products = _dict(state, "products")
+    products[path] = time.time()
     save_state(sid, state)
     log("product-write", sid, file=path)
 
@@ -362,23 +387,37 @@ def subagent_stop(inp):
     sid = inp.get("session_id", "")
     aid = _bare_id(inp.get("agent_id")) or "unknown"
     try:
-        confirmed_at, line, models = verdict(inp)
+        start, result, models = verdict(inp)
     except Exception as e:  # fail closed
-        confirmed_at, line, models = None, NOT % ("model check failed (%s)" % type(e).__name__), []
-    ok = confirmed_at is not None
+        start, result, models = None, NOT % ("model check failed (%s)" % type(e).__name__), []
     state = load_state(sid)
-    wrote = state.get("last_product_write")
-    if ok and isinstance(wrote, (int, float)) and wrote > confirmed_at:
-        ok = False
-        line = ("[analysis-advisor] reviewer ran %s: model confirmed, but a product file was written after "
-                "the review started: NOT CROSS-CHECKED." % ", ".join(models))
-    reviews = state.get("reviews") if isinstance(state.get("reviews"), dict) else {}
+    products, confirmed = _dict(state, "products"), _dict(state, "confirmed")
+    ok = start is not None
+    if ok:
+        # A file counts only if it was not written after the review started:
+        # such a write was not reviewed.
+        done = [p for p in result if not _num(products.get(p)) or products[p] <= start]
+        for p in done:
+            if not (_num(confirmed.get(p)) and confirmed[p] >= start):
+                confirmed[p] = start
+        if done:
+            line = "[analysis-advisor] reviewer ran %s: cross-check confirmed for %s." % (
+                ", ".join(models), ", ".join(done))
+            late = [p for p in result if p not in done]
+            if late:
+                line += " Written after the review started, so NOT CROSS-CHECKED: %s." % ", ".join(late)
+            left = unconfirmed(state)
+            if left:
+                line += " Still NOT CROSS-CHECKED: %s." % ", ".join(left)
+        else:
+            ok = False
+            line = ("[analysis-advisor] reviewer ran %s: model confirmed, but the product files it read were "
+                    "written after the review started: NOT CROSS-CHECKED." % ", ".join(models))
+    else:
+        line = result
+    reviews = _dict(state, "reviews")
     reviews[aid] = {"ok": ok, "line": line, "ts": time.time()}
     state["reviews"] = dict(list(reviews.items())[-50:])
-    last = state.get("last_confirmed")
-    if ok and not (isinstance(last, (int, float)) and last >= confirmed_at):
-        # The review's start, not its end: a write made while it ran was not reviewed.
-        state["last_confirmed"] = confirmed_at
     save_state(sid, state)
     # systemMessage only: additionalContext or a block here would keep the reviewer running.
     emit({"systemMessage": line})
@@ -390,25 +429,24 @@ def stop(inp):
         return
     sid = inp.get("session_id", "")
     state = load_state(sid)
-    wrote = state.get("last_product_write")
-    if not isinstance(wrote, (int, float)):
+    left = unconfirmed(state)
+    if not left:
         return
-    confirmed = state.get("last_confirmed")
-    if isinstance(confirmed, (int, float)) and confirmed >= wrote:
-        return
-    if state.get("stop_held_for") == wrote:
-        return  # held once for this write already
-    state["stop_held_for"] = wrote
+    products = _dict(state, "products")
+    newest = max(products[p] for p in left)
+    if state.get("stop_held_for") == newest:
+        return  # held once for these writes already
+    state["stop_held_for"] = newest
     save_state(sid, state)
     emit({
         "decision": "block",
         "reason": (
-            "[analysis-advisor] A product file (%s) was written after the start of the last confirmed cross-check. Before "
-            "finishing, run /analysis-advisor:cross-check on it, or tell the user plainly that the product is "
-            "NOT CROSS-CHECKED. This hold fires once." % state.get("last_product_file", "?")
+            "[analysis-advisor] These product files have no confirmed cross-check since they were last "
+            "written: %s. Before finishing, run /analysis-advisor:cross-check on them, or tell the user plainly "
+            "that they are NOT CROSS-CHECKED. This hold fires once." % ", ".join(left)
         ),
     })
-    log("stop-hold", sid)
+    log("stop-hold", sid, files=len(left))
 
 
 HOOKS = {

@@ -19,15 +19,16 @@ Do the following:
 3. If the dispatch fails, do not retry on another model and do not review the
    product yourself in its place. Tell the user the product is NOT
    CROSS-CHECKED and quote the exact error.
-4. When the reviewer reports back, look for the hook line. The cross-check is
-   confirmed only if an `[analysis-advisor] reviewer ran <model>: cross-check
-   confirmed.` line arrived for this dispatch (the hook also requires that the
-   reviewer read an existing file under the product directory and that no
-   product file was written after the review started). If the line reads `NOT
-   CROSS-CHECKED`, or no such line arrived, put `NOT CROSS-CHECKED: <the
-   hook's reason, or "the reviewer's model could not be confirmed">` on its
-   own line above everything else. The reviewer's own MODEL line does not
-   count as confirmation.
+4. When the reviewer reports back, look for the hook line. A product file is
+   cross-checked only if an `[analysis-advisor] reviewer ran <model>:
+   cross-check confirmed for <files>.` line arrived for this dispatch and
+   names that file. The hook confirms only files the reviewer actually read
+   and that were not written after the review started. For every product
+   file not confirmed (the line lists them as NOT CROSS-CHECKED, the line
+   reads NOT CROSS-CHECKED, or no line arrived), put `NOT CROSS-CHECKED:
+   <file> — <the hook's reason, or "the reviewer's model could not be
+   confirmed">` on its own line above everything else. The reviewer's own
+   MODEL line does not count as confirmation.
 5. Quote the reviewer's MODEL, VERDICT and RISKS lines word for word in a
    block quote, then summarise its FINDINGS. State whether you agree, and if
    you disagree, say why in one or two sentences.

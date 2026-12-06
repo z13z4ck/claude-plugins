@@ -20,8 +20,8 @@ Health-check the reviewer pipeline:
      is confirmed; no product was reviewed.
    - "Reviewer operational on <model>, but it read a product file, so this
      health check counted as a cross-check" — when the hook line reads
-     `reviewer ran <model>: cross-check confirmed.` Tell the user, since that
-     run cleared the hold without a real review.
+     `reviewer ran <model>: cross-check confirmed for <files>.` Tell the user
+     which files, since that run cleared their hold without a real review.
    - "Reviewer NOT operational: <the hook's NOT CROSS-CHECKED reason>" — for
      any other NOT CROSS-CHECKED line.
    - "Reviewer NOT operational: no hook line arrived, the model could not be

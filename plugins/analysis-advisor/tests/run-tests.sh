@@ -67,8 +67,8 @@ print(d if not isinstance(d, bool) else str(d).lower())' "$2"
 # --- fixtures -----------------------------------------------------------------
 SID=""
 T=""
-CWD="$WORK/ws"
-mkdir -p "$CWD/products"
+mkdir -p "$WORK/ws/products"
+CWD="$(cd "$WORK/ws" && pwd -P)" # the hooks report realpath'd files (macOS: /var -> /private/var)
 
 new_session() {
   SID="sid-$1"
@@ -141,7 +141,7 @@ touch "$P"
 new_session m1
 reviewer_transcript a1 "$P" claude-mythos-5-2
 sub_stop a1
-contains "$(jget "$OUT" systemMessage)" "reviewer ran claude-mythos-5-2: cross-check confirmed." && ok "Mythos-only -> confirmed" || no "mythos not confirmed" "$OUT"
+contains "$(jget "$OUT" systemMessage)" "reviewer ran claude-mythos-5-2: cross-check confirmed for $P." && ok "Mythos-only -> confirmed" || no "mythos not confirmed" "$OUT"
 [ -z "$(jget "$OUT" decision)" ] && [ -z "$(jget "$OUT" hookSpecificOutput)" ] && ok "never blocks or feeds the reviewer" || no "subagent-stop output wrong" "$OUT"
 relay a1
 contains "$(jget "$OUT" hookSpecificOutput.additionalContext)" "cross-check confirmed" && ok "post-tool relays the confirmed line" || no "relay missing" "$OUT"
@@ -244,10 +244,47 @@ new_session s9
 START_OFFSET=-60 reviewer_transcript w1 "$P" claude-mythos-5-2
 write_file "$P"
 sub_stop w1
-contains "$(jget "$OUT" systemMessage)" "a product file was written after the review started: NOT CROSS-CHECKED" \
+contains "$(jget "$OUT" systemMessage)" "model confirmed, but the product files it read were written after the review started: NOT CROSS-CHECKED" \
   && ok "a write made while the review ran -> NOT CROSS-CHECKED line" || no "write during review line" "$OUT"
 stop
 held && ok "a write made while the review ran is not counted as reviewed" || no "write during review cleared" "$OUT"
+
+new_session s13
+START_OFFSET=-60 reviewer_transcript e1 "$P" claude-mythos-5-2
+ANALYSIS_ADVISOR_ENFORCE=off write_file "$P"
+ANALYSIS_ADVISOR_ENFORCE=off sub_stop e1
+msg="$(jget "$OUT" systemMessage)"
+contains "$msg" "written after the review started: NOT CROSS-CHECKED" && ! contains "$msg" "cross-check confirmed" \
+  && ok "ENFORCE=off still tracks writes: a write during the review -> NOT CROSS-CHECKED" || no "off lost write tracking" "$OUT"
+
+A="$CWD/products/a.md"; B="$CWD/products/b.md"; touch "$A" "$B"
+new_session s14
+write_file "$A"; write_file "$B"
+reviewer_transcript pf1 "$A" claude-mythos-5-2; sub_stop pf1
+msg="$(jget "$OUT" systemMessage)"
+contains "$msg" "cross-check confirmed for $A" && contains "$msg" "Still NOT CROSS-CHECKED: $B" \
+  && ok "the confirm line names the files it covers and those still unconfirmed" || no "per-file line" "$OUT"
+stop
+reason="$(jget "$OUT" reason)"
+held && contains "$reason" "$B" && ! contains "$reason" "$A" \
+  && ok "reviewer read only a.md -> b.md still held, a.md not named" || no "per-file hold" "$OUT"
+reviewer_transcript pf2 "$B" claude-mythos-5-2; sub_stop pf2; stop
+! held && ok "once b.md is reviewed too, not held" || no "held after both reviewed" "$OUT"
+write_file "$A" Edit; stop
+reason="$(jget "$OUT" reason)"
+held && contains "$reason" "$A" && ! contains "$reason" "$B" \
+  && ok "a later write to a.md makes only a.md unconfirmed again" || no "rewrite of a.md" "$OUT"
+
+new_session s15
+START_OFFSET=-60 reviewer_transcript pf3 "$A" claude-mythos-5-2
+printf '{"type":"assistant","isSidechain":true,"timestamp":"2026-01-01T00:00:00Z","message":{"id":"m2","role":"assistant","model":"claude-mythos-5-2","content":[{"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"%s"}}]}}\n' "$B" \
+  >>"$WORK/$SID/subagents/agent-pf3.jsonl"
+write_file "$B"; sub_stop pf3
+msg="$(jget "$OUT" systemMessage)"
+contains "$msg" "cross-check confirmed for $A." && contains "$msg" "Written after the review started, so NOT CROSS-CHECKED: $B" \
+  && ok "of two files read, the one written mid-review is not confirmed" || no "mixed read line" "$OUT"
+stop
+held && contains "$(jget "$OUT" reason)" "$B" && ok "...and it stays held" || no "mid-review file not held" "$OUT"
 
 new_session s8
 ANALYSIS_ADVISOR_PRODUCT_DIR=out write_file "$CWD/out/a.md"; stop
