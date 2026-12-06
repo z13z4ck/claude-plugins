@@ -473,9 +473,28 @@ def subagent_stop(inp):
     log("review-confirmed" if ok else "review-not-confirmed", sid, agent=aid, models=",".join(models) or "-")
 
 
+_HARNESS_PREFIXES = ("<task-notification", "<side-sessions-event", "[SYSTEM NOTIFICATION",
+                     "Another Claude session sent a message", "<cross-session-message")
+_RE_REMINDER_OPEN = re.compile(r"<system-reminder>\s*")
+
+
+def is_harness_message(text):
+    """True for a prompt the harness sent, not the user (as in fable-advisor):
+    a reviewer's report arrives this way and must not count as a new request."""
+    text = text.lstrip()
+    m = _RE_REMINDER_OPEN.match(text)
+    if m:
+        text = text[m.end():]
+        if text.startswith('The session "'):
+            return True
+    return text.startswith(_HARNESS_PREFIXES)
+
+
 def prompt(inp):
     text = inp.get("prompt")
-    m = _RE_SECURITY.search(text) if isinstance(text, str) else None
+    if not isinstance(text, str) or is_harness_message(text):
+        return
+    m = _RE_SECURITY.search(text)
     if not m:
         return
     sid = inp.get("session_id", "")

@@ -382,6 +382,18 @@ stop
 held && contains "$(jget "$OUT" reason)" "products/brief.md" && ! contains "$(jget "$OUT" reason)" "NOT reviewed by Mythos" \
   && ok "the report hold stays after the code review settles the prompt" || no "report hold" "$OUT"
 
+new_session r9
+for p in "<task-notification><result>SQL injection found in app.py</result></task-notification>" \
+  "<system-reminder> [SYSTEM NOTIFICATION - NOT USER INPUT] the reviewer found a vulnerability" \
+  "<system-reminder>\\nThe session \\\"x\\\" finished: exploit path found"; do
+  prompt "$p"
+  [ -z "$OUT" ] && ok "a harness notice is not a user prompt: ${p:0:28}" || no "harness notice nudged" "$OUT"
+done
+stop
+[ -z "$OUT" ] && ok "a reviewer report arriving as a notification does not re-arm the hold" || no "notification re-armed hold" "$OUT"
+prompt "<system-reminder>\\nYou are in a worktree.\\n</system-reminder>\\ncheck this for vulnerabilities"
+contains "$OUT" "security-advisor:reviewer" && ok "a prompt behind an ordinary reminder is still nudged" || no "reminder swallowed prompt" "$OUT"
+
 new_session r8
 prompt "do a security review of the login flow"
 SECURITY_ADVISOR_ENFORCE=off stop
