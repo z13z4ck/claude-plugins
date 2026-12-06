@@ -96,7 +96,15 @@ SessionStart reminder cannot enforce this.
   written by a shell command is not seen.
 - One confirmed cross-check clears the hold for every product written before
   the review started; the hook checks that the reviewer read some product
-  file, not which one.
+  file, not which one. Write `b.md`, have the reviewer read `a.md`, and the
+  hold for `b.md` clears.
+- A Read counts by its request, not its result: a Read that errored still
+  counts if the file exists when the reviewer stops.
+- With `ANALYSIS_ADVISOR_ENFORCE=off` no product writes are tracked, so the
+  "written after the review started" check cannot fire, and a product changed
+  during the review can still get "cross-check confirmed".
+- A product write between the reviewer stopping and its verdict being relayed
+  does not change the relayed line; the Stop hold still catches it.
 - A model ID counts as Mythos when it contains `mythos`, so any Mythos
   release confirms, not only the pinned `claude-mythos-5-2`.
 - Dispatch the reviewer in the foreground. A background reviewer's verdict

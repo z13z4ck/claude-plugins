@@ -14,10 +14,10 @@ Health-check the reviewer pipeline:
    for this dispatch.
 3. Do not retry on another model.
 4. Conclude with one line, one of:
-   - "Reviewer operational on <model from the hook line>" — only when the hook
-     line reads `reviewer ran <model>: model confirmed, but it read no product
-     file: NOT CROSS-CHECKED.` That is the expected line for a health check:
-     the model is confirmed, and no product was reviewed.
+   - "Reviewer operational on <model from the hook line>" — when the hook line
+     reads `reviewer ran <model>: model confirmed, but ...: NOT CROSS-CHECKED.`
+     (for a health check, normally "but it read no product file"). The model
+     is confirmed; no product was reviewed.
    - "Reviewer operational on <model>, but it read a product file, so this
      health check counted as a cross-check" — when the hook line reads
      `reviewer ran <model>: cross-check confirmed.` Tell the user, since that

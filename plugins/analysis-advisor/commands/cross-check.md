@@ -22,7 +22,8 @@ Do the following:
 4. When the reviewer reports back, look for the hook line. The cross-check is
    confirmed only if an `[analysis-advisor] reviewer ran <model>: cross-check
    confirmed.` line arrived for this dispatch (the hook also requires that the
-   reviewer read a file under the product directory). If the line reads `NOT
+   reviewer read an existing file under the product directory and that no
+   product file was written after the review started). If the line reads `NOT
    CROSS-CHECKED`, or no such line arrived, put `NOT CROSS-CHECKED: <the
    hook's reason, or "the reviewer's model could not be confirmed">` on its
    own line above everything else. The reviewer's own MODEL line does not
