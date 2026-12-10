@@ -759,27 +759,50 @@ else
   no "orchestrator falls back to its own review against the worker's worktree"
 fi
 
-# A background subagent's completion notice goes to the top-level session,
-# never to the worker that started it: a worker that backgrounds its advisor
-# and ends its turn waiting stalls for good (seen live: 68 minutes).
-if has_phrase "$W" "FOREGROUND" && has_phrase "$W" "run_in_background"; then
-  ok "worker dispatches the advisor and other subagents in the foreground"
+# A run_in_background subagent's completion notice goes to the top-level
+# session, never to the worker that started it (seen live: a 68-minute stall).
+if has_phrase "$W" "Never set \`run_in_background: true\` on an Agent call: that completion notice goes to the top-level session, not to you." &&
+  ! grep -q 'FOREGROUND' "$W"; then
+  ok "worker never sets run_in_background on an Agent call"
 else
-  no "worker dispatches the advisor and other subagents in the foreground"
+  no "worker never sets run_in_background on an Agent call"
 fi
-# 0.10.0: in Code Mode an Agent call from a script is always async.
-if has_phrase "$W" "may still return \`async_launched\` (in Code Mode it always does)" &&
-  has_phrase "$W" "arrives as a task-notification (in Code Mode, call Poll to wait for it)" &&
-  has_phrase "$W" "never report DONE before the verdict arrives"; then
-  ok "worker waits for an async advisor verdict (Poll in Code Mode) and never reports DONE before it"
+# 0.10.0 (live re-probe): every Agent dispatch in a worker returns
+# async_launched and the verdict arrives only as a task-notification that
+# wakes the worker; Poll never delivered one. The text is fable-advisor's too.
+ASYNC="Agent dispatches return async_launched: the advisor's verdict arrives later as a task-notification that wakes you. Do not poll or sleep for it. If you need the verdict before going on, end your turn with the single line \`WAITING-ADVISOR <agentId>\` and continue when the notification arrives. Never report DONE or NEEDS-ANSWER, or act on a consultation, before its verdict arrives."
+bad=""
+for f in "$PLUGIN"/agents/*.md; do
+  { has_phrase "$f" "$ASYNC" &&
+    has_phrase "$f" "An advisor that ends without a verdict counts as a failed dispatch (\`advisor: not consulted: <why>\`)" &&
+    has_phrase "$f" "never end your turn to wait for a command (\`WAITING-ADVISOR\` is for an advisor's verdict only)" &&
+    has_phrase "$f" "Your final message must be exactly one of these two blocks, nothing else (a step-4 \`WAITING-ADVISOR\` line is not a final message)"; } ||
+    bad="$bad $(basename "$f")"
+done
+if [ -z "$bad" ]; then
+  ok "every worker waits for the async verdict with WAITING-ADVISOR (fable-advisor's text), never DONE before it"
 else
-  no "worker waits for an async advisor verdict (Poll in Code Mode) and never reports DONE before it"
+  no "every worker waits for the async verdict with WAITING-ADVISOR (fable-advisor's text), never DONE before it" "$bad"
 fi
-if has_phrase "$W" "An advisor that ends without a verdict counts as a failed dispatch (\`advisor: not consulted: <why>\`)" &&
-  has_phrase "$W" "The completion notice of a subagent you background that way"; then
-  ok "worker: an advisor ending without a verdict is a failed dispatch; 'never arrives' is scoped to run_in_background"
+if ! grep -rlw 'Poll' "$PLUGIN/agents" "$PLUGIN/policy" "$PLUGIN/README.md" >/dev/null; then
+  ok "no Poll mention in the agents, policy or README"
 else
-  no "worker: an advisor ending without a verdict is a failed dispatch; 'never arrives' is scoped to run_in_background"
+  no "no Poll mention in the agents, policy or README" "$(grep -rlw 'Poll' "$PLUGIN/agents" "$PLUGIN/policy" "$PLUGIN/README.md")"
+fi
+# The orchestrator: a WAITING-ADVISOR completion is not a worker event and
+# not a No report; a misrouted notice goes only to the worker waiting on it.
+if has_phrase "$O" "not a worker event and not a No report" &&
+  has_phrase "$O" "no CLI model check, no roster table and no keep-alive arm; leave its roster item unchanged" &&
+  has_phrase "$O" "Reply in one line at most, or not at all" &&
+  has_phrase "$O" "no DONE or NEEDS-ANSWER block (or \`WAITING-ADVISOR\` line)" &&
+  has_phrase "$O" "for an agent this session did not dispatch (never your own fallback-review advisor)" &&
+  has_phrase "$O" "to the worker that ended its turn with \`WAITING-ADVISOR <that id>\`" &&
+  ! has_phrase "$O" "while a worker says it is waiting on one" &&
+  has_phrase "$O" "1.14.0+ inside the \`-code\` workers" &&
+  has_phrase "$PLUGIN/policy/orchestrator-core.md" "(no DONE/NEEDS-ANSWER block or \`WAITING-ADVISOR\` line, no error, not stopped)"; then
+  ok "policy: WAITING-ADVISOR is not a worker event or a No report; forwarding only to the worker waiting on that id"
+else
+  no "policy: WAITING-ADVISOR is not a worker event or a No report; forwarding only to the worker waiting on that id"
 fi
 # The max-effort offer for a deep-code worker names the deep-code agent file.
 if has_phrase "$O" "From the deep or deep+code tier: no climb" &&
@@ -1122,6 +1145,58 @@ if [ -z "$OUT" ] && [ "$(ledger_rows)" = "$n" ]; then
   ok "a mid-run agent message that is not a hand-back is ignored"
 else
   no "a mid-run agent message that is not a hand-back is ignored" "$OUT"
+fi
+
+# 0.10.0: a worker that ends its turn with `WAITING-ADVISOR <id>` (waiting for
+# its advisor's verdict) gets the waiting line instead of a model check, and
+# no ledger row; a report for the same worker in the same prompt wins.
+notify_r() {
+  OUT="$(hook_in "<task-notification>
+<task-id>$1</task-id>
+<tool-use-id>$2</tool-use-id>
+<status>completed</status>
+<summary>Agent finished</summary>
+<result>$3</result>
+</task-notification>" | CLAUDE_CONFIG_DIR="$CFG" bash "$MC" 2>&1)"
+}
+WL="[feature-crew] worker wt is waiting on its advisor (WAITING-ADVISOR a1b2c3): not a worker event and not a No report."
+fx aV toolu_V feature-crew:feature-builder-code wt 0 "claude-opus-5-5"
+n="$(ledger_rows)"
+notify_r aV toolu_V "I need the verdict before the review step.
+WAITING-ADVISOR a1b2c3"
+o1="$OUT"
+OUT="$(hook_in "<agent-message from=\"wt\">
+[Subagent hand-back] The text below is the final report of a subagent. The report follows:
+  \`WAITING-ADVISOR a1b2c3\`
+</agent-message>" | CLAUDE_CONFIG_DIR="$CFG" bash "$MC" 2>&1)"
+o2="$OUT"
+if case "$o1" in *"$WL"*) true ;; *) false ;; esac && case "$o2" in *"$WL"*) true ;; *) false ;; esac &&
+  ! case "$o1$o2" in *"as chosen"*) true ;; *) false ;; esac && [ "$(ledger_rows)" = "$n" ]; then
+  ok "WAITING-ADVISOR completion (notification or hand-back): waiting line, no model check, no ledger row"
+else
+  no "WAITING-ADVISOR completion (notification or hand-back): waiting line, no model check, no ledger row" "$o1 | $o2"
+fi
+OUT="$(hook_in "<task-notification>
+<task-id>aV</task-id>
+<tool-use-id>toolu_V</tool-use-id>
+<status>completed</status>
+<result>WAITING-ADVISOR a1b2c3</result>
+</task-notification>
+<agent-message from=\"aV\">
+[Subagent hand-back] The text below is the final report of a subagent. The report follows:
+  DONE
+  branch: crew/x
+</agent-message>" | CLAUDE_CONFIG_DIR="$CFG" bash "$MC" 2>&1)"
+o1="$OUT"
+notify_r aV toolu_V "DONE
+branch: crew/x
+open: none (earlier: WAITING-ADVISOR a1b2c3)"
+if case "$o1" in *"worker wt ran claude-opus-5-5 as chosen (opus tier)."*) true ;; *) false ;; esac &&
+  ! case "$o1$OUT" in *"waiting on its advisor"*) true ;; *) false ;; esac && has "as chosen" &&
+  [ "$(ledger_rows)" = $((n + 1)) ]; then
+  ok "a DONE batched with or quoting a WAITING-ADVISOR line is checked as a report"
+else
+  no "a DONE batched with or quoting a WAITING-ADVISOR line is checked as a report" "$o1 | $OUT | rows $n -> $(ledger_rows)"
 fi
 
 # A notification and a hand-back for the same finished run add one ledger row.
@@ -1613,26 +1688,26 @@ else
 fi
 
 # 0.10.0: a Code Mode session refuses background Bash, so the keep-alive
-# sleep cannot run there. Truthy is 1/true/yes in any case.
+# sleep cannot run there. Truthy is 1/true/yes/on in any case.
 CM_OFF="[feature-crew] Keep-alive is off (Code Mode session: background Bash is unavailable): never arm it."
 CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 run_hook resume "$LONG"
 b1="$(bytes)"
 bad=""
 has "$CM_OFF" || bad="$bad 1"
-for v in TRUE Yes; do
+for v in TRUE Yes on ON; do
   CLAUDE_CODE_EXPERIMENTAL_CODE_MODE="$v" run_hook startup "$REPO"
   has "$CM_OFF" || bad="$bad $v"
 done
-for v in 0 false ""; do
+for v in 0 false off no ""; do
   CLAUDE_CODE_EXPERIMENTAL_CODE_MODE="$v" run_hook startup "$REPO"
   has "Keep-alive is off" && bad="$bad [$v]"
 done
 run_hook startup "$REPO"
 has "Keep-alive is off" && bad="$bad [unset]"
 if [ -z "$bad" ] && [ "$b1" -lt 8000 ]; then
-  ok "session-start: a truthy CLAUDE_CODE_EXPERIMENTAL_CODE_MODE prints the Code Mode off line, under 8,000 bytes ($b1); unset, 0, false or empty does not"
+  ok "session-start: CLAUDE_CODE_EXPERIMENTAL_CODE_MODE 1/true/yes/on prints the Code Mode off line, under 8,000 bytes ($b1); unset, 0, false, off, no or empty does not"
 else
-  no "session-start: a truthy CLAUDE_CODE_EXPERIMENTAL_CODE_MODE prints the Code Mode off line, under 8,000 bytes; unset, 0, false or empty does not" "bytes $b1;$bad"
+  no "session-start: CLAUDE_CODE_EXPERIMENTAL_CODE_MODE 1/true/yes/on prints the Code Mode off line, under 8,000 bytes; unset, 0, false, off, no or empty does not" "bytes $b1;$bad"
 fi
 
 for f in orchestrator.md orchestrator-core.md; do

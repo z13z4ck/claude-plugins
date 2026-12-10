@@ -254,15 +254,24 @@ the command can end unrun. Say so when the user asks for Code Mode for one.
   the answer. Do not spawn a new worker for it.
 - **No report** (a worker that finished without an error and was not
   stopped by the user, but whose completion carries no DONE or NEEDS-ANSWER
-  block, e.g. "ended without delivering a report", often after a refused
+  block (or `WAITING-ADVISOR` line), e.g. "ended without delivering a report", often after a refused
   `SubagentHandback`; errors and stops follow their own rules below): resume that worker once with SendMessage, asking for
   its final DONE or NEEDS-ANSWER block as plain text. This is not a ladder
   step. Only if that resume also yields no block, handle it as a failed
   DONE (below).
+- **WAITING-ADVISOR** (a worker completion with no DONE or NEEDS-ANSWER
+  block whose final text is a `WAITING-ADVISOR <id>` line): the worker ended
+  its turn to wait for its advisor's verdict, which wakes it later. This is
+  not a worker event and not a No report: no resume, no ladder, no model
+  check (the hook adds a `[feature-crew] worker <name> is waiting on its
+  advisor` line instead), no CLI model check, no roster table and no
+  keep-alive arm; leave its roster item unchanged.
+  Reply in one line at most, or not at all. Its later DONE or NEEDS-ANSWER
+  is handled as usual.
 - **A subagent's result arrives here instead of in its worker**: if a
-  completion notice for an advisor or other subagent arrives in this session
-  while a worker says it is waiting on one, forward the result to that worker
-  with SendMessage at once, verbatim.
+  completion notice arrives in this session for an agent this session did not dispatch (never your own fallback-review advisor), forward it
+  verbatim with SendMessage at once to the worker that ended its turn with `WAITING-ADVISOR <that id>`.
+  Forward nothing else.
 - **Failed or unverified DONE** (a worker errors out, or a verify command
   its brief named was not run (the full one, not the quiet one), or any
   check it reports ran and failed):
@@ -381,7 +390,8 @@ Workers consult the advisor themselves: they sit on the changed files, and
 the advisor can only read files by path. fable-advisor 1.8.0+ enforces that
 inside `feature-builder` workers with its own hooks (1.10.2+ inside
 `feature-builder-deep`, 1.11.0+ inside `feature-builder-sonnet`; 1.11.2+
-matches these workers' review-diff location), and a
+matches these workers' review-diff location; 1.14.0+ inside the `-code` workers and
+waits for an async verdict), and a
 worker's consultations never count for this session. You still check each DONE, from any worker type, below.
 - **Dispatching is not executing a plan.** Sending a brief to a worker does
   not need an advisor consultation first, unless the brief makes an

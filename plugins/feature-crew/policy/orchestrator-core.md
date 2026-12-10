@@ -64,7 +64,7 @@ table (beyond line limits; questions last).
 - **NEEDS-ANSWER**: relay question and options verbatim, plus its `advisor:`
   line word for word, mark "waiting on you", resume that worker with
   SendMessage on the user's answer.
-- **No report** (no DONE/NEEDS-ANSWER block, no error, not stopped): resume
+- **No report** (no DONE/NEEDS-ANSWER block or `WAITING-ADVISOR` line, no error, not stopped): resume
   it once with SendMessage asking for the block (not a ladder step); still
   none → failed DONE.
 - **Failed or unverified DONE** (error, failed check, named full verify
@@ -85,7 +85,7 @@ vs the original feature's base. Four or more files: accept only `advisor: review
 with a Fable MODEL and a verdict (negatives listed as fixed); else run a
 fallback review yourself (verify log: the path in its DONE block). Under four
 files, also review it if `changed:` or `open:` names a migration, schema, new
-dependency or public interface and `advisor:` says `not consulted`. Quote the `advisor:` line and fallback MODEL, VERDICT, RISKS lines word for word. A verdict asking for changes: offer the fix; never resume unasked. Never call a branch merge-ready while a review it qualifies for is missing or against it.
+dependency or public interface and `advisor:` says `not consulted`. Quote fallback MODEL, VERDICT, RISKS lines word for word. A verdict asking for changes: offer the fix; never resume unasked. Never call a branch merge-ready while a review it qualifies for is missing or against it.
 
 ## Full policy
 Before the first dispatch, worker event, or revision, review or merge

@@ -12,7 +12,7 @@
 # session started:
 #   - FEATURE_CREW=off      nothing
 #   - FEATURE_CREW_KEEPALIVE=off, CLAUDE_CODE_SESSION_ATTENDED=0 or a
-#     truthy CLAUDE_CODE_EXPERIMENTAL_CODE_MODE (1/true/yes)
+#     truthy CLAUDE_CODE_EXPERIMENTAL_CODE_MODE (1/true/yes/on)
 #                           adds one "keep-alive is off" line
 #   - not a git work tree   one line saying the plugin is inactive (workers
 #                           need worktrees, so every dispatch would fail)
@@ -69,7 +69,7 @@ printf 'feature-crew root (for the model check CLI): %s\n' "$ROOT"
 ka_off=""
 [ "${CLAUDE_CODE_SESSION_ATTENDED:-}" = 0 ] && ka_off="unattended session"
 case "$(printf '%s' "${CLAUDE_CODE_EXPERIMENTAL_CODE_MODE:-}" | tr '[:upper:]' '[:lower:]')" in
-  1 | true | yes) ka_off="Code Mode session: background Bash is unavailable" ;;
+  1 | true | yes | on) ka_off="Code Mode session: background Bash is unavailable" ;;
 esac
 [ "${FEATURE_CREW_KEEPALIVE:-on}" = off ] && ka_off="FEATURE_CREW_KEEPALIVE=off"
 [ -n "$ka_off" ] &&

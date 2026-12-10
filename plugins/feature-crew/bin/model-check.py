@@ -13,6 +13,9 @@ worker's assistant rows ran on (skipping "<synthetic>"), sums usage
 deduplicated by message.id, and
   - injects one "[feature-crew] worker ..." line as additionalContext;
   - appends a ledger row to <config dir>/feature-crew/ledger/<session_id>.jsonl.
+A completion that is only a `WAITING-ADVISOR <id>` line (the worker ended its
+turn to wait for its advisor's verdict) gets one "... is waiting on its
+advisor" line instead, with no check and no ledger row.
 On a keep-alive wake (the orchestrator's background "feature-crew keep-alive"
 sleep finished) it also injects one "[feature-crew] keep-alive: re-arm",
 "... re-arm only if a worker is still working" or "... keep-alive: stop
@@ -103,13 +106,26 @@ _RE_TN_ID = re.compile(r"<task-id>\s*([^<\s]+)\s*</task-id>")
 _RE_TN_USE = re.compile(r"<tool-use-id>\s*([^<\s]+)\s*</tool-use-id>")
 _RE_AM = re.compile(r"<agent-message\s+from=\"([^\"]+)\"\s*>")
 _RE_REPORT = re.compile(r"^\s*`*\s*(DONE|NEEDS-ANSWER)\b", re.M)
+_RE_WAITING = re.compile(r"^\s*`*\s*WAITING-ADVISOR\s+([^\s`]+)\s*`*\s*$", re.M)
+_RE_TN_RESULT = re.compile(r"<result>(.*?)</result>", re.S)
+
+
+def _waiting(report):
+    """The advisor id of a `WAITING-ADVISOR <id>` line (the worker ended its
+    turn to wait for its advisor's verdict), unless the text is a report."""
+    if _RE_REPORT.search(report):
+        return None
+    m = _RE_WAITING.search(report)
+    return m.group(1) if m else None
 
 
 def completions(text):
-    """[(kind, agent_ref, tool_use_id)] for each worker completion in a prompt.
-    kind is "notification" (agent_ref is the agent id) or "hand-back"
-    (agent_ref is an agent id or name). Each ref is listed once."""
-    out, seen = [], set()
+    """[(kind, agent_ref, tool_use_id, waiting)] for each worker completion in
+    a prompt. kind is "notification" (agent_ref is the agent id) or
+    "hand-back" (agent_ref is an agent id or name); waiting is the advisor id
+    of a WAITING-ADVISOR completion, else None. Each ref is listed once, a
+    report before any waiting completion, so a report always wins."""
+    out = []
     parts = text.split("<task-notification>")
     for chunk in parts[1:]:
         chunk = chunk.split("</task-notification>")[0]
@@ -117,10 +133,8 @@ def completions(text):
         if not m:
             continue
         u = _RE_TN_USE.search(chunk)
-        ref = m.group(1)
-        if ref not in seen:
-            seen.add(ref)
-            out.append(("notification", ref, u.group(1) if u else None))
+        r = _RE_TN_RESULT.search(chunk)
+        out.append(("notification", m.group(1), u.group(1) if u else None, _waiting(r.group(1) if r else chunk)))
     starts = list(_RE_AM.finditer(text))
     for i, m in enumerate(starts):
         end = starts[i + 1].start() if i + 1 < len(starts) else len(text)
@@ -129,11 +143,14 @@ def completions(text):
         # worker is not.
         if not (re.search(r"hand-back", body, re.I) or _RE_REPORT.search(body)):
             continue
-        ref = m.group(1)
-        if ref not in seen:
-            seen.add(ref)
-            out.append(("hand-back", ref, None))
-    return out
+        out.append(("hand-back", m.group(1), None, _waiting(body)))
+    out.sort(key=lambda c: c[3] is not None)  # stable: reports before waiting
+    seen, uniq = set(), []
+    for c in out:
+        if c[1] not in seen:
+            seen.add(c[1])
+            uniq.append(c)
+    return uniq
 
 
 # --- the parent transcript ----------------------------------------------------------
@@ -345,13 +362,22 @@ def append_ledger(session_id, row, dedupe):
         f.write(json.dumps(row, sort_keys=True) + "\n")
 
 
+WAITING_LINE = ("[feature-crew] worker %s is waiting on its advisor (WAITING-ADVISOR %s): not a worker event "
+                "and not a No report. No resume, ladder, model check, roster table or keep-alive arm; leave "
+                "its roster item unchanged; reply in one line at most, or not at all.")
+
+
 def run(parent_transcript, session_id, refs, ledger=True):
     lines, done = [], set()
-    for _, ref, use_id in refs:
+    for _, ref, use_id, waiting in refs:
         who = resolve(parent_transcript, ref, use_id)
         if not who or not tier_of(who["agent_type"]) or who["agent_id"] in done:
             continue
         done.add(who["agent_id"])  # a notification and a hand-back for one worker give one line
+        if waiting:
+            # No check or row: the worker's later report covers its whole transcript.
+            lines.append(WAITING_LINE % (who["name"] or who["description"] or who["agent_id"], waiting))
+            continue
         line, row, dedupe = check(who)
         lines.append(line)
         if ledger:
@@ -590,7 +616,7 @@ def cli(argv):
         return 0
     sid = args.get("session") or os.path.basename(tp)[:-6]
     try:
-        lines = run(tp, sid, [("cli", ref, None)], ledger=not args.get("no-ledger"))
+        lines = run(tp, sid, [("cli", ref, None, None)], ledger=not args.get("no-ledger"))
     except Exception as e:  # the policy reads silence as "no Python 3"
         print("[feature-crew] worker %s: model could not be confirmed (check error: %s)." % (ref, type(e).__name__))
         return 0
