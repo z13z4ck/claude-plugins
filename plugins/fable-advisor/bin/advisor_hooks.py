@@ -16,7 +16,8 @@ deletes is never re-added; FABLE_ADVISOR_CLAUDE_MD=off opts out).
                  review prompts and state that the policy applies to this turn
   plan-gate      PreToolUse ExitPlanMode: deny until the plan was sent to the
                  advisor in this planning episode and, for an async dispatch,
-                 its verdict is back (releases after two denials)
+                 its verdict is back (releases after two denials, never while
+                 a verdict is pending; a cancelled or expired consult is none)
   pre-agent      PreToolUse Agent|Task: deny an enforced worker's background
                  dispatch (run_in_background), whose completion notice would go
                  to the parent session and leave the worker waiting forever
@@ -34,7 +35,8 @@ deletes is never re-added; FABLE_ADVISOR_CLAUDE_MD=off opts out).
                  variants by default)
   subagent-stop  SubagentStop: mark an advisor run done (closes its pending
                  entry); hold an enforced worker while its consultation's verdict
-                 is out, and once when it edited >= N files since its last
+                 is out (a final `WAITING-ADVISOR <agentId>` line passes), and
+                 once per real prompt when it edited >= N files since its last
                  consultation, asking for a review first
   status         plain-text summary for /fable-advisor:status
   claude-md      claude-md [install|remove|status] for /fable-advisor:claude-md
@@ -111,11 +113,16 @@ DISPATCH = (
     '"fable-advisor:advisor", model "fable")'
 )
 
-ASYNC_RULE = (
-    "Agent calls may return async_launched even without run_in_background: the verdict arrives later as a "
-    "task-notification (in Code Mode, call Poll to wait for it); never act on or report a consultation "
-    "before its verdict arrives."
+# The one wait mechanism, word for word as feature-crew's -code workers carry
+# it. Live on 2.1.341 a subagent's result only ever arrived as a
+# task-notification that woke the session or worker, never through Poll.
+ASYNC_WAIT = (
+    "Agent dispatches return async_launched: the advisor's verdict arrives later as a task-notification "
+    "that wakes you. Do not poll or sleep for it. If you need the verdict before going on, end your turn "
+    "with the single line `WAITING-ADVISOR <agentId>` and continue when the notification arrives."
 )
+ASYNC_RULE = ASYNC_WAIT + (" Never report DONE or NEEDS-ANSWER, or act on a consultation, before its "
+                           "verdict arrives.")
 
 # Short form of session policy rule 2, reused wherever a hook asks for the advisor's reply to be relayed.
 RELAY = "quote the advisor's MODEL, VERDICT and RISKS lines to the user word for word in a block quote (policy rule 2)"
@@ -289,13 +296,15 @@ def mark_done(sid, agent_id, how):
     save_state(_done_key(sid, agent_id), {"ts": time.time(), "how": how})
 
 
-def open_consults(sid, key, since=None):
-    """agentIds of async consultations dispatched from scope `key` (the
-    session id, or a worker's sid--agent_id) still waiting for their verdict:
+def consult_status(sid, key, since=None):
+    """Async consultations dispatched from scope `key` (the session id, or a
+    worker's sid--agent_id). Returns (waiting, void): waiting = agentIds with
     no done marker, younger than PENDING_MAX_AGE and, when `since` is given,
-    launched after it."""
+    launched after it; void = {"cancelled"|"expired": [tool_use_id, ...]} for
+    ones stopped by TaskStop or past PENDING_MAX_AGE with no verdict, which
+    count as no consultation at all."""
     now = time.time()
-    out = []
+    waiting, void = [], {}
     prefix = _state_path(_pending_key(sid, ""))[:-len(".json")]
     for path in sorted(glob.glob(glob.escape(prefix) + "*.json")):
         try:
@@ -304,13 +313,33 @@ def open_consults(sid, key, since=None):
         except (OSError, ValueError):
             continue
         aid, ts = (p.get("agentId"), p.get("ts")) if isinstance(p, dict) else (None, None)
-        if not aid or p.get("key") != key or not isinstance(ts, (int, float)) or now - ts > PENDING_MAX_AGE:
+        if not aid or p.get("key") != key or not isinstance(ts, (int, float)):
             continue
-        if since is not None and ts <= since:
-            continue
-        if not os.path.exists(_state_path(_done_key(sid, aid))):
-            out.append(str(aid))
-    return out
+        done = load_state(_done_key(sid, aid))
+        why = "cancelled" if done.get("how") == "cancelled" else \
+            "expired" if not done and now - ts > PENDING_MAX_AGE else None
+        if why:
+            if p.get("tool_use_id"):
+                void.setdefault(why, []).append(str(p["tool_use_id"]))
+        elif not done and (since is None or ts > since):
+            waiting.append(str(aid))
+    return waiting, void
+
+
+def drop_void(scan, void, sid, gate):
+    """Forget cancelled or expired dispatches in `scan`, and log them."""
+    for ids in void.values():
+        for tid in ids:
+            scan.drop(tid)
+    if void:
+        log("consult-void", sid, gate=gate, **{k: ",".join(v) for k, v in sorted(void.items())})
+
+
+def ends_waiting(text):
+    """True when a message's last non-empty line is `WAITING-ADVISOR <agentId>`."""
+    lines = [ln.strip().strip("`").strip() for ln in str(text or "").splitlines()]
+    lines = [ln for ln in lines if ln]
+    return bool(lines) and lines[-1].startswith("WAITING-ADVISOR")
 
 
 def reap_state():
@@ -721,6 +750,7 @@ class Scan:
         self.lines = 0
         self.consults = []       # line numbers of advisor dispatches (health checks excluded)
         self.consult_lines = {}  # tool_use_id -> line, to match state-recorded consults
+        self.void = set()        # tool_use_ids dropped as no consultation (denied, cancelled, expired)
         self.reviews = []        # consult lines whose prompt hands the advisor a .diff file
         self.health_checks = []  # line numbers of /fable-advisor:health dispatches
         self.edits = []          # (line, file_path)
@@ -838,11 +868,7 @@ class Scan:
                             and "[fable-advisor]" in _block_text(b):
                         # pre-agent denied this dispatch (it asked for the
                         # background): the advisor never ran, so it is no consultation.
-                        line_no = self.consult_lines.pop(tid)
-                        if line_no in self.consults:
-                            self.consults.remove(line_no)
-                        if line_no in self.reviews:
-                            self.reviews.remove(line_no)
+                        self.drop(tid)
                     if tid in self._exit_ids and not b.get("is_error") \
                             and "[fable-advisor]" not in _block_text(b):
                         # A hook denial also yields a tool_result for the call; only a
@@ -882,6 +908,15 @@ class Scan:
                 (mode == "plan" and self._last_mode is None):
             self.plan_marks.append(n)
         self._last_mode = mode
+
+    def drop(self, tid):
+        """Forget the dispatch `tid`: it counts as no consultation."""
+        self.void.add(tid)
+        line_no = self.consult_lines.pop(tid, None)
+        if line_no in self.consults:
+            self.consults.remove(line_no)
+        if line_no in self.reviews:
+            self.reviews.remove(line_no)
 
     # --- derived facts ---
 
@@ -1513,21 +1548,23 @@ def plan_gate(inp):
     scan = Scan(tp)
     start = scan.plan_episode_start()
     state = load_state(sid)
-    # A consultation launched in this episode counts only once its verdict is back.
-    waiting = open_consults(sid, sid, scan.ts_at(start))
+    # A consultation launched in this episode counts only once its verdict is
+    # back, and never when it was cancelled or expired.
+    waiting, void = consult_status(sid, sid, scan.ts_at(start))
+    drop_void(scan, void, sid, "plan-gate")
     if not waiting and scan.consulted_after(start):
         log("plan-gate-pass", sid)
         return
-    if not waiting and state_consult_after(state, scan.ts_at(start)):
+    if not waiting and state_consult_after(state, scan.ts_at(start)) \
+            and state.get("last_consult_id") not in scan.void:
         log("plan-gate-pass", sid, source="state")
         return
     prior = scan.exit_attempts_since(start, exclude_id=inp.get("tool_use_id"))
     if waiting:
         reason = (
-            "[fable-advisor] The advisor's verdict has not arrived yet: the consultation was launched "
-            "and is still running. Wait for it: end your turn (it arrives as a task-notification) or, in "
-            "Code Mode, call Poll. Do not call ExitPlanMode before it has arrived; then fold accepted "
-            "findings into the plan, %s, then call ExitPlanMode again." % RELAY
+            "[fable-advisor] The advisor's verdict has not arrived yet (pending agentId: %s). %s Do not "
+            "call ExitPlanMode again before its verdict arrives. When it has, fold accepted findings into "
+            "the plan, %s, then call ExitPlanMode again." % (", ".join(waiting), ASYNC_WAIT, RELAY)
         )
     else:
         reason = (
@@ -1541,14 +1578,14 @@ def plan_gate(inp):
         context("PreToolUse", reason)
         log("plan-gate-nudge", sid)
         return
-    if len(prior) >= 2:
+    if len(prior) >= 2 and not waiting:
         # Context only: the normal ExitPlanMode approval prompt still runs, so the
-        # user keeps their veto over an unreviewed plan.
+        # user keeps their veto over an unreviewed plan. Never while a verdict is
+        # pending: retrying must not outrun it (TaskStop or expiry end the wait).
         context(
             "PreToolUse",
-            "[fable-advisor] Plan gate released after %d denials %s. "
-            "Tell the user the plan is proceeding unreviewed and why."
-            % (len(prior), "before the advisor's verdict arrived" if waiting else "without an advisor consultation"),
+            "[fable-advisor] Plan gate released after %d denials without an advisor consultation. "
+            "Tell the user the plan is proceeding unreviewed and why." % len(prior),
         )
         log("plan-gate-release", sid, denials=len(prior))
         return
@@ -1567,9 +1604,10 @@ def plan_gate(inp):
 
 
 BACKGROUND_DENIAL = (
-    "[fable-advisor] A worker must dispatch subagents in the FOREGROUND: a background subagent's "
-    "result is delivered to the parent session, never to you, so you would wait for a result that "
-    "never arrives. Re-send this %s call without run_in_background and wait for its result in this turn."
+    "[fable-advisor] A worker must dispatch subagents in the FOREGROUND: on an earlier Claude Code build "
+    "a run_in_background subagent's result went to the parent session, never to the worker, which then "
+    "waited for good. Re-send this %s call without run_in_background; if it returns async_launched, its "
+    "verdict arrives as a task-notification that wakes you."
 )
 
 
@@ -1688,13 +1726,16 @@ def post_tool(inp):
                     (_truthy(resp.get("isAsync")) or resp.get("status") == "async_launched"):
                 # Launched, not finished: the gates of scope sc.key wait for its done marker.
                 save_state(_pending_key(sc.sid, resp["agentId"]),
-                           {"agentId": _aid(resp["agentId"]), "key": sc.key, "ts": time.time()})
+                           {"agentId": _aid(resp["agentId"]), "key": sc.key, "ts": time.time(),
+                            "tool_use_id": inp.get("tool_use_id")})
         return
     if tool == "TaskStop":
         # A stopped advisor fires no SubagentStop: close its pending entry here,
         # whichever scope (main session or worker) dispatched it.
         task = tool_input.get("task_id")
-        if task and os.path.exists(_state_path(_pending_key(sc.sid, task))):
+        # Not once its verdict is back: stopping a finished advisor cancels nothing.
+        if task and os.path.exists(_state_path(_pending_key(sc.sid, task))) \
+                and not os.path.exists(_state_path(_done_key(sc.sid, task))):
             mark_done(sc.sid, task, "cancelled")
             log("consult-cancelled", sc.sid, agent=task)
         return
@@ -1762,6 +1803,8 @@ def pending_edits(scan, state, current=()):
     boundary = scan.last_consult()
     from_transcript = scan.edited_since(boundary)
     ew = state.get("edit_watch") or {}
+    if ew.get("boundary") == "consult" and ew.get("consult_id") in scan.void:
+        ew = {}  # that consultation was denied, cancelled or expired: count from the last real one
     if ew.get("boundary") == "consult":
         # A consultation was recorded by post_tool before the transcript showed
         # it. Once the transcript has that dispatch, switch to its line; until
@@ -1857,8 +1900,7 @@ def worker_policy_text():
         "<reviewed-commit>..HEAD > <that dir>/crew-fix.diff`); if you cannot name that commit, send the "
         "full diff. Files inside a "
         ".git directory do not count as edits. Dispatch the advisor in the FOREGROUND (no "
-        "run_in_background): a background subagent's result is delivered to the parent session, never "
-        "to you." % (DISPATCH, CFG.threshold),
+        "run_in_background; the background gate denies it)." % (DISPATCH, CFG.threshold),
         "",
         ASYNC_RULE,
         "",
@@ -1905,23 +1947,27 @@ def subagent_stop(inp):
     sc = Scope(inp)
     if sc.kind != "worker":
         return
-    waiting = open_consults(sc.sid, sc.key)
-    if waiting:
-        emit({
-            "decision": "block",
-            "reason": (
-                "[fable-advisor] Your advisor consultation was launched but its verdict has not arrived yet. "
-                "Do not report DONE or NEEDS-ANSWER until it does: it arrives as a task-notification (in "
-                "Code Mode, call Poll to wait for it). Then act on it and quote it in your report's "
-                "advisor: line."
-            ),
-        })
-        log("subagent-stop-wait", sc.key, agent=sc.agent_id, pending=",".join(waiting))
-        return
     scan = Scan(sc.transcript, sidechain=True)
     last = inp.get("last_assistant_message")
     if last is None:
         last = scan.last_text  # builds that leave the field out
+    if ends_waiting(last):
+        # Ending the turn to wait for a verdict is no report; the next stop is checked.
+        log("subagent-stop-pass", sc.key, reason="waiting-advisor", agent=sc.agent_id)
+        return
+    waiting, void = consult_status(sc.sid, sc.key)
+    if waiting:
+        emit({
+            "decision": "block",
+            "reason": (
+                "[fable-advisor] Your advisor consultation was launched but its verdict has not arrived yet "
+                "(pending agentId: %s). %s When it has, act on it and quote it in your report's advisor: "
+                "line." % (", ".join(waiting), ASYNC_RULE)
+            ),
+        })
+        log("subagent-stop-wait", sc.key, agent=sc.agent_id, pending=",".join(waiting))
+        return
+    drop_void(scan, void, sc.key, "subagent-stop")
     hb_msg = scan.handback[1]
     if _RE_DONE.search(str(last or "")):
         hb_msg = ""  # a plain-text DONE after the hand-back is the newer report
@@ -1934,7 +1980,8 @@ def subagent_stop(inp):
     files, _, _, _ = pending_edits(scan, state)
     if len(files) < CFG.threshold:
         return
-    held_at = scan.last_prompt()
+    # Once per real prompt: a task-notification turn (a verdict arriving) does not re-arm it.
+    held_at = max([n for n, t in scan.prompts if not is_harness_message(t)] or [-1])
     if state.get("subagent_stop_held") == held_at:
         return
     state["subagent_stop_held"] = held_at

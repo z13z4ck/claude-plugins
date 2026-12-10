@@ -1525,21 +1525,30 @@ adv_done() { run_hook subagent-stop "\"agent_id\":\"$1\",\"agent_type\":\"${2:-f
 now_epoch() { py -c 'import sys, time; print(time.time() + float(sys.argv[1]))' "${1:-0}"; }
 now_iso() { py -c 'import time; print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))'; }
 is_plan_deny() { [ "$(jget "$1" hookSpecificOutput.permissionDecision)" = "deny" ]; }
-# put_pending <agentId> <scope key> <age offset in seconds>: a pending file as post-tool writes it
-put_pending() { printf '{"agentId":"%s","key":"%s","ts":%s}' "$1" "$2" "$(now_epoch "$3")" >"$FABLE_ADVISOR_HOME/state/$SID.pending.$1.json"; }
+# put_pending <agentId> <scope key> <age offset in seconds> [tool_use_id]: a pending file as post-tool writes it
+put_pending() { printf '{"agentId":"%s","key":"%s","ts":%s,"tool_use_id":"%s"}' "$1" "$2" "$(now_epoch "$3")" "${4:-}" >"$FABLE_ADVISOR_HOME/state/$SID.pending.$1.json"; }
+# t_consult_as <agentId> [subagent_type]: the transcript row of adv_async's dispatch (same tool_use_id)
+t_consult_as() { t_tool_use Agent "{\"subagent_type\":\"${2:-fable-advisor:advisor}\",\"model\":\"fable\",\"description\":\"consult\",\"prompt\":\"Critique this plan: ...\"}" "toolu_$1"; }
+t_notify() { t_prompt "<task-notification><task-id>$1</task-id><status>completed</status></task-notification>"; }
+# The wait rule, word for word as feature-crew's -code workers carry it.
+read -r -d '' ASYNC_WAIT_TEXT <<'TXT' || true
+Agent dispatches return async_launched: the advisor's verdict arrives later as a task-notification that wakes you. Do not poll or sleep for it. If you need the verdict before going on, end your turn with the single line `WAITING-ADVISOR <agentId>` and continue when the notification arrives.
+TXT
+ASYNC_TEXT="$ASYNC_WAIT_TEXT Never report DONE or NEEDS-ANSWER, or act on a consultation, before its verdict arrives."
 
 new_transcript ac1
 t_prompt "plan it"; t_enter_plan
 run_hook post-tool "$(adv_async aA1)"
-t_consult  # the transcript shows the dispatch row at launch
+t_consult_as aA1  # the transcript shows the dispatch row at launch
 [ -f "$FABLE_ADVISOR_HOME/state/$SID.pending.aA1.json" ] && ! grep -q '"pending"' "$FABLE_ADVISOR_HOME/state/$SID.json" && grep -q "event=consult-recorded" "$FABLE_ADVISOR_HOME/events.log" \
   && ok "AC1 an async dispatch is recorded as a consultation and pending in a file of its own" || no "async dispatch not pending" "$(ls "$FABLE_ADVISOR_HOME/state")"
 run_hook plan-gate '"tool_name":"ExitPlanMode"'
 r="$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecisionReason)"
 is_plan_deny "$HOOK_OUT" && contains "$r" "verdict has not arrived" \
   && ok "AC1 plan gate denies ExitPlanMode while the launched advisor has no verdict" || no "plan gate passed before the verdict" "$HOOK_OUT"
-contains "$r" "task-notification" && contains "$r" "Poll" && contains "$r" "call ExitPlanMode again" && contains "$r" "word for word" \
-  && ok "AC1 the wait denial says how to wait (notification, Poll) and to relay the verdict" || no "wait denial wording" "$r"
+contains "$r" "$ASYNC_WAIT_TEXT Do not call ExitPlanMode again before its verdict arrives." && contains "$r" "call ExitPlanMode again" && contains "$r" "word for word" \
+  && ok "AC1 the wait denial gives the WAITING-ADVISOR rule word for word and asks to relay the verdict" || no "wait denial wording" "$r"
+! contains "$r" "Poll" && contains "$r" "aA1" && ok "AC1 the wait denial names the pending agentId and never mentions Poll" || no "wait denial mentions Poll or lacks the id" "$r"
 contains "$r" "end your turn" && ! contains "$r" "releases by itself" \
   && ok "AC1 the wait denial says to end the turn and does not advertise the two-denial release" || no "wait denial invites a retry" "$r"
 grep -q "event=plan-gate-wait .*pending=aA1" "$FABLE_ADVISOR_HOME/events.log" && ok "AC1 events.log records plan-gate-wait" || no "plan-gate-wait not logged"
@@ -1552,14 +1561,20 @@ run_hook plan-gate '"tool_name":"ExitPlanMode"'
 
 new_transcript ac1b
 t_prompt "plan it"; t_enter_plan
-run_hook post-tool "$(adv_async aB1)"; t_consult
+run_hook post-tool "$(adv_async aB1)"; t_consult_as aB1
 t_exit_plan; t_denied_result "$LAST_ID"; t_exit_plan; t_denied_result "$LAST_ID"
 run_hook plan-gate '"tool_name":"ExitPlanMode","tool_use_id":"toolu_current"'
-[ -z "$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecision)" ] && contains "$(context_of "$HOOK_OUT")" "released" \
-  && ok "AC1 the two-denial release still applies while waiting" || no "wait gate did not release" "$HOOK_OUT"
+is_plan_deny "$HOOK_OUT" && contains "$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecisionReason)" "verdict has not arrived" \
+  && ok "AC1 retrying cannot reach the two-denial release while a verdict is pending" || no "retries released the gate before the verdict" "$HOOK_OUT"
+t_exit_plan; t_denied_result "$LAST_ID"
+run_hook plan-gate '"tool_name":"ExitPlanMode","tool_use_id":"toolu_current"'
+is_plan_deny "$HOOK_OUT" && ok "AC1 ... nor after a third denial" || no "third retry released the gate" "$HOOK_OUT"
+adv_done aB1
+run_hook plan-gate '"tool_name":"ExitPlanMode","tool_use_id":"toolu_current"'
+[ -z "$HOOK_OUT" ] && ok "AC1 ... and the verdict opens it" || no "gate shut after the verdict" "$HOOK_OUT"
 new_transcript ac1c
 t_prompt "plan it"; t_enter_plan
-run_hook post-tool "$(adv_async aB2)"; t_consult
+run_hook post-tool "$(adv_async aB2)"; t_consult_as aB2
 FABLE_ADVISOR_ENFORCE=nudge run_hook plan-gate '"tool_name":"ExitPlanMode"'
 [ -z "$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecision)" ] && contains "$(context_of "$HOOK_OUT")" "verdict has not arrived" \
   && ok "AC1 ENFORCE=nudge: the wait is context only" || no "nudge mode wait misbehaved" "$HOOK_OUT"
@@ -1572,7 +1587,7 @@ run_hook plan-gate '"tool_name":"ExitPlanMode"'
 [ -z "$HOOK_OUT" ] && ok "AC1 a consultation still running from before the planning episode does not hold it" || no "pre-episode pending blocked the gate" "$HOOK_OUT"
 new_transcript ac1e
 t_prompt "plan it"; t_enter_plan
-run_hook post-tool "$(adv_async aSec security-advisor:reviewer)"; t_consult
+run_hook post-tool "$(adv_async aSec security-advisor:reviewer)"; t_consult_as aSec security-advisor:reviewer
 run_hook plan-gate '"tool_name":"ExitPlanMode"'
 is_plan_deny "$HOOK_OUT" && ok "AC1 an async security-advisor review is awaited too" || no "security review not awaited" "$HOOK_OUT"
 adv_done aSec security-advisor:reviewer
@@ -1589,8 +1604,8 @@ FABLE_ADVISOR_ENFORCE=off adv_done aN3
 new_transcript ac1g
 t_prompt "plan it"
 printf '{"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_ep","name":"EnterPlanMode","input":{}}]}}\n' "$(now_iso)" >>"$T"
-run_hook post-tool "$(adv_async aT1)"; t_consult
-run_hook post-tool "$(adv_async aT2 security-advisor:reviewer)"; t_tool_use Agent '{"subagent_type":"security-advisor:reviewer","prompt":"review"}'
+run_hook post-tool "$(adv_async aT1)"; t_consult_as aT1
+run_hook post-tool "$(adv_async aT2 security-advisor:reviewer)"; t_consult_as aT2 security-advisor:reviewer
 run_hook plan-gate '"tool_name":"ExitPlanMode"'
 is_plan_deny "$HOOK_OUT" && ok "AC1 a launch after a timed episode start is awaited" || no "timed episode start let a later launch through" "$HOOK_OUT"
 adv_done aT1
@@ -1611,27 +1626,42 @@ new_worker acw asw1
 t_prompt "dispatch a worker"
 in_worker t_prompt "Build it"
 worker_hook post-tool asw1 "$WK" "$(adv_async aW1)"
-in_worker t_consult
+in_worker t_consult_as aW1
 grep -q "\"key\": \"$SID--asw1\"" "$FABLE_ADVISOR_HOME/state/$SID.pending.aW1.json" && ! grep -q '"pending"' "$(wstate asw1)" \
   && ok "AC2 a worker's async dispatch is pending with the worker's own scope key" || no "worker pending stored in the wrong state" "$(cat "$FABLE_ADVISOR_HOME/state/$SID.pending.aW1.json" 2>/dev/null)"
 worker_hook subagent-stop asw1 "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE\nbranch: crew/x"'
 r="$(jget "$HOOK_OUT" reason)"
 [ "$(jget "$HOOK_OUT" decision)" = "block" ] && contains "$r" "verdict has not arrived" \
   && ok "AC2 an enforced worker is held while its advisor has no verdict (no edits needed)" || no "worker DONE passed before the verdict" "$HOOK_OUT"
-contains "$r" "DONE" && contains "$r" "NEEDS-ANSWER" && contains "$r" "Poll" && contains "$r" "advisor: line" \
-  && ok "AC2 the hold says to wait (Poll) and quote the verdict in the advisor: line" || no "worker wait wording" "$r"
+contains "$r" "$ASYNC_TEXT" && contains "$r" "advisor: line" && contains "$r" "aW1" && ! contains "$r" "Poll" \
+  && ok "AC2 the hold gives the WAITING-ADVISOR rule word for word and asks to quote the verdict in the advisor: line" || no "worker wait wording" "$r"
 grep -q "event=subagent-stop-wait .*agent=asw1" "$FABLE_ADVISOR_HOME/events.log" && ok "AC2 events.log records subagent-stop-wait" || no "subagent-stop-wait not logged"
 worker_hook subagent-stop asw1 "$WK" "\"stop_hook_active\":false,\"last_assistant_message\":$(json_str "NEEDS-ANSWER
 question: which?")"
 [ "$(jget "$HOOK_OUT" decision)" = "block" ] && ok "AC2 a NEEDS-ANSWER is held too while the verdict is out" || no "NEEDS-ANSWER passed before the verdict" "$HOOK_OUT"
-worker_hook subagent-stop asw1 "$WK" '"stop_hook_active":true,"last_assistant_message":"DONE"'
-[ -z "$HOOK_OUT" ] && ok "AC2 stop_hook_active: the wait hold does not loop" || no "held on stop_hook_active" "$HOOK_OUT"
+worker_hook subagent-stop asw1 "$WK" '"stop_hook_active":true,"last_assistant_message":"Waiting for the verdict.\nWAITING-ADVISOR aW1"'
+[ -z "$HOOK_OUT" ] && ok "AC2 answering the hold with WAITING-ADVISOR passes (stop_hook_active)" || no "WAITING-ADVISOR answer held" "$HOOK_OUT"
+worker_hook subagent-stop asw1 "$WK" '"stop_hook_active":false,"last_assistant_message":"WAITING-ADVISOR aW1"'
+[ -z "$HOOK_OUT" ] && grep -q "event=subagent-stop-pass reason=waiting-advisor agent=asw1" "$FABLE_ADVISOR_HOME/events.log" \
+  && ok "AC2 a worker that ends its turn with WAITING-ADVISOR on its own is not held: it is not a report" || no "WAITING-ADVISOR treated as a report" "$HOOK_OUT"
 adv_done aW1
 worker_hook subagent-stop asw1 "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE\nbranch: crew/x"'
 [ -z "$HOOK_OUT" ] && ok "AC2 the worker is released once the advisor's SubagentStop marker exists" || no "worker still held after the verdict" "$HOOK_OUT"
+# The whole async round with a change set: review launched, WAITING-ADVISOR,
+# notification turn, then the real DONE.
+new_worker acw2 asw2
+in_worker t_prompt "Build it"
+for f in a.py b.py c.py d.py; do in_worker t_edit "$f"; done
+worker_hook post-tool asw2 "$WK" "$(adv_async aW2)"; in_worker t_consult_as aW2
+worker_hook subagent-stop asw2 "$WK" '"stop_hook_active":false,"last_assistant_message":"WAITING-ADVISOR aW2"'
+[ -z "$HOOK_OUT" ] || no "WAITING-ADVISOR held in the full round" "$HOOK_OUT"
+adv_done aW2
+in_worker t_notify aW2
+worker_hook subagent-stop asw2 "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE\nadvisor: reviewed"'
+[ -z "$HOOK_OUT" ] && ok "AC2 after the marker, the real DONE of a 4-file worker whose review came back is not held" || no "reviewed worker held after the verdict" "$HOOK_OUT"
 new_worker acw3 asw3
 in_worker t_prompt "Build it"
-worker_hook post-tool asw3 "$WK" "$(adv_async aW3)"; in_worker t_consult
+worker_hook post-tool asw3 "$WK" "$(adv_async aW3)"; in_worker t_consult_as aW3
 worker_hook post-tool asw3 "$WK" '"tool_name":"TaskStop","tool_input":{"task_id":"aW3"},"tool_response":{"message":"Successfully stopped task: aW3 (consult)","task_id":"aW3"}'
 grep -q "event=consult-cancelled agent=aW3" "$FABLE_ADVISOR_HOME/events.log" || no "worker TaskStop not logged"
 worker_hook subagent-stop asw3 "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE"'
@@ -1639,30 +1669,50 @@ worker_hook subagent-stop asw3 "$WK" '"stop_hook_active":false,"last_assistant_m
 
 new_transcript ac3
 t_prompt "plan it"; t_enter_plan
-run_hook post-tool "$(adv_async aC1)"; t_consult
+run_hook post-tool "$(adv_async aC1)"; t_consult_as aC1
 run_hook post-tool '"tool_name":"TaskStop","tool_input":{"task_id":"other"},"tool_response":{"message":"Successfully stopped task: other (x)","task_id":"other"}'
 ! grep -q "event=consult-cancelled agent=other" "$FABLE_ADVISOR_HOME/events.log" && ok "AC3 stopping another task cancels nothing" || no "unrelated TaskStop logged"
 run_hook post-tool '"tool_name":"TaskStop","tool_input":{"task_id":"aC1"},"tool_response":{"message":"Successfully stopped task: aC1 (consult)","task_id":"aC1"}'
 [ -z "$HOOK_OUT" ] && grep -q "event=consult-cancelled agent=aC1" "$FABLE_ADVISOR_HOME/events.log" \
   && ok "AC3 TaskStop of a pending advisor logs consult-cancelled" || no "consult-cancelled not logged" "$HOOK_OUT"
 run_hook plan-gate '"tool_name":"ExitPlanMode"'
-[ -z "$HOOK_OUT" ] && ok "AC3 a stopped advisor no longer holds the plan gate" || no "stopped advisor still pending" "$HOOK_OUT"
+r="$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecisionReason)"
+is_plan_deny "$HOOK_OUT" && contains "$r" "has not been reviewed" && ! contains "$r" "verdict has not arrived" \
+  && ok "AC3 a stopped advisor no longer holds the gate as pending and does not count as the plan's review" || no "cancelled consult counted or still pending" "$HOOK_OUT"
+grep -q "event=consult-void .*cancelled=toolu_aC1" "$FABLE_ADVISOR_HOME/events.log" && ok "AC3 events.log records the cancelled consult as consult-void" || no "consult-void not logged"
 new_worker acw5 asw5
 in_worker t_prompt "Build it"
-worker_hook post-tool asw5 "$WK" "$(adv_async aW5)"; in_worker t_consult
+worker_hook post-tool asw5 "$WK" "$(adv_async aW5)"; in_worker t_consult_as aW5
 run_hook post-tool '"tool_name":"TaskStop","tool_input":{"task_id":"aW5"},"tool_response":{"message":"Successfully stopped task: aW5 (consult)","task_id":"aW5"}'
 grep -q "event=consult-cancelled agent=aW5" "$FABLE_ADVISOR_HOME/events.log" && ok "AC3 the main session's TaskStop of a worker's advisor logs consult-cancelled" || no "cross-scope TaskStop not logged"
 worker_hook subagent-stop asw5 "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE"'
 [ -z "$HOOK_OUT" ] && ok "AC3 ... and releases the worker's hold" || no "worker still held after the main session stopped its advisor" "$HOOK_OUT"
 new_transcript ac3b
 t_prompt "plan it"; t_enter_plan
-run_hook post-tool "$(adv_async aX1)"; run_hook post-tool "$(adv_async agent-aX2)"; t_consult
+run_hook post-tool "$(adv_async aX1)"; run_hook post-tool "$(adv_async agent-aX2)"; t_consult_as aX1; t_consult_as agent-aX2
 run_hook post-tool '"tool_name":"TaskStop","tool_input":{"task_id":"agent-aX1"}'
 run_hook post-tool '"tool_name":"TaskStop","tool_input":{"task_id":"aX2"}'
 grep -q "event=consult-cancelled agent=agent-aX1" "$FABLE_ADVISOR_HOME/events.log" && grep -q "event=consult-cancelled agent=aX2" "$FABLE_ADVISOR_HOME/events.log" \
   && ok "AC3 TaskStop ids match with or without the agent- prefix, either way round" || no "prefixed TaskStop id not matched" "$(grep consult-cancelled "$FABLE_ADVISOR_HOME/events.log")"
 run_hook plan-gate '"tool_name":"ExitPlanMode"'
-[ -z "$HOOK_OUT" ] && ok "AC3 both stopped: the plan gate passes" || no "prefixed stop left the gate shut" "$HOOK_OUT"
+is_plan_deny "$HOOK_OUT" && contains "$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecisionReason)" "has not been reviewed" \
+  && ok "AC3 both stopped (prefixed and unprefixed): neither counts, the plan is unreviewed" || no "prefixed stop misread" "$HOOK_OUT"
+new_worker acw8 asw8
+in_worker t_prompt "Build it"
+for f in a.py b.py c.py d.py; do in_worker t_edit "$f"; done
+worker_hook post-tool asw8 "$WK" "$(adv_async aW8)"; in_worker t_consult_as aW8
+worker_hook post-tool asw8 "$WK" '"tool_name":"TaskStop","tool_input":{"task_id":"aW8"}'
+worker_hook subagent-stop asw8 "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE"'
+[ "$(jget "$HOOK_OUT" decision)" = "block" ] && contains "$(jget "$HOOK_OUT" reason)" "edited 4 files" \
+  && ok "AC3 a worker's cancelled review does not excuse its 4-file hold" || no "cancelled review excused the worker" "$HOOK_OUT"
+new_transcript ac3c
+t_prompt "plan it"; t_enter_plan
+run_hook post-tool "$(adv_async aC9)"; t_consult_as aC9
+adv_done aC9
+run_hook post-tool '"tool_name":"TaskStop","tool_input":{"task_id":"aC9"}'
+! grep -q "event=consult-cancelled agent=aC9" "$FABLE_ADVISOR_HOME/events.log" && ok "AC3 a TaskStop after the verdict cancels nothing" || no "finished consult re-marked as cancelled"
+run_hook plan-gate '"tool_name":"ExitPlanMode"'
+[ -z "$HOOK_OUT" ] && ok "AC3 ... and the finished consult still counts" || no "finished consult voided by a late TaskStop" "$HOOK_OUT"
 py - "$HJ" <<'PYEOF' && ok "AC3 hooks.json routes PostToolUse TaskStop to post-tool" || no "hooks.json PostToolUse matcher lacks TaskStop"
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -1672,18 +1722,36 @@ assert any("TaskStop" in e.get("matcher", "").split("|")
 PYEOF
 
 new_transcript ac4
-put_pending aOld "$SID" -1860
-t_prompt "plan it"; t_enter_plan; t_consult
+put_pending aOld "$SID" -1860 toolu_aOld
+t_prompt "plan it"; t_enter_plan; t_consult_as aOld
 run_hook plan-gate '"tool_name":"ExitPlanMode"'
-[ -z "$HOOK_OUT" ] && ok "AC4 a pending consultation older than 30 minutes no longer blocks" || no "stale pending blocked" "$HOOK_OUT"
-put_pending aYoung "$SID" -1740
+r="$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecisionReason)"
+is_plan_deny "$HOOK_OUT" && contains "$r" "has not been reviewed" && ! contains "$r" "verdict has not arrived" \
+  && ok "AC4 a consultation pending for over 30 minutes no longer blocks as pending, and does not count either" || no "expired consult blocked or counted" "$HOOK_OUT"
+grep -q "event=consult-void .*expired=toolu_aOld" "$FABLE_ADVISOR_HOME/events.log" && ok "AC4 events.log records the expired consult as consult-void" || no "expired consult not logged"
+put_pending aYoung "$SID" -1740 toolu_aYoung; t_consult_as aYoung
 run_hook plan-gate '"tool_name":"ExitPlanMode"'
-is_plan_deny "$HOOK_OUT" && ok "AC4 one 29 minutes old still blocks" || no "29-minute pending ignored" "$HOOK_OUT"
+is_plan_deny "$HOOK_OUT" && contains "$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecisionReason)" "verdict has not arrived" \
+  && ok "AC4 one 29 minutes old still blocks as pending" || no "29-minute pending ignored" "$HOOK_OUT"
 new_worker acw4 asw4
-in_worker t_prompt "Build it"; in_worker t_consult
-put_pending aOldW "$SID--asw4" -1860
+in_worker t_prompt "Build it"
+for f in a.py b.py c.py d.py; do in_worker t_edit "$f"; done
+in_worker t_consult_as aOldW
+put_pending aOldW "$SID--asw4" -1860 toolu_aOldW
 worker_hook subagent-stop asw4 "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE"'
-[ -z "$HOOK_OUT" ] && ok "AC4 a stale pending does not hold a worker either" || no "stale pending held the worker" "$HOOK_OUT"
+r="$(jget "$HOOK_OUT" reason)"
+[ "$(jget "$HOOK_OUT" decision)" = "block" ] && contains "$r" "edited 4 files" && ! contains "$r" "verdict has not arrived" \
+  && ok "AC4 an expired review neither holds a worker as pending nor excuses its 4-file hold" || no "expired review mishandled for the worker" "$HOOK_OUT"
+
+new_worker acn asn1
+in_worker t_prompt "Build it"
+for f in a.py b.py c.py d.py; do in_worker t_edit "$f"; done
+worker_hook subagent-stop asn1 "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE"'
+[ "$(jget "$HOOK_OUT" decision)" = "block" ] || no "notification test: first hold missing" "$HOOK_OUT"
+in_worker t_notify someTask
+in_worker t_edit e.py
+worker_hook subagent-stop asn1 "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE"'
+[ -z "$HOOK_OUT" ] && ok "a task-notification turn does not re-arm the worker's once-per-prompt hold" || no "hold re-fired after a notification turn" "$HOOK_OUT"
 
 # Pending files are session-wide; only the dispatcher's own scope waits on one.
 new_worker acs as1x
@@ -1756,7 +1824,7 @@ run_hook plan-gate '"tool_name":"ExitPlanMode"'
 [ -z "$HOOK_OUT" ] && ok "AC5 the foreground path opens the plan gate as before" || no "foreground path gated" "$HOOK_OUT"
 new_transcript ac5b
 t_prompt "implement"; t_edit a.py; t_edit b.py; t_edit c.py; t_edit d.py
-run_hook post-tool "$(adv_async aS1)"; t_consult
+run_hook post-tool "$(adv_async aS1)"; t_consult_as aS1
 run_hook stop-audit '"stop_hook_active":false'
 [ -z "$HOOK_OUT" ] && ok "AC5 main stop audit: a launched consultation still satisfies it (unchanged by design)" || no "stop audit waited on a pending consult" "$HOOK_OUT"
 
@@ -1775,12 +1843,12 @@ done
 
 run_hook session-start '"source":"startup"'
 c="$(context_of "$HOOK_OUT")"
-contains "$c" "async_launched" && contains "$c" "task-notification" && contains "$c" "Poll" && contains "$c" "before its verdict arrives" && contains "$c" "even without run_in_background" \
-  && ok "session policy explains async_launched and waiting for the verdict" || no "session policy lacks the async rule" "$c"
+contains "$c" "$ASYNC_TEXT" && ! contains "$c" "Poll" \
+  && ok "session policy carries the WAITING-ADVISOR rule word for word, no Poll" || no "session policy lacks the async rule" "$c"
 worker_hook subagent-start apol "$WK"
 c="$(context_of "$HOOK_OUT")"
-contains "$c" "async_launched" && contains "$c" "Poll" && contains "$c" "before its verdict arrives" && contains "$c" "even without run_in_background" \
-  && ok "worker policy explains async_launched and waiting for the verdict" || no "worker policy lacks the async rule" "$c"
+contains "$c" "$ASYNC_TEXT" && ! contains "$c" "Poll" && ! contains "$c" "never to you" \
+  && ok "worker policy carries the WAITING-ADVISOR rule word for word, no Poll, no never-to-you claim" || no "worker policy lacks the async rule" "$c"
 ! grep -q "event=hook-error" "$FABLE_ADVISOR_HOME/events.log" && ok "no hook failed open during the suite" || no "a hook errored" "$(grep "event=hook-error" "$FABLE_ADVISOR_HOME/events.log" | head -3)"
 
 # =============================================================================
