@@ -1805,6 +1805,24 @@ worker_hook post-tool asf1 "$WK" '"tool_name":"TaskStop","tool_input":{"task_id"
 worker_hook subagent-stop asf1 "$WK" '"stop_hook_active":false,"last_assistant_message":"WAITING-ADVISOR aR1"'
 [ "$(jget "$HOOK_OUT" decision)" = "block" ] && contains "$(jget "$HOOK_OUT" reason)" "no notification will wake you" \
   && ok "R3 a design consult whose notification already arrived does not let a wait on a cancelled review park the worker" || no "delivered notification still counted as a wake-up" "$HOOK_OUT"
+# The wait hold is capped: after 3 holds for the same pending consult the
+# stop goes through (the orchestrator then sees no verdict in the report).
+new_worker acc asc1
+in_worker t_prompt "Build it"
+worker_hook post-tool asc1 "$WK" "$(adv_async aCap)"; in_worker t_consult_as aCap
+held=0
+for i in 1 2 3; do
+  worker_hook subagent-stop asc1 "$WK" '"stop_hook_active":true,"last_assistant_message":"DONE"'
+  [ "$(jget "$HOOK_OUT" decision)" = "block" ] && held=$((held + 1))
+done
+[ "$held" = 3 ] && ok "CAP the first 3 stops are held while the verdict is out" || no "only $held of 3 stops held"
+worker_hook subagent-stop asc1 "$WK" '"stop_hook_active":true,"last_assistant_message":"DONE"'
+[ -z "$HOOK_OUT" ] && grep -q "event=subagent-stop-wait-cap .*agent=asc1 .*pending=aCap" "$FABLE_ADVISOR_HOME/events.log" \
+  && ok "CAP the 4th stop goes through and logs subagent-stop-wait-cap" || no "wait hold not capped" "$HOOK_OUT"
+! grep -q '"waits\|wait_holds' "$(wstate asc1)" 2>/dev/null && ok "CAP the count is not kept in the shared state file" || no "cap count in shared state"
+worker_hook post-tool asc1 "$WK" "$(adv_async aCap2)"; in_worker t_consult_as aCap2
+worker_hook subagent-stop asc1 "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE"'
+[ "$(jget "$HOOK_OUT" decision)" = "block" ] && ok "CAP a newly launched consult gets holds of its own" || no "new consult inherited the cap" "$HOOK_OUT"
 new_worker acz asz1
 in_worker t_prompt "Build it"
 for f in a.py b.py c.py d.py; do in_worker t_edit "$f"; done

@@ -274,7 +274,12 @@ pending agentId.
   review it asks for comes back async too. It honours `stop_hook_active`, so
   the stop right after it is not checked for edits again. The wait hold does
   not: a `DONE` right after any hold is still held while a verdict is
-  pending, while a bare `WAITING-ADVISOR <agentId>` gets through.
+  pending, while a bare `WAITING-ADVISOR <agentId>` gets through. The wait
+  hold is capped at 3 holds per pending consultation (counted in
+  `<session>.waits.<agentId>.json`, written only by that worker's own stops).
+  The stop after that goes through and logs `subagent-stop-wait-cap`, and the
+  orchestrator gets a report with no verdict in it. A consultation launched
+  later gets 3 holds of its own.
 - The main session's stop audit is unchanged on purpose: a launched
   consultation still satisfies it, because its verdict arrives as a
   notification turn after the turn being audited has ended.

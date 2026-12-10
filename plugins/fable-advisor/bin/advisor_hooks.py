@@ -108,6 +108,10 @@ DEFAULT_WORKERS = ("feature-crew:feature-builder,feature-crew:feature-builder-so
 # no longer holds a gate: the advisor died without a SubagentStop, or its
 # stop was missed.
 PENDING_MAX_AGE = 30 * 60
+# Holds per pending consult before a worker's stop goes through anyway: a worker
+# that keeps reporting instead of ending with WAITING-ADVISOR spends a turn on
+# each, and the orchestrator reviews a report that has no verdict itself.
+WAIT_HOLD_CAP = 3
 
 DISPATCH = (
     'dispatch the fable-advisor:advisor agent (Agent tool, subagent_type '
@@ -292,6 +296,11 @@ def _done_key(sid, agent_id):
 
 def _pending_key(sid, agent_id):
     return "%s.pending.%s" % (sid, _aid(agent_id))
+
+
+def _waits_key(sid, agent_id):
+    # Only the dispatching worker's own SubagentStop writes it, one stop at a time.
+    return "%s.waits.%s" % (sid, _aid(agent_id))
 
 
 def mark_done(sid, agent_id, how):
@@ -1989,8 +1998,15 @@ def subagent_stop(inp):
         log("subagent-stop-nowait", sc.key, agent=sc.agent_id)
         return
     if waiting:
+        holds = {a: int(load_state(_waits_key(sc.sid, a)).get("n") or 0) for a in waiting}
+        if min(holds.values()) >= WAIT_HOLD_CAP:
+            log("subagent-stop-wait-cap", sc.key, agent=sc.agent_id, pending=",".join(waiting),
+                holds=min(holds.values()))
+            return
+        for a, n in holds.items():
+            save_state(_waits_key(sc.sid, a), {"n": n + 1})
         # Also right after another hold (stop_hook_active): a report must not
-        # outrun its verdict, and ending with WAITING-ADVISOR always gets through.
+        # outrun its verdict, and a bare WAITING-ADVISOR gets through.
         emit({
             "decision": "block",
             "reason": (
