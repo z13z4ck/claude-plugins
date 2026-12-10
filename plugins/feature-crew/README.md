@@ -421,7 +421,14 @@ folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=off` t
   uses the verdict if it still arrives before the report) or to stop it.
   The record is a file, so it survives a compaction. With no prompt at all
   (keep-alive off, nobody typing) the line waits for your next prompt.
-  fable-advisor 1.14.0 and
+  The verdict wakes the worker, not the main session, so before warning the
+  hook checks the worker's own transcript (`agent-<id>.jsonl`): if it was
+  written more than 60 seconds after the wait began, the worker woke and is
+  working, and the record is dropped with no line. This assumes a woken
+  worker writes to that same file (not yet confirmed live). A record older
+  than 2 hours is dropped with no line too, so a stopped or orphaned worker
+  stops repeating; the cost is that a real stall goes quiet after about 2
+  hours. fable-advisor 1.14.0 and
   later wait for the verdict too, rather than counting the dispatch. Workers
   never set `run_in_background: true` on an Agent call: that completion
   notice goes to the main session, never to the worker, and from
@@ -504,7 +511,8 @@ model check; the worker agents stay available for explicit use.
   completion as neither a worker event nor a missing report, the hook warns
   once a wait passes 30 minutes ("likely stalled", at most once per 30
   minutes; the main session then offers to resume the worker as not
-  consulted or stop it), the model
+  consulted or stop it; a wait whose worker's transcript shows it woke, or
+  one older than 2 hours, is dropped silently), the model
   check adds a "waiting on its advisor" line for it (no check, no ledger
   row; a report in the same prompt wins), and misrouted notices are
   forwarded only to the worker waiting on that agent id. For a deep-code

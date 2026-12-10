@@ -1220,7 +1220,19 @@ fi
 # at most once per 30 minutes. Every hook run is a fresh process, so the
 # record survives a compaction.
 WF="$CFG/feature-crew/ledger/$SID.wait-aZ.json"
-wait_age() { python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d[sys.argv[2]] -= int(sys.argv[3]) * 60; json.dump(d, open(p, "w"))' "$WF" "$1" "$2"; }
+# wage <file> <key> <minutes>: move a wait record's time back; for "ts" also
+# move its worker transcript's mtime with it (no activity since the wait).
+wage() {
+  python3 -c '
+import json, os, sys
+p, k, m = sys.argv[1], sys.argv[2], int(sys.argv[3])
+d = json.load(open(p))
+d[k] -= m * 60
+json.dump(d, open(p, "w"))
+if k == "ts" and d.get("transcript"):
+    os.utime(d["transcript"], (d["ts"], d["ts"]))' "$@"
+}
+wait_age() { wage "$WF" "$@"; }
 prompt() { OUT="$(hook_in "$1" | CLAUDE_CONFIG_DIR="$CFG" bash "$MC" 2>&1)"; }
 SL="for advisor verdict q9: likely stalled. Offer the user: resume it with SendMessage telling it the verdict did not arrive (it reports advisor: not consulted), or stop it."
 fx aZ toolu_Z feature-crew:feature-builder-sonnet-code wz 0 "claude-sonnet-5-5"
@@ -1258,6 +1270,29 @@ if [ ! -f "$CFG/feature-crew/ledger/$SID.wait-aV.json" ]; then
   ok "stall warning: the DONE batched with a WAITING line leaves no wait record"
 else
   no "stall warning: the DONE batched with a WAITING line leaves no wait record"
+fi
+# A worker woken by its verdict writes its transcript again: a record whose
+# transcript changed more than 60 s after the wait began is dropped with no
+# line. A record older than 2 hours is dropped with no line too.
+WQ="$CFG/feature-crew/ledger/$SID.wait-aQ.json"
+fx aQ toolu_Q feature-crew:feature-builder wq 0 "claude-opus-5-5"
+notify_r aQ toolu_Q "WAITING-ADVISOR k1"
+got=""
+python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["transcript"].endswith("agent-aQ.jsonl")' "$WQ" 2>/dev/null && got="${got}t"
+[ -f "$WQ" ] && wage "$WQ" ts 31
+touch "$SUB/agent-aQ.jsonl"
+prompt "status?"
+has "likely stalled" || got="${got}n"
+[ ! -f "$WQ" ] && got="${got}d"
+notify_r aQ toolu_Q "WAITING-ADVISOR k2"
+[ -f "$WQ" ] && wage "$WQ" ts 121
+prompt "status?"
+has "likely stalled" || got="${got}N"
+[ ! -f "$WQ" ] && got="${got}D"
+if [ "$got" = tndND ]; then
+  ok "stall warning: a wait whose worker is active again, or older than 2 hours, is dropped with no line"
+else
+  no "stall warning: a wait whose worker is active again, or older than 2 hours, is dropped with no line" "got $got (want tndND) | $OUT"
 fi
 
 # A notification and a hand-back for the same finished run add one ledger row.
