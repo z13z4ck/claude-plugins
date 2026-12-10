@@ -111,6 +111,9 @@ normal tools. The brief says "Code mode: on" or "Code mode: off", and the
 roster tier e.g. `sonnet+code` marks an on. Every later dispatch for the
 feature (transient retry, climb, revision, restart after a stop) keeps its
 Code Mode choice, so from a `-code` worker a climb goes to deep-code.
+Code Mode may not suit a feature whose full verify command runs long: in it
+background Bash is refused and a command that hits its timeout is killed, so
+the command can end unrun. Say so when the user asks for Code Mode for one.
 
 ## Keep a roster
 - Keep one task-list item per worker in this session's task-list tool
@@ -308,11 +311,13 @@ Code Mode choice, so from a `-code` worker a climb goes to deep-code.
        `feature-crew:feature-builder-deep` with `model: "opus"` (the deep
        tier), or `feature-crew:feature-builder-deep-code` if the worker was
        a `-code` type; details below.
-     - From the deep tier: no climb (the same model and effort would only
+     - From the deep or deep+code tier: no climb (the same model and effort would only
        be a retry). Go to step 3, and offer as one of the options a fresh
        deep-tier worker at `max` effort: the Agent tool has no effort
        parameter, so that needs the user to set `effort: max` in
-       `<feature-crew root>/agents/feature-builder-deep.md` first (it then
+       `<feature-crew root>/agents/feature-builder-deep.md` first
+       (`<feature-crew root>/agents/feature-builder-deep-code.md` for a
+       `-code` worker; it then
        applies to every deep-tier dispatch until reverted, a plugin update
        overwrites it, and a restart may be needed). Read that file's
        `effort:` line before dispatching; never call a run max unless it

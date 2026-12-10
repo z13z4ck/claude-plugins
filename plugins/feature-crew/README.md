@@ -162,11 +162,19 @@ session they get the normal direct tools (Agent, Bash, Edit, Read, Write,
   Code Mode simply runs with the normal tools, like its base tier.
 - **Inside a Code Mode worker** an Agent call made from a script always
   returns `async_launched`; the worker waits for the advisor's verdict with
-  `Poll` and never reports DONE before it arrives. Hooks still see every
-  tool call made from a script under its real name, so ponytail and
-  fable-advisor work unchanged. fable-advisor enforces a `-code` worker only
-  if its worker list names it; on versions whose default list does not, add
-  the `-code` names to `FABLE_ADVISOR_SUBAGENTS`.
+  `Poll` and never reports DONE before it arrives (an advisor that ends
+  without a verdict counts as not consulted). Hooks still see every tool
+  call made from a script under its real name, so ponytail and
+  fable-advisor work unchanged. One difference: fable-advisor records a
+  consultation when the dispatch launches, before the verdict exists, so
+  the wait for the verdict rests on the worker prompt. fable-advisor
+  enforces a `-code` worker only if its worker list names it; on versions
+  whose default list does not, add the `-code` names to
+  `FABLE_ADVISOR_SUBAGENTS`.
+- **Long verify commands.** Background Bash is refused in Code Mode and a
+  command that hits its timeout is killed, so a feature whose full verify
+  command runs long may end with it unrun (which starts the failure
+  ladder). Keep such features on the base tiers.
 - **No keep-alive.** Background Bash is refused inside the REPL, so the
   keep-alive sleep cannot run in a Code Mode orchestrator session (see
   [Keep the cache warm](#keep-the-cache-warm)).
@@ -435,7 +443,9 @@ model check; the worker agents stay available for explicit use.
   base tier (its ledger row keeps the `-code` type). The worker prompt now
   says an Agent dispatch may return `async_launched` (always, in Code Mode):
   wait for the verdict (with `Poll` in Code Mode) and never report DONE
-  before it. The SessionStart hook turns keep-alive off in a Code Mode
+  before it; an advisor that ends without a verdict counts as a failed
+  dispatch. For a deep-code worker the max-effort offer names
+  `feature-builder-deep-code.md`. The SessionStart hook turns keep-alive off in a Code Mode
   session (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` 1/true/yes), where
   background Bash is refused. The core policy was trimmed (intro, the deep
   tier's model repeat, the roster re-read note, a parenthetical) so every

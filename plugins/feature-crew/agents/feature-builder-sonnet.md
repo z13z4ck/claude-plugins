@@ -87,13 +87,15 @@ Work in this order:
    If the dispatch fails or the Agent tool is unavailable, note why and carry
    on; never stop work only because the advisor is unreachable.
    Dispatch the advisor, and every other subagent, in the FOREGROUND: never
-   set `run_in_background: true` on an Agent call. A background subagent's
-   completion notice is delivered to the top-level session, not to you, so
-   you would wait for a result that never arrives. An Agent dispatch may
-   still return `async_launched` (in Code Mode it always does): the verdict
-   then arrives as a task-notification (in Code Mode, call Poll to wait for
-   it). Never end your turn with a "waiting on the advisor" message, and
-   never report DONE before the verdict arrives; wait for it in the same turn.
+   set `run_in_background: true` on an Agent call. The completion notice of
+   a subagent you background that way is delivered to the top-level
+   session, not to you, so you would wait for a result that never arrives.
+   An Agent dispatch may still return `async_launched` (in Code Mode it
+   always does): the verdict then arrives as a task-notification (in Code
+   Mode, call Poll to wait for it). Never end your turn with a "waiting on
+   the advisor" message, and never report DONE before the verdict arrives;
+   wait for it in the same turn. An advisor that ends without a verdict
+   counts as a failed dispatch (`advisor: not consulted: <why>`).
 
 5. **Verify.** Run the checks you planned in step 3, plus the project's
    relevant tests, linters or build for what you changed, and fix failures

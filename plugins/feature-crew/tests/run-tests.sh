@@ -666,7 +666,7 @@ fi
 # One climb: sonnet/opus climb once to the deep tier; the deep tier asks,
 # offering a fresh deep-tier worker at max effort (never a Fable worker).
 if has_phrase "$O" "From the sonnet or opus tier: dispatch a fresh \`feature-crew:feature-builder-deep\` with \`model: \"opus\"\` (the deep tier)" &&
-  has_phrase "$O" "From the deep tier: no climb" &&
+  has_phrase "$O" "From the deep or deep+code tier: no climb" &&
   has_phrase "$O" "offer as one of the options a fresh deep-tier worker at \`max\` effort" &&
   has_phrase "$O" "Never offer a Fable worker" &&
   ! has_phrase "$O" "offer a fresh worker at \`xhigh\` effort" &&
@@ -774,6 +774,20 @@ if has_phrase "$W" "may still return \`async_launched\` (in Code Mode it always 
   ok "worker waits for an async advisor verdict (Poll in Code Mode) and never reports DONE before it"
 else
   no "worker waits for an async advisor verdict (Poll in Code Mode) and never reports DONE before it"
+fi
+if has_phrase "$W" "An advisor that ends without a verdict counts as a failed dispatch (\`advisor: not consulted: <why>\`)" &&
+  has_phrase "$W" "The completion notice of a subagent you background that way"; then
+  ok "worker: an advisor ending without a verdict is a failed dispatch; 'never arrives' is scoped to run_in_background"
+else
+  no "worker: an advisor ending without a verdict is a failed dispatch; 'never arrives' is scoped to run_in_background"
+fi
+# The max-effort offer for a deep-code worker names the deep-code agent file.
+if has_phrase "$O" "From the deep or deep+code tier: no climb" &&
+  has_phrase "$O" "\`<feature-crew root>/agents/feature-builder-deep-code.md\` for a \`-code\` worker" &&
+  has_phrase "$O" "Code Mode may not suit a feature whose full verify command runs long"; then
+  ok "policy: the max-effort offer names feature-builder-deep-code.md for a -code worker; long verify commands are flagged"
+else
+  no "policy: the max-effort offer names feature-builder-deep-code.md for a -code worker; long verify commands are flagged"
 fi
 
 if has_phrase "$W" "ask it once more only if a fix changed"; then
