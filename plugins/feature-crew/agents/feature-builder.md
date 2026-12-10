@@ -98,7 +98,8 @@ Work in this order:
    line `WAITING-ADVISOR <agentId>` and continue when the notification
    arrives. Never report DONE or NEEDS-ANSWER, or act on a consultation,
    before its verdict arrives. An advisor that ends without a verdict
-   counts as a failed dispatch (`advisor: not consulted: <why>`).
+   counts as a failed dispatch (`advisor: not consulted: <why>`). So does
+   one the orchestrator tells you has not answered.
 
 5. **Verify.** Run the checks you planned in step 3, plus the project's
    relevant tests, linters or build for what you changed, and fix failures

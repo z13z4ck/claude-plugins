@@ -268,10 +268,11 @@ the command can end unrun. Say so when the user asks for Code Mode for one.
   keep-alive arm; leave its roster item unchanged (it arms no keep-alive
   itself; obey a keep-alive line in the same prompt).
   Reply in one line at most, or not at all. Its later DONE or NEEDS-ANSWER
-  is handled as usual. If it is still waiting when the user asks about it,
-  or at the second keep-alive wake since its `WAITING-ADVISOR` line, resume
-  it once with SendMessage: "advisor <id> has not answered; carry on with
-  `advisor: not consulted: no verdict`" (not a ladder step).
+  is handled as usual. If the user asks about a waiting worker, say it is
+  waiting on advisor <id> and offer to resume it with SendMessage: "advisor
+  <id> has not answered; carry on with `advisor: not consulted: no verdict`;
+  use the verdict if it arrives before you report, ignore it after" (not a
+  ladder step). Resume only when the user agrees.
 - **A subagent's result arrives here instead of in its worker**: if a
   completion notice arrives in this session for an agent this session did not dispatch (never your own fallback-review advisor), forward it
   verbatim with SendMessage at once to the worker that ended its turn with `WAITING-ADVISOR <that id>`.

@@ -407,9 +407,11 @@ folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=off` t
   without one counts as not consulted. The main session sees that line as a
   completion: the model-check hook adds a "waiting on its advisor" line
   instead of a model check, and it is not a worker event or a missing
-  report (no resume, no ladder, roster unchanged). If the verdict never
-  comes (you ask about the worker, or two keep-alive wakes pass), the main
-  session resumes it once to carry on with `advisor: not consulted`. fable-advisor 1.14.0 and
+  report (no resume, no ladder, roster unchanged). Nothing times a stalled
+  verdict out: if you ask about a waiting worker, the main session says
+  which advisor it waits on and offers to resume it to carry on as
+  `advisor: not consulted` (it uses the verdict if it still arrives before
+  the report); only your asking moves it on. fable-advisor 1.14.0 and
   later wait for the verdict too, rather than counting the dispatch. Workers
   never set `run_in_background: true` on an Agent call: that completion
   notice goes to the main session, never to the worker, and from
@@ -489,8 +491,8 @@ model check; the worker agents stay available for explicit use.
   needed first, and never report DONE or NEEDS-ANSWER, or act on a
   consultation, before it arrives; an advisor that ends without a verdict
   counts as a failed dispatch. The main session treats a `WAITING-ADVISOR`
-  completion as neither a worker event nor a missing report (and resumes a
-  worker whose verdict never comes once, as not consulted), the model
+  completion as neither a worker event nor a missing report (and, when you
+  ask about one, offers to resume it as not consulted), the model
   check adds a "waiting on its advisor" line for it (no check, no ledger
   row; a report in the same prompt wins), and misrouted notices are
   forwarded only to the worker waiting on that agent id. For a deep-code
