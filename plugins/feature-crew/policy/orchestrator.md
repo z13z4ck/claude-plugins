@@ -318,7 +318,7 @@ the command can end unrun. Say so when the user asks for Code Mode for one.
        `<feature-crew root>/agents/feature-builder-deep.md` first
        (`<feature-crew root>/agents/feature-builder-deep-code.md` for a
        `-code` worker; it then
-       applies to every deep-tier dispatch until reverted, a plugin update
+       applies to every later dispatch of that agent until reverted, a plugin update
        overwrites it, and a restart may be needed). Read that file's
        `effort:` line before dispatching; never call a run max unless it
        says max. Never offer a Fable worker.

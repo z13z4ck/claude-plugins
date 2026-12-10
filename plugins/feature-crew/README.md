@@ -220,9 +220,10 @@ for the advisor alone.
   deep-tier worker does not climb (the same model and effort would only be
   a retry); (3) the main session stops and asks you, offering a fresh
   deep-tier worker at `max` effort as one option after a deep-tier failure
-  (you set `effort: max` in `<feature-crew root>/agents/feature-builder-deep.md`
-  for it, since the Agent tool has no effort parameter; that applies to every
-  later deep-tier dispatch until you revert it, a plugin update overwrites
+  (you set `effort: max` in `<feature-crew root>/agents/feature-builder-deep.md`,
+  or `feature-builder-deep-code.md` for a `-code` worker, for it, since the
+  Agent tool has no effort parameter; that applies to every later dispatch
+  of that agent until you revert it, a plugin update overwrites
   it, and a restart may be needed). A worker that fell back but passed its checks
   is reported with the label, not stopped. Steps 1 and 2
   happen without asking; at most one model climb happens per feature.

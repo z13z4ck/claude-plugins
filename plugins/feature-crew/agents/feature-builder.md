@@ -125,7 +125,7 @@ Work in this order:
    of it for failures enters your context: never cat the whole log, a
    full test run or a full diff.
    Run long commands (test suites, browser checks) with a `timeout`, so a
-   hang surfaces as an exit code. If you background one, keep working or
+   hang surfaces as an exit code. If you background one (Code Mode cannot), keep working or
    wait on it with Monitor; do not end your turn with "waiting on X".
 
 6. **Commit.** Commit in logical commits on your branch before you finish.
