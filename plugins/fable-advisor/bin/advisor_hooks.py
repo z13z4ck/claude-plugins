@@ -743,6 +743,9 @@ def _block_text(block):
 # hold name (crew-review.diff, crew-fix.diff); a design consultation does not.
 # Kept narrow: a miss only costs a full review, a false match would excuse one.
 _RE_DIFF_FILE = re.compile(r"crew-(?:review|fix)\.diff\b")
+# A delivered task-notification names its agent; live (2.1.341) a mid-turn one
+# is an attachment row (queued_command), so any row type is read for it.
+_RE_TASK_ID = re.compile(r"<task-id>([A-Za-z0-9_-]+)</task-id>")
 
 
 class Scan:
@@ -768,6 +771,7 @@ class Scan:
         self.ts_of = {}          # line -> epoch, for rows that carry a timestamp
         self.last_text = ""      # newest assistant text (sidechain scans only)
         self.handback = (-1, "")  # (line, message) of the newest SubagentHandback call
+        self.notified = set()    # agent ids whose task-notification is in the transcript
         self._last_ts = None
         if path and os.path.isfile(path):
             self._parse()
@@ -776,6 +780,8 @@ class Scan:
         with open(self.path, "r", errors="replace") as f:
             for n, line in enumerate(f):
                 self.lines = n + 1
+                if "<task-id>" in line:
+                    self.notified.update(_aid(a) for a in _RE_TASK_ID.findall(line))
                 if '"type":"assistant"' in line or '"type": "assistant"' in line:
                     if self.sidechain:
                         self._assistant_text(line)
@@ -1963,6 +1969,7 @@ def subagent_stop(inp):
     if last is None:
         last = scan.last_text  # builds that leave the field out
     waiting, void, finished = consult_status(sc.sid, sc.key)
+    finished = [a for a in finished if _aid(a) not in scan.notified]  # delivered ones wake nobody
     report = _RE_DONE.search(str(last or "")) or _RE_NEEDS_ANSWER.search(str(last or ""))
     if ends_waiting(last) and not report:
         # Ending the turn to wait for a verdict is no report; the next stop is

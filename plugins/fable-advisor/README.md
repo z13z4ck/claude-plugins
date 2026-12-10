@@ -209,8 +209,9 @@ the hooks counted the consultation at launch, so the plan gate passed and
 before its verdict, was woken by the notification, and reported DONE a
 second time.
 
-One wait rule, word for word in the session policy, the worker policy, both
-worker holds' reasons and feature-crew's `-code` workers:
+One wait rule, word for word in the session policy, the worker policy, the
+reasons of the worker's wait hold and edit hold, and feature-crew's `-code`
+workers:
 
 > Agent dispatches return async_launched: the advisor's verdict arrives later
 > as a task-notification that wakes you. Do not poll or sleep for it. If you
@@ -263,8 +264,9 @@ pending agentId.
   (`subagent-stop-pass reason=waiting-advisor`), whether it answers a hold or
   comes on its own; the next stop is checked as usual. It is held once
   (`subagent-stop-nowait`) when nothing could wake the worker: no
-  consultation of its scope pending and none whose verdict is back (its
-  notification may still be queued). A message that carries a report and
+  consultation of its scope pending, and none whose verdict is back but whose
+  task-notification is not yet in the worker's transcript (a delivered one
+  is recognised by its `<task-id>`). A message that carries a report and
   ends with the marker counts as a report.
 - The worker's edit hold fires once per real prompt. A task-notification
   turn no longer counts as a new prompt for it, so the hold cannot re-fire
@@ -272,7 +274,7 @@ pending agentId.
   review it asks for comes back async too. It honours `stop_hook_active`, so
   the stop right after it is not checked for edits again. The wait hold does
   not: a `DONE` right after any hold is still held while a verdict is
-  pending, and ending with `WAITING-ADVISOR <agentId>` always gets through.
+  pending, while a bare `WAITING-ADVISOR <agentId>` gets through.
 - The main session's stop audit is unchanged on purpose: a launched
   consultation still satisfies it, because its verdict arrives as a
   notification turn after the turn being audited has ended.

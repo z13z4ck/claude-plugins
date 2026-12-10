@@ -1787,6 +1787,24 @@ worker_hook post-tool asy1 "$WK" "$(adv_async aY1)"; in_worker t_consult_as aY1
 worker_hook post-tool asy1 "$WK" '"tool_name":"TaskStop","tool_input":{"task_id":"aY1"}'
 worker_hook subagent-stop asy1 "$WK" '"stop_hook_active":false,"last_assistant_message":"WAITING-ADVISOR aY1"'
 [ "$(jget "$HOOK_OUT" decision)" = "block" ] && ok "R3 WAITING-ADVISOR for a cancelled consult is held too" || no "wait on a cancelled consult passed" "$HOOK_OUT"
+new_worker ace ase1
+in_worker t_prompt "Build it"
+worker_hook post-tool ase1 "$WK" "$(adv_async aX6)"; in_worker t_consult_as aX6
+worker_hook subagent-stop ase1 "$WK" '"stop_hook_active":true,"last_assistant_message":"WAITING-ADVISOR aX6"'
+[ -z "$HOOK_OUT" ] && ok "R3 right after a hold (stop_hook_active), a bare WAITING-ADVISOR gets through while pending" || no "escape path blocked" "$HOOK_OUT"
+# A finished consult whose notification was already delivered wakes nobody.
+# Live (2.1.341) a mid-turn delivery is an attachment row (queued_command)
+# whose prompt carries <task-id>agentId</task-id>.
+new_worker acf asf1
+in_worker t_prompt "Build it"
+worker_hook post-tool asf1 "$WK" "$(adv_async aD1)"; in_worker t_consult_as aD1
+adv_done aD1
+printf '{"type":"attachment","isSidechain":true,"attachment":{"type":"queued_command","prompt":"<task-notification>\\n<task-id>aD1</task-id>\\n<status>completed</status>"}}\n' >>"$WT"
+worker_hook post-tool asf1 "$WK" "$(adv_async aR1)"; in_worker t_consult_as aR1
+worker_hook post-tool asf1 "$WK" '"tool_name":"TaskStop","tool_input":{"task_id":"aR1"}'
+worker_hook subagent-stop asf1 "$WK" '"stop_hook_active":false,"last_assistant_message":"WAITING-ADVISOR aR1"'
+[ "$(jget "$HOOK_OUT" decision)" = "block" ] && contains "$(jget "$HOOK_OUT" reason)" "no notification will wake you" \
+  && ok "R3 a design consult whose notification already arrived does not let a wait on a cancelled review park the worker" || no "delivered notification still counted as a wake-up" "$HOOK_OUT"
 new_worker acz asz1
 in_worker t_prompt "Build it"
 for f in a.py b.py c.py d.py; do in_worker t_edit "$f"; done
