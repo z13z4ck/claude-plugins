@@ -111,7 +111,8 @@ normal tools. The brief says "Code mode: on" or "Code mode: off", and the
 roster tier e.g. `sonnet+code` marks an on. Every later dispatch for the
 feature (transient retry, climb, revision, restart after a stop) keeps its
 Code Mode choice, so from a `-code` worker a climb goes to deep-code,
-except after a verify timeout (see the failure ladder).
+except after a verify timeout (see the failure ladder), which takes the
+feature off Code Mode for good.
 Code Mode may not suit a feature whose full verify command runs long: in it
 background Bash is refused and a command that hits its timeout is killed, so
 the command can end unrun. Say so when the user asks for Code Mode for one.
@@ -328,22 +329,33 @@ the command can end unrun. Say so when the user asks for Code Mode for one.
     normal DONE (advisor check included), calling the failure out to the
     user. A failure the brief asked the worker to fix is never
     pre-existing.
-  - Code Mode verify timeout (check before step 1): a `-code` worker whose
-    named full verify command ended unrun or was killed by a timeout
-    ("Command timed out", exit 143, the REPL's 10-minute script stop) is
-    not resumed in Code Mode and not climbed to deep-code: the same limit
-    would kill the command again. Dispatch the same tier's base agent type
+  - Code Mode verify timeout (check before step 1): a verify timeout means
+    the named full verify command ended unrun or was killed by a timeout
+    ("Command timed out", exit 124 or 143, the REPL's 10-minute script
+    stop). A feature's first `-code` worker, before any resume or climb,
+    whose report shows one is not resumed in Code Mode and not climbed to
+    deep-code: the same limit would kill the command again. This rule wins
+    over the pre-existing exception (a baseline killed by the same limit
+    is not pre-existing); Requested-model-unavailable wins over it.
+    Dispatch the same tier's base agent type
     (`feature-crew:feature-builder-sonnet`, `feature-crew:feature-builder`
     or `feature-crew:feature-builder-deep`, same `model` parameter) with the
     same brief, "Code mode: off", branch `crew/<slug>-r<N>` from the
-    `-code` worker's branch and the original feature's base as its review
-    base, saving uncommitted work first as under "Stopped by the user".
-    Tell the user in one line that Code Mode was dropped for that worker
-    because its verify hit the script time limit, and update the roster
-    item (tier without `+code`, new branch). This re-dispatch replaces step
-    1's resume and counts as the feature's one ladder step: if it fails
-    too, go to step 3 (no resume, no climb). Any other failure of a `-code`
-    worker follows the ladder below unchanged.
+    `-code` worker's branch (the original base if it never created one)
+    and the original feature's base as its review base, saving uncommitted
+    work first as under "Stopped by the user" (tell it to apply the patch).
+    Add that the work so far is on that branch, that it must run the full
+    verify command and fix what it shows, and the first worker's verify-log
+    path. Tell the user in one line that Code Mode was dropped for that
+    worker because its verify hit the script time limit, and update the
+    roster item (tier without `+code`, new branch). From then on the
+    feature stays off Code Mode and its live branch is `crew/<slug>-r<N>`.
+    This re-dispatch replaces step 1's resume and counts as the feature's
+    one ladder step: if it fails too, go to step 3 (no resume, no climb;
+    from the deep tier, include step 2's max-effort offer). A timeout from
+    a later `-code` worker (after a resume or a climb to deep-code) goes to
+    step 3 as well, offering a base-type worker as one option. Any other
+    failure of a `-code` worker follows the ladder below unchanged.
   1. Resume the same worker once with SendMessage, quoting the failure
      evidence (the failing check, its output, any named command not run).
   2. If its next report still fails, climb once, by tier:
@@ -382,8 +394,8 @@ the command can end unrun. Say so when the user asks for Code Mode for one.
      worker's evidence. Do not dispatch further workers unasked. At most
      one model climb happens per feature.
   If the worker errored before reporting and cannot be resumed, skip to 2,
-  unless the Transient-error or Requested-model-unavailable rule above
-  applies.
+  unless the Transient-error, Requested-model-unavailable or Code Mode
+  verify timeout rule above applies.
 - **Stopped by the user**: a stopped worker cannot be resumed. Save its
   uncommitted work at once, before its worktree can be cleaned up. Stage
   everything so new and binary files come along (`git -C <worktree> add -A`),

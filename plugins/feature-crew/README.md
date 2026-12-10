@@ -206,8 +206,9 @@ session they get the normal direct tools (Agent, Bash, Edit, Read, Write,
   is not resumed in Code Mode or climbed to deep-code: the orchestrator
   re-dispatches the same tier's base type with the same brief (branch
   `crew/<slug>-r<N>`), tells you Code Mode was dropped for that worker, and
-  counts that as the feature's one ladder step. Other failures climb to
-  deep-code as before.
+  counts that as the feature's one ladder step; the feature then stays off
+  Code Mode. A baseline killed by the same limit does not count as
+  pre-existing. Other failures climb to deep-code as before.
 - **No keep-alive.** Background Bash is refused inside the REPL, so the
   keep-alive sleep cannot run in a Code Mode orchestrator session (see
   [Keep the cache warm](#keep-the-cache-warm)).
@@ -530,7 +531,7 @@ model check; the worker agents stay available for explicit use.
   scripts stop after 10 minutes, so a verify command killed by that limit
   would be killed again at the deep-code tier. Now a `-code` worker whose
   named full verify command ended unrun or hit a timeout ("Command timed
-  out", exit 143, the REPL's 10-minute stop) is re-dispatched on the same
+  out", exit 124 or 143, the REPL's 10-minute stop) is re-dispatched on the same
   tier's base type (`crew/<slug>-r<N>` from its branch, original base as
   review base) with a one-line note that Code Mode was dropped; that
   re-dispatch replaces the resume and counts as the feature's one ladder
