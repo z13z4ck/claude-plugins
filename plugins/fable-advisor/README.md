@@ -248,7 +248,7 @@ pending agentId.
   and the worker hold (`subagent-stop-wait`). While it is pending, retrying
   `ExitPlanMode` never reaches the two-denial release, and a wait denial is
   not counted toward it later; the wait ends with the verdict, a `TaskStop`
-  or the 30-minute expiry. An advisor that died without a `SubagentStop` (a
+  or the 30-minute expiry (for the worker hold, also at the cap below). An advisor that died without a `SubagentStop` (a
   restart, say) holds the gate for up to those 30 minutes; the ways out are
   `TaskStop` while it still runs, switching out of plan mode by hand, or
   `FABLE_ADVISOR_PLAN_GATE=0`.
@@ -277,8 +277,10 @@ pending agentId.
   pending, while a bare `WAITING-ADVISOR <agentId>` gets through. The wait
   hold is capped at 3 holds per pending consultation (counted in
   `<session>.waits.<agentId>.json`, written only by that worker's own stops).
-  The stop after that goes through and logs `subagent-stop-wait-cap`, and the
-  orchestrator gets a report with no verdict in it. A consultation launched
+  The stop after that goes through, unchecked for edits too, as does every
+  later stop while that consultation stays pending; it logs
+  `subagent-stop-wait-cap`, and the orchestrator gets a report with no
+  verdict in it. A consultation launched
   later gets 3 holds of its own.
 - The main session's stop audit is unchanged on purpose: a launched
   consultation still satisfies it, because its verdict arrives as a
@@ -300,8 +302,8 @@ a task-notification, never through `Poll`. The feature-builder that built
 `run_in_background`, came back as "Async agent launched successfully", and
 each verdict reached it as a task-notification. `WAITING-ADVISOR`, the
 cancelled and expired handling, the parallel-dispatch storage, the
-notification-turn hold and the wait hold under `stop_hook_active` are
-unit-tested in `tests/run-tests.sh` only.
+notification-turn hold, the wait hold under `stop_hook_active` and the
+wait-hold cap are unit-tested in `tests/run-tests.sh` only.
 
 1.14.0 also enforces feature-crew's `feature-builder-code`,
 `feature-builder-sonnet-code` and `feature-builder-deep-code` workers by

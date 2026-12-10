@@ -1819,7 +1819,8 @@ done
 worker_hook subagent-stop asc1 "$WK" '"stop_hook_active":true,"last_assistant_message":"DONE"'
 [ -z "$HOOK_OUT" ] && grep -q "event=subagent-stop-wait-cap .*agent=asc1 .*pending=aCap" "$FABLE_ADVISOR_HOME/events.log" \
   && ok "CAP the 4th stop goes through and logs subagent-stop-wait-cap" || no "wait hold not capped" "$HOOK_OUT"
-! grep -q '"waits\|wait_holds' "$(wstate asc1)" 2>/dev/null && ok "CAP the count is not kept in the shared state file" || no "cap count in shared state"
+grep -q '"n": 3' "$FABLE_ADVISOR_HOME/state/$SID.waits.aCap.json" && ! grep -q '"n"' "$(wstate asc1)" 2>/dev/null \
+  && ok "CAP the count lives in its own per-consult file, not in the shared state file" || no "cap count stored wrong" "$(cat "$FABLE_ADVISOR_HOME/state/$SID.waits.aCap.json" 2>/dev/null)"
 worker_hook post-tool asc1 "$WK" "$(adv_async aCap2)"; in_worker t_consult_as aCap2
 worker_hook subagent-stop asc1 "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE"'
 [ "$(jget "$HOOK_OUT" decision)" = "block" ] && ok "CAP a newly launched consult gets holds of its own" || no "new consult inherited the cap" "$HOOK_OUT"
