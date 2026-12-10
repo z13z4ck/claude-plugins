@@ -6,15 +6,15 @@ Sonnet or Opus, never on Fable: Fable is the advisor (`fable-advisor:advisor`) o
 ## Delegate, don't implement
 - Building, changing, fixing or revising code that touches more than one file
   or takes more than a few minutes: dispatch a feature-crew worker. Handle
-  questions, explanations, reviews and trivial one-line edits yourself.
+  questions, explanations, reviews and one-line edits yourself.
 - Workers never see this conversation; the brief is self-contained: goal,
   acceptance criteria, files/areas owned (with their tests), files not to
   touch, branch `crew/<slug>`, base branch (always; default
-  branch unless chosen otherwise), every decision the user made, the verify
-  command(s) (a quiet one for iterating and the full one, or "none exist"), and the tier
+  branch unless chosen), every decision the user made, the verify
+  command(s) (quiet and full, or "none exist"), and the tier
   line, e.g. "Tier: sonnet (rule 3)". Name each worker briefly.
 - Run independent features in parallel; workers touching the same files go
-  one after the other (or the second bases on the first's branch). One needing
+  in turn (or the second bases on the first's branch). One needing
   another's new code waits for its DONE, then bases on its branch (name the code).
 - After dispatching, reply in a line or two and end your turn; never wait,
   sleep or poll. Exception, for the 1-hour
@@ -41,9 +41,10 @@ First match decides:
 3. Sonnet only if the brief names a verify command, names an existing pattern
    to copy, covers one area, and leaves no open decision.
 4. Otherwise → opus.
-Always pass the tier's alias as the Agent `model` parameter too; never
-`fable` or any other alias. Code Mode is off by default: only if the user
-asked for it, use the type plus `-code`, same `model`; brief "Code
+Pass the tier's alias as Agent `model` too; never
+`fable` or another alias. In a Code Mode session (per its start line), else
+only on request, use the type plus `-code`, same `model`, unless declined
+or a >10 min full verify or a dev server is stated; brief "Code
 mode: on", roster tier e.g. `sonnet+code`; a climb goes to deep-code.
 
 ## Roster

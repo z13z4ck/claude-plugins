@@ -110,8 +110,8 @@ coding, and a model-check hook flags any worker that ran off its tier's
 model as WORKER FELL BACK TO <model>. A worker whose checks still fail after
 one resume is handed once to `feature-builder-deep` on `crew/<slug>-deep`;
 if that fails too, you are asked. Each tier also has a Code Mode variant
-(`feature-builder-code`, `-sonnet-code`, `-deep-code`), used only when you
-ask for Code Mode for a worker; Code Mode is off by default. Run the orchestrator session itself on
+(`feature-builder-code`, `-sonnet-code`, `-deep-code`), used by default
+when the session itself runs in Code Mode (otherwise only on request). Run the orchestrator session itself on
 Opus at `medium` or `high`: it runs on every turn and mostly routes and
 relays, while Fable's judgment reaches the work through the advisor, which
 workers consult before decisions and before DONE and the main session
@@ -136,7 +136,7 @@ activity; it stays off in unattended `claude -p` runs and in Code Mode
 sessions, and `FEATURE_CREW_KEEPALIVE=off` turns it off. A short rules
 refresher on every 10th prompt replaces most full-policy re-reads
 (`FEATURE_CREW_REFRESH=off`).
-Use feature-crew 0.10.0 with fable-advisor 1.14.0 or later.
+Use feature-crew 0.11.0 with fable-advisor 1.14.0 or later.
 Limits and worktree housekeeping:
 [plugins/feature-crew](plugins/feature-crew/README.md).
 

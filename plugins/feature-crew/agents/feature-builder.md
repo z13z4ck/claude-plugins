@@ -10,7 +10,8 @@ description: >-
   (crew/<slug>), base branch, and decisions the user already made. This is
   the default (Opus, effort medium) tier; feature-builder-sonnet and
   feature-builder-deep run the same prompt on Sonnet and on Opus at effort
-  xhigh.
+  xhigh. In a Code Mode session the orchestrator dispatches each tier's -code
+  variant instead by default.
 background: true
 isolation: worktree
 model: opus
