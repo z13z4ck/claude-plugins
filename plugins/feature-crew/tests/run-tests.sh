@@ -452,12 +452,12 @@ for a in feature-builder-sonnet feature-builder feature-builder-deep; do
   c="$PLUGIN/agents/$a-code.md"
   { [ -f "$c" ] && ! sed -n '2,/^---$/p' "$c" | grep -q '^disallowedTools:' &&
     sed -n '2,/^---$/p' "$c" | tr '\n' ' ' | grep -q "Code Mode variant of $a " &&
-    sed -n '2,/^---$/p' "$c" | tr '\n' ' ' | grep -q "by default in a Code Mode session.*long-running dev server or watcher"; } || bad="$bad $a-code"
+    has_phrase "$c" "by default in a Code Mode session" && has_phrase "$c" "long-running dev server or watcher"; } || bad="$bad $a-code"
 done
 if [ -z "$bad" ]; then
-  ok "base tiers carry disallowedTools: REPL; their -code variants keep REPL and say they are the Code Mode variant"
+  ok "base tiers carry disallowedTools: REPL; their -code variants keep REPL, say they are the Code Mode variant and the default in a Code Mode session"
 else
-  no "base tiers carry disallowedTools: REPL; their -code variants keep REPL and say they are the Code Mode variant" "$bad"
+  no "base tiers carry disallowedTools: REPL; their -code variants keep REPL, say they are the Code Mode variant and the default in a Code Mode session" "$bad"
 fi
 
 # Each agent file's model: equals its TIERS family in bin/model-check.py and

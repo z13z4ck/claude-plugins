@@ -114,7 +114,9 @@ default applies only in a Code Mode session.
 Opt-out: if the user declines Code Mode for a feature or for the session, use
 the base type; that choice sticks for the feature like any Code Mode choice.
 A session-wide opt-out gets its own roster item ("Code Mode: off for this
-session"), so it holds after a compaction; honour it on every dispatch.
+session"), so it holds after a compaction; honour it on every dispatch until
+the user reverses it (then drop the item). A later request for Code Mode for
+one feature wins for that feature.
 Code Mode may not suit a feature whose full verify command runs long: in it
 background Bash is refused and a command that hits its timeout is killed, so
 the command can end unrun. So in a Code Mode session, pick the base type up

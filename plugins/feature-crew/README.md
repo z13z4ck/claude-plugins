@@ -545,10 +545,12 @@ model check; the worker agents stay available for explicit use.
   session start that printed the `Keep-alive is off (Code Mode session: ...)`
   line, the orchestrator dispatches each tier's `-code` type (same `model`)
   unless you opt out for a feature or the session (the choice sticks for the
-  feature), or the brief or you state that the full verify runs over ~10
-  minutes or needs a long-running server or watcher (then the base type, with
-  a one-line note). Sessions without Code Mode are unchanged. The session
-  start now prints the Code Mode reason even with
+  feature; a session-wide opt-out gets its own roster item so it survives a
+  compaction, until you reverse it), or the brief or you state that the full
+  verify runs over ~10 minutes or the feature needs a long-running dev server
+  or watcher (then the base type, with a one-line note; an explicit request
+  for Code Mode still wins). Sessions without Code Mode are unchanged. The
+  session start now prints the Code Mode reason even with
   `FEATURE_CREW_KEEPALIVE=off`, so the default cannot be hidden.
 - **0.10.1** — The failure ladder gets an exit from Code Mode. Code Mode
   scripts stop after 10 minutes, so a verify command killed by that limit
