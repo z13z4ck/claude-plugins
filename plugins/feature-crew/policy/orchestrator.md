@@ -270,8 +270,8 @@ the command can end unrun. Say so when the user asks for Code Mode for one.
   Reply in one line at most, or not at all. Its later DONE or NEEDS-ANSWER
   is handled as usual. A completion from that worker after its DONE (a late
   verdict waking it) is not a worker event either: no report, no resume.
-  Ignore the stall line below for a worker with no roster item or one not
-  still working (running, escalated or under review).
+  Act on the stall line below only for a worker whose roster item is still
+  working (running, escalated or under review); ignore it otherwise.
   A `[feature-crew] worker <name> has waited <N> min for advisor verdict
   <id>: likely stalled` line (the hook adds it on any prompt, a keep-alive
   wake included, once a wait passes 30 minutes, at most once per 30 minutes

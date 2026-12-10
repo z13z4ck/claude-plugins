@@ -1351,7 +1351,8 @@ has "likely stalled" || got="${got}n"
 age_file aK 31
 prompt "status?"
 { has "[feature-crew] worker wk has waited 31 min for advisor verdict a3bb0b7794e032182: likely stalled." ||
-  has "[feature-crew] worker wk has waited 32 min for advisor verdict a3bb0b7794e032182: likely stalled."; } && [ -f "$WK" ] && got="${got}l"
+  has "[feature-crew] worker wk has waited 32 min for advisor verdict a3bb0b7794e032182: likely stalled."; } && [ -f "$WK" ] &&
+  has "or stop it. Ignore this line unless the roster shows that worker still working." && got="${got}l"
 has "advisor verdict i1" || got="${got}i"
 prompt "status again?"
 has "likely stalled" || got="${got}q"

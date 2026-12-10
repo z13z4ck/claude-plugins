@@ -450,7 +450,8 @@ folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=off` t
   `WAITING-ADVISOR` row starts a new one. A worker you stopped while it
   waited, or one from before a resume, can still get the line (at most
   three times); the line itself, and the full policy, tell the main session
-  to ignore it unless the roster shows that worker still working. The same scan, at any age, links a
+  to ignore it unless the roster shows that worker still working. The same
+  scan, at any age, links a
   completion that arrives here for the advisor a worker waits on to that
   worker: the hook adds `[feature-crew] agent <id> is the advisor that
   worker <name> (agent <id>) waits on`, so the main session can forward
