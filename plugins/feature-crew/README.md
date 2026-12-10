@@ -420,7 +420,8 @@ folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=off` t
   session offers you to resume the worker as `advisor: not consulted` (it
   uses the verdict if it still arrives before the report) or to stop it.
   The record is a file, so it survives a compaction. With no prompt at all
-  (keep-alive off, nobody typing) the line waits for your next prompt.
+  (keep-alive off, nobody typing) the line waits for your next prompt, for
+  up to 2 hours: a wait with no prompt in that time is dropped unwarned.
   The verdict wakes the worker, not the main session, so before warning the
   hook checks the worker's own transcript (`agent-<id>.jsonl`): if it was
   written more than 60 seconds after the wait began, the worker woke and is

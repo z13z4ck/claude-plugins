@@ -406,6 +406,9 @@ def note_wait(session_id, who, advisor):
     """Record a WAITING-ADVISOR completion; the same wait seen again keeps its time."""
     path = _wait_path(session_id, who["agent_id"])
     old = _load(path)
+    # shortcut: a repeat WAITING with the same id after some other wake keeps the first
+    # time, so the activity check may drop a record that is still waiting; keep a
+    # last-seen time if that shows up live.
     if old and old.get("advisor") == advisor:
         return
     _ka_save(path, {"agent_id": who["agent_id"], "advisor": advisor, "ts": time.time(), "warned": None,

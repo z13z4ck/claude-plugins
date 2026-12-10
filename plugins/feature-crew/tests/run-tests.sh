@@ -1289,10 +1289,17 @@ notify_r aQ toolu_Q "WAITING-ADVISOR k2"
 prompt "status?"
 has "likely stalled" || got="${got}N"
 [ ! -f "$WQ" ] && got="${got}D"
-if [ "$got" = tndND ]; then
-  ok "stall warning: a wait whose worker is active again, or older than 2 hours, is dropped with no line"
+# An unreadable transcript is no proof of activity: the hook still warns.
+notify_r aQ toolu_Q "WAITING-ADVISOR k3"
+[ -f "$WQ" ] && wage "$WQ" ts 31
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["transcript"] = sys.argv[2]; json.dump(d, open(p, "w"))' "$WQ" "$TMP/no-such-agent.jsonl" 2>/dev/null
+prompt "status?"
+has "advisor verdict k3: likely stalled" && got="${got}m"
+handback aQ
+if [ "$got" = tndNDm ]; then
+  ok "stall warning: a wait whose worker is active again, or older than 2 hours, is dropped with no line; an unreadable transcript still warns"
 else
-  no "stall warning: a wait whose worker is active again, or older than 2 hours, is dropped with no line" "got $got (want tndND) | $OUT"
+  no "stall warning: a wait whose worker is active again, or older than 2 hours, is dropped with no line; an unreadable transcript still warns" "got $got (want tndNDm) | $OUT"
 fi
 
 # A notification and a hand-back for the same finished run add one ledger row.
