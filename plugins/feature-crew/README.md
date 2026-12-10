@@ -9,16 +9,45 @@ worker with your answer, and tells you when each one is done.
 
 No commands to learn. Install, enable in a project, and talk normally.
 
+## Requirements
+
+- **A git work tree.** Workers run in git worktrees; outside one the plugin
+  stays inactive.
+- **bash and git** for the SessionStart hook (Git Bash on Windows).
+- **Python 3** for the model check. Without it there is no check, and the
+  main session reports each worker's model as not confirmed.
+- **Subagent spawning allowed** in the orchestrator session: workers are
+  subagents and the advisor runs one level below them, so
+  `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` must not be 1 (at 1 workers cannot
+  reach the advisor and report `advisor: not consulted`).
+- **fable-advisor (optional)** for the advisor and its enforcement inside
+  workers: 1.14.0 or later. Every worker waits on an async verdict, and
+  1.14.0 is the first version that waits with it and enforces the `-code`
+  workers.
+- **Code Mode (optional)**, for [Code Mode per worker](#code-mode-per-worker):
+  - `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in the `env` block of your user
+    `settings.json` or in the shell that starts `claude` (project settings
+    ignore it);
+  - Claude Code 2.1.323 or later, on Opus 5.5, Sonnet 5.5, Haiku 5.5 or
+    Fable 5.2;
+  - not available in the VS Code panel, the Desktop app, cloud sessions or
+    `claude -p`;
+  - per-worker Code Mode was verified live on Claude Code 2.1.341 only;
+  - the keep-alive is off in Code Mode sessions (see
+    [Keep the cache warm](#keep-the-cache-warm)).
+- **Windows** is untested.
+
 ## Components
 
 | Component | Purpose |
 |---|---|
-| `agents/feature-builder.md` | The worker, opus tier (the default): `background: true`, `isolation: worktree`, `model: opus`, `effort: medium`. Branches as `crew/<slug>`, stays in its assigned files, plans a check per acceptance criterion before coding, consults `fable-advisor:advisor` itself when installed, runs its checks into a log outside the tree, commits, and ends with a fixed `DONE` or `NEEDS-ANSWER` block that carries `model:` and `advisor:` lines. |
+| `agents/feature-builder.md` | The worker, opus tier (the default): `background: true`, `isolation: worktree`, `model: opus`, `effort: medium`, `disallowedTools: REPL` (Code Mode off). Branches as `crew/<slug>`, stays in its assigned files, plans a check per acceptance criterion before coding, consults `fable-advisor:advisor` itself when installed, runs its checks into a log outside the tree, commits, and ends with a fixed `DONE` or `NEEDS-ANSWER` block that carries `model:` and `advisor:` lines. |
 | `agents/feature-builder-sonnet.md` | The sonnet tier: the same prompt at `model: sonnet`, `effort: medium`, for well-scoped briefs (see [Model routing](#model-routing)). |
-| `agents/feature-builder-deep.md` | The deep tier: the same prompt at `model: opus`, `effort: xhigh`. Dispatched first for briefs with a deep trigger, and as the one climb when a sonnet- or opus-tier worker still fails its checks after one resume. Plugin agent files cannot share text, so the three are copies: keep them identical apart from `name`, `description`, `model` and `effort` — `tests/run-tests.sh` fails if they drift. |
+| `agents/feature-builder-deep.md` | The deep tier: the same prompt at `model: opus`, `effort: xhigh`. Dispatched first for briefs with a deep trigger, and as the one climb when a sonnet- or opus-tier worker still fails its checks after one resume. Plugin agent files cannot share text, so the tiers are copies: keep all six worker files identical apart from `name`, `description`, `model`, `effort` and `disallowedTools` — `tests/run-tests.sh` fails if they drift. |
+| `agents/feature-builder-code.md`, `-sonnet-code.md`, `-deep-code.md` | The Code Mode variants of the three tiers: the same prompt, model and effort, without `disallowedTools`, so in a Code Mode session they keep the REPL tool. Dispatched only when you ask for Code Mode (see [Code Mode per worker](#code-mode-per-worker)). |
 | `hooks/hooks.json` | A `SessionStart` hook, on every start source, that runs `bin/session-start.sh`, and a `UserPromptSubmit` hook that runs `bin/model-check.sh`. |
-| `bin/model-check.py` (+ `model-check.sh`) | The model check. On a worker's completion notice it reads the worker's transcript, compares the models it ran on with the tier it was dispatched as, adds one `[feature-crew]` line for the main session, and appends a ledger row with the worker's token use. On a keep-alive wake it adds the re-arm or stop line (see [Keep the cache warm](#keep-the-cache-warm)), and on every 10th user prompt the [Refresher](#refresher) block. Also a CLI (`--agent <id>`) the policy falls back to. Python 3, no dependencies, fail-open. |
-| `bin/session-start.sh` | Injects `policy/orchestrator-core.md` and the absolute path of `policy/orchestrator.md` so the main session delegates instead of implementing, keeps a roster, and resumes workers with your answers. Adds a session note after `compact` (re-read the roster), and after `resume`, `fork` or `clear` (earlier workers are gone or out of reach; here are the `crew/*` branches that exist, with their worktrees). Outside a git work tree it prints a one-line "inactive" note instead, since workers need worktrees. With `FEATURE_CREW_KEEPALIVE=off` or in an unattended session (`CLAUDE_CODE_SESSION_ATTENDED=0`) it adds a line saying keep-alive is off. Bash and git only, no jq or Python. |
+| `bin/model-check.py` (+ `model-check.sh`) | The model check. On a worker's completion notice it reads the worker's transcript, compares the models it ran on with the tier it was dispatched as, adds one `[feature-crew]` line for the main session, and appends a ledger row with the worker's token use. A completion that is only a `WAITING-ADVISOR <id>` line gets a "waiting on its advisor" line instead, with no check and no row, and a "likely stalled" line once that wait passes 30 minutes; it also finds waits by scanning the workers' transcripts for a final `WAITING-ADVISOR` row, and names the waiting worker when its advisor's completion arrives in the main session. On a keep-alive wake it adds the re-arm or stop line (see [Keep the cache warm](#keep-the-cache-warm)), and on every 10th user prompt the [Refresher](#refresher) block. Also a CLI (`--agent <id>`) the policy falls back to. Python 3, no dependencies, fail-open. |
+| `bin/session-start.sh` | Injects `policy/orchestrator-core.md` and the absolute path of `policy/orchestrator.md` so the main session delegates instead of implementing, keeps a roster, and resumes workers with your answers. Adds a session note after `compact` (re-read the roster), and after `resume`, `fork` or `clear` (earlier workers are gone or out of reach; here are the `crew/*` branches that exist, with their worktrees). Outside a git work tree it prints a one-line "inactive" note instead, since workers need worktrees. With `FEATURE_CREW_KEEPALIVE=off`, in an unattended session (`CLAUDE_CODE_SESSION_ATTENDED=0`) or in a Code Mode session (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` set to 1, true, yes or on) it adds a line saying keep-alive is off. Bash and git only, no jq or Python. |
 | `policy/orchestrator.md` | The full orchestrator rules. Edit this file to change how the main session behaves. |
 | `policy/orchestrator-core.md` | The compact core the hook injects on every start. Keep it in step with `orchestrator.md` (the tests compare their tier tables). |
 | `tests/run-tests.sh` | `bash tests/run-tests.sh` — exercises the hook against throwaway repos and checks the plugin files agree. |
@@ -35,9 +64,7 @@ Restart Claude Code after installing: hooks load at session start.
 Workers run on Sonnet or Opus depending on the brief, never on Fable: Fable
 is the advisor (`fable-advisor:advisor`) only and never builds code. If a
 worker runs on another model than its tier's, the model check flags it
-WORKER FELL BACK TO <model>. The model check needs Python 3; without it
-there is no check, and the main session reports each worker's model as not
-confirmed.
+WORKER FELL BACK TO <model>.
 
 **Enable it per project, not globally.** The policy turns every session where
 it is active into an orchestrator. Either install with project scope, or set
@@ -60,7 +87,9 @@ it is active into an orchestrator. Either install with project scope, or set
   are the only ones who can — the advisor reads files by path, and the
   branch's files exist only in the worker's worktree. The main session checks
   each 4+-file DONE for a Fable verdict and runs the review itself, against
-  the worker's worktree, if it is missing, degraded or unaddressed.
+  the worker's worktree, if it is missing, degraded or unaddressed. A worker
+  waiting for a verdict may end its turn with `WAITING-ADVISOR <id>`; the
+  main session leaves it running and says at most one line.
 - **A worker's checks fail (or a named verify command wasn't run):** the main session resumes it
   once with the failure, then climbs once to the deep tier (from sonnet or
   opus), then asks you (see below).
@@ -79,6 +108,8 @@ From 0.5.0 each feature goes to one of three workers that run the same
 prompt: Sonnet for well-scoped, spec-driven work; Opus at `medium` when
 unsure; Opus at `xhigh` (the deep tier) for migrations, major refactors and
 architecture. From 0.6.0 no worker runs on Fable: Fable is the advisor only.
+From 0.10.0 each tier also has a Code Mode variant, used only on request
+(see [Code Mode per worker](#code-mode-per-worker)).
 
 | Tier | Agent | Model, effort |
 |---|---|---|
@@ -131,6 +162,50 @@ check does not confirm (it checks the model, not the effort).
   advisor consultations inside the worker are not counted.
   There is no costs command or price table: the ledger is raw data.
 
+## Code Mode per worker
+
+Claude Code's Code Mode is turned on per session with
+`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`, set in the `env` block of your user
+`settings.json` or in the shell that starts `claude` (project settings
+ignore it; see [Requirements](#requirements) for versions, models and where
+it is unavailable). In it the model works through a JavaScript `REPL`, and
+every other tool is called from scripts.
+
+From 0.10.0 Code Mode is chosen per worker and is **off by default**. The
+three tier agents carry `disallowedTools: REPL`, so even in a Code Mode
+session they get the normal direct tools (Agent, Bash, Edit, Read, Write,
+...). Each tier has a Code Mode variant that keeps REPL:
+
+| Tier | Agent | Model, effort |
+|---|---|---|
+| sonnet+code | `feature-builder-sonnet-code` | Sonnet, `medium` |
+| opus+code | `feature-builder-code` | Opus, `medium` |
+| deep+code | `feature-builder-deep-code` | Opus, `xhigh` |
+
+- **Asking for it.** Say so when you hand over the feature ("use Code Mode
+  for this one") or for the session ("Code Mode for all workers"). The main
+  session picks the tier as usual and dispatches that tier's `-code` agent
+  with the same `model` parameter. The brief says `Code mode: on` or
+  `Code mode: off`, and the roster shows the tier as e.g. `sonnet+code`.
+  A retry, the climb (to `feature-builder-deep-code`), a revision or a
+  restart after a stop keeps the feature's choice.
+- **Only in a Code Mode session.** A `-code` worker in a session without
+  Code Mode simply runs with the normal tools, like its base tier.
+- **Hooks see script calls.** Every tool call made from a script reaches
+  hooks under its real name, so ponytail and fable-advisor work unchanged.
+  fable-advisor 1.14.0 and later name the `-code` workers in their default
+  worker list and enforce them like the base tiers; on older versions add
+  the `-code` names to `FABLE_ADVISOR_SUBAGENTS`. Waiting for the advisor's
+  verdict works the same in both modes (see
+  [Limits](#limits-from-the-claude-code-docs)).
+- **Long verify commands.** Background Bash is refused in Code Mode and a
+  command that hits its timeout is killed, so a feature whose full verify
+  command runs long may end with it unrun (which starts the failure
+  ladder). Keep such features on the base tiers.
+- **No keep-alive.** Background Bash is refused inside the REPL, so the
+  keep-alive sleep cannot run in a Code Mode orchestrator session (see
+  [Keep the cache warm](#keep-the-cache-warm)).
+
 ## Quality and escalation
 
 feature-crew 0.4 tied every claim of "done" to a check; 0.5.0 keeps that
@@ -172,9 +247,10 @@ for the advisor alone.
   deep-tier worker does not climb (the same model and effort would only be
   a retry); (3) the main session stops and asks you, offering a fresh
   deep-tier worker at `max` effort as one option after a deep-tier failure
-  (you set `effort: max` in `<feature-crew root>/agents/feature-builder-deep.md`
-  for it, since the Agent tool has no effort parameter; that applies to every
-  later deep-tier dispatch until you revert it, a plugin update overwrites
+  (you set `effort: max` in `<feature-crew root>/agents/feature-builder-deep.md`,
+  or `feature-builder-deep-code.md` for a `-code` worker, for it, since the
+  Agent tool has no effort parameter; that applies to every later dispatch
+  of that agent until you revert it, a plugin update overwrites
   it, and a restart may be needed). A worker that fell back but passed its checks
   is reported with the label, not stopped. Steps 1 and 2
   happen without asking; at most one model climb happens per feature.
@@ -246,6 +322,12 @@ The model-check hook adds `[feature-crew] keep-alive: re-arm` (wake 1),
   SessionStart hook says keep-alive is off there too. An unset or other
   value counts as attended.
 
+In a Code Mode session (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` set to 1, true,
+yes or on, any case) the SessionStart hook says `Keep-alive is off (Code Mode
+session: background Bash is unavailable)`, so the orchestrator never arms
+it: background Bash is refused inside the REPL, and a `sleep` given a
+timeout there is killed rather than backgrounded.
+
 If the hook cannot tell (no transcript, a parse error) it says re-arm. In
 auto mode the sleep needs no permission; other permission modes may prompt
 for it, so allowlist `Bash(sleep 2700)` to keep wakes silent.
@@ -285,9 +367,12 @@ folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=off` t
   fallbacks, missing model-check lines, stopped workers and fallback
   reviews. The root line
   and any session note come before the core, so a cut would drop the core's
-  tail before the note. Every start source stays under 8,000 bytes: the branch list
-  after a resume is capped at 25 lines and 1,500 bytes, with subjects cut
-  to 72 bytes without splitting a UTF-8 character (pure bash, any locale).
+  tail before the note. Every start source stays under 8,000 bytes, with at
+  least 500 to spare even for a 200-character plugin path: the branch list
+  after a resume is capped at 25 lines and 720 bytes (from 0.10.0; 1,500
+  before), so it shows fewer long branches and ends with a line pointing to
+  `git branch --list 'crew/*'`; subjects are cut to 72 bytes without
+  splitting a UTF-8 character (pure bash, any locale).
 
 - Up to 20 subagents run at once per session by default
   (`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`).
@@ -303,22 +388,82 @@ folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=off` t
   edited since its last consultation (none since fable-advisor 1.10.3, which
   keeps the count but no longer nudges workers), and one hold if it tries to
   finish 4+ unreviewed files. `feature-builder-deep` is enforced the same way from
-  fable-advisor 1.10.2 and `feature-builder-sonnet` from 1.11.0; on older
+  fable-advisor 1.10.2, `feature-builder-sonnet` from 1.11.0 and the three
+  `-code` workers from 1.14.0; on older
   versions add them to `FABLE_ADVISOR_SUBAGENTS`. From feature-crew 0.6.2 use
   fable-advisor 1.11.2 or later: older versions tell workers to write their
   review diff and verify log into the git dir, which contradicts the worker
-  prompt. Versions before 1.8.0 don't enforce inside
+  prompt. From feature-crew 0.10.0 use 1.14.0 or later, whose worker policy
+  carries the same `WAITING-ADVISOR` text. Versions before 1.8.0 don't enforce inside
   workers, so there the worker consults on instruction only. Either way the
   main session checks every 4+-file DONE for a verdict.
   Dispatching a brief does not need a consultation first unless the brief
   makes an architectural, data-model, interface or dependency decision you
   have not made.
-- Workers dispatch the advisor, and any other subagent, in the foreground. A
-  background subagent's completion notice goes to the main session, never to
-  the worker that started it, so a worker that backgrounds its advisor and
-  waits never wakes up. If such a notice does reach the main session, it
-  forwards the result to the worker. From fable-advisor 1.10.0 its hooks deny
-  a worker's background dispatch outright.
+- Every Agent dispatch inside a worker returns `async_launched`, in either
+  mode: the advisor's verdict arrives later as a task-notification that
+  wakes the worker (seen live on Claude Code 2.1.341; polling never
+  delivered one). A worker that needs the verdict before going on ends its
+  turn with the single line `WAITING-ADVISOR <agentId>` and carries on when
+  the notification wakes it; it never reports DONE or NEEDS-ANSWER, or acts
+  on a consultation, before the verdict arrives, and an advisor that ends
+  without one counts as not consulted. Seen live on Claude Code 2.1.341 with
+  fable-advisor 1.14.0: a worker that ended its turn with `WAITING-ADVISOR`
+  passed fable-advisor's finish hold, its worktree survived, the verdict
+  woke it and its later rows landed in the same `agent-<id>.jsonl`, and the
+  main session got no notification for the waiting stop, only the final
+  DONE. If such a notification does arrive, the main session treats it as
+  a completion: the model-check hook adds a "waiting on its advisor" line
+  instead of a model check, and it is not a worker event or a missing
+  report (no resume, no ladder, roster unchanged). The hook records each
+  wait in a per-worker file under `<config dir>/feature-crew/ledger/`
+  (`<session_id>.wait-<agent id>.json`) and clears it on the worker's next
+  report. Once a wait passes 30 minutes (fable-advisor's pending-consultation
+  expiry too), any prompt, a keep-alive wake included, gets one
+  `[feature-crew] worker <name> has waited <N> min for advisor verdict <id>:
+  likely stalled` line, at most once per 30 minutes per wait, and the main
+  session offers you to resume the worker as `advisor: not consulted` (it
+  uses the verdict if it still arrives before the report) or to stop it.
+  The record is a file, so it survives a compaction. With no prompt at all
+  (keep-alive off, nobody typing) the line waits for your next prompt.
+  The verdict wakes the worker, not the main session, so before warning the
+  hook checks the worker's own transcript (`agent-<id>.jsonl`): if it was
+  written more than 60 seconds after the wait began, the worker woke and is
+  working, and the record is dropped with no line (a woken worker writes to
+  that same file, confirmed live). A record older than 2 hours is dropped
+  once it has been warned about, so a stopped or orphaned worker stops
+  repeating; one never warned about warns once first, then is dropped.
+  Since the waiting stop itself sends no notification (seen on 2.1.341),
+  the hook also finds waits on its own: on every prompt it stats this
+  session's subagent transcripts (`<session>/subagents/agent-<id>.jsonl`)
+  and, for feature-crew workers (type from the `.meta.json`, else the row's
+  `attributionAgent`) whose file is at least 30 minutes old, reads the last
+  64 KB: a final user or assistant row that is a text-only assistant row
+  with a `WAITING-ADVISOR <id>` line and no DONE or NEEDS-ANSWER block (the
+  notification path's rule) is a wait, aged by the file's mtime (any later
+  user or assistant row means it is no longer waiting). Each prompt looks
+  at the 40 newest subagent transcripts that are at least 30 minutes old
+  (advisors' included, so 40 newer idle subagents could hide an older
+  wait), reading the `.meta.json` and, for a worker, the tail. Both sources
+  feed the same per-worker record, so the warning rules above hold for
+  either; a wait dropped at 2 hours stays dropped unless a later
+  `WAITING-ADVISOR` row starts a new one. A worker you stopped while it
+  waited, or one from before a resume, can still get the line (at most
+  three times); the line itself, and the full policy, tell the main session
+  to ignore it unless the roster shows that worker still working. The same
+  scan, at any age, links a
+  completion that arrives here for the advisor a worker waits on to that
+  worker: the hook adds `[feature-crew] agent <id> is the advisor that
+  worker <name> (agent <id>) waits on`, so the main session can forward
+  it. Verified with fixtures and against the live transcript of the
+  re-probe, whose final worker row was the assistant text
+  `WAITING-ADVISOR a3bb0b7794e032182`. fable-advisor 1.14.0 and
+  later wait for the verdict too, rather than counting the dispatch. Workers
+  never set `run_in_background: true` on an Agent call: that completion
+  notice goes to the main session, never to the worker, and from
+  fable-advisor 1.10.0 its hooks deny it. If a notice for an agent the main
+  session did not dispatch reaches it, it forwards it only to the worker
+  that said `WAITING-ADVISOR <that id>`.
 - A worker you stop cannot be resumed. The main session saves all of its
   uncommitted work, new and binary files included, as a patch and offers a
   new worker on `crew/<slug>-r<N>` that applies it.
@@ -341,7 +486,7 @@ folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=off` t
   consultations. The ledger records each worker's own tokens (not the advisor
   consultations it ran, which have their own transcripts).
   To change a tier's model or effort, edit `model:` and `effort:` in its
-  agent file and the alias tables in `policy/orchestrator.md` and
+  agent file and its `-code` copy, and the alias tables in `policy/orchestrator.md` and
   `policy/orchestrator-core.md` together: the
   model check compares the models run against the tier's model in
   `bin/model-check.py` (`TIERS`), so update it too, or a tier pointed at
@@ -375,6 +520,46 @@ model check; the worker agents stay available for explicit use.
 
 ## Changelog
 
+- **0.10.0** — Code Mode per worker, off by default (checked on Claude Code
+  2.1.341). The three tier agents carry `disallowedTools: REPL`, so they
+  keep their direct tools in a Code Mode session; new
+  `feature-builder-code`, `feature-builder-sonnet-code` and
+  `feature-builder-deep-code` run the same prompt, model and effort with
+  REPL on, and the orchestrator dispatches them only when you ask for Code
+  Mode for a worker or for all workers. Briefs say `Code mode: on|off`, the
+  roster shows e.g. `sonnet+code`, and every retry, climb, revision or
+  restart keeps the choice. The model check counts a `-code` worker as its
+  base tier (its ledger row keeps the `-code` type). Agent dispatches inside
+  a worker return `async_launched` in either mode and the verdict arrives
+  only as a task-notification that wakes the worker, so the worker prompt
+  (the same text as fable-advisor 1.14.0's) says: do not poll or sleep for
+  it, end the turn with `WAITING-ADVISOR <agentId>` when the verdict is
+  needed first, and never report DONE or NEEDS-ANSWER, or act on a
+  consultation, before it arrives; an advisor that ends without a verdict
+  counts as a failed dispatch. The hook finds waits by scanning the
+  workers' transcripts for a final `WAITING-ADVISOR` row (the waiting stop
+  sends no notification on 2.1.341) and links a misrouted advisor
+  completion to the waiting worker; a `WAITING-ADVISOR` completion, if one
+  arrives, is neither a worker event nor a missing report; the hook warns
+  once a wait passes 30 minutes ("likely stalled", at most once per 30
+  minutes; the main session then offers to resume the worker as not
+  consulted or stop it; a wait whose worker's transcript shows it woke is
+  dropped silently, and one older than 2 hours once it has been warned
+  about), the model
+  check adds a "waiting on its advisor" line for it (no check, no ledger
+  row; a report in the same prompt wins), and misrouted notices are
+  forwarded only to the worker waiting on that agent id. For a deep-code
+  worker the max-effort offer names `feature-builder-deep-code.md`. The
+  SessionStart hook turns keep-alive off in a Code Mode session
+  (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` 1/true/yes/on, any case), where
+  background Bash is refused. New [Requirements](#requirements) section.
+  The resume branch list is capped at 720 bytes (was 1,500), so the
+  worst-case session start keeps 500 bytes of headroom under 8,000 even
+  with a 200-character plugin path (tested).
+  The core policy was trimmed (intro, the deep tier's model repeat, the
+  roster re-read note, a parenthetical, a repeated quote rule, "dispatch"
+  to "use" in the Code Mode line) to make room for the new lines. Pair with
+  fable-advisor 1.14.0 or later.
 - **0.9.0** — Three worker rules from Lauren Tan's talk "All code is slop
   (except mine)": a behaviour bug the advisor flags in review first gets a
   check that fails, logged as a `red` run, before the fix (or "no red run:

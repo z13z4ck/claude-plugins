@@ -7,8 +7,9 @@
 set -u
 
 PLUGIN="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# The hooks read it; print mode (claude -p) sets 0. Tests set it per case.
-unset CLAUDE_CODE_SESSION_ATTENDED
+# The hooks read them (print mode, claude -p, sets ATTENDED=0; a Code Mode
+# session sets CODE_MODE=1). Tests set them per case.
+unset CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CODE_EXPERIMENTAL_CODE_MODE
 HOOK="$PLUGIN/bin/session-start.sh"
 PASS=0
 FAIL=0
@@ -151,13 +152,14 @@ fi
 MANY="$TMP/many"
 mkdir -p "$MANY"
 git_quiet -C "$MANY" init
-git_quiet -C "$MANY" commit --allow-empty -m "init"
-i=1
-while [ "$i" -le 30 ]; do
-  git_quiet -C "$MANY" branch "crew/f$i"
-  i=$((i + 1))
+# An empty subject and one-character names keep 25 lines at most 700 bytes in
+# total (28 each with English relative dates, hence LC_ALL=C below), under
+# the 720-byte branch budget, so the line cap is what cuts.
+git_quiet -C "$MANY" commit --allow-empty --allow-empty-message -m ""
+for b in 0 1 2 3 a b c d e f g h i j k l m n o p q r s t u v w x y z; do
+  git_quiet -C "$MANY" branch "crew/$b"
 done
-run_hook resume "$MANY"
+LC_ALL=C run_hook resume "$MANY"
 n="$(printf '%s\n' "$OUT" | grep -c '^- crew/')"
 if [ "$n" -eq 25 ]; then ok "branch list is capped at 25"; else no "branch list is capped at 25" "got $n"; fi
 
@@ -347,12 +349,12 @@ else
   no "hooks.json registers the UserPromptSubmit model check through bash, no SubagentStop"
 fi
 
-if grep -q '"version": "0.9.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
+if grep -q '"version": "0.10.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'on Fable' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'Fable worker' "$PLUGIN/.claude-plugin/plugin.json"; then
-  ok "plugin.json is 0.9.0 and no longer says workers run on Fable"
+  ok "plugin.json is 0.10.0 and no longer says workers run on Fable"
 else
-  no "plugin.json is 0.9.0 and no longer says workers run on Fable"
+  no "plugin.json is 0.10.0 and no longer says workers run on Fable"
 fi
 
 # 0.6.0: Fable is the advisor only. No worker agent pins it, no dispatch
@@ -429,7 +431,8 @@ tier_ok() {
   [ -f "$1" ] && fm_line "$1" "name: $2" && fm_line "$1" "model: $3" && fm_line "$1" "effort: $4" &&
     fm_line "$1" "background: true" && fm_line "$1" "isolation: worktree"
 }
-for spec in "feature-builder-sonnet sonnet medium" "feature-builder opus medium" "feature-builder-deep opus xhigh"; do
+for spec in "feature-builder-sonnet sonnet medium" "feature-builder opus medium" "feature-builder-deep opus xhigh" \
+  "feature-builder-sonnet-code sonnet medium" "feature-builder-code opus medium" "feature-builder-deep-code opus xhigh"; do
   set -- $spec
   if tier_ok "$PLUGIN/agents/$1.md" "$1" "$2" "$3"; then
     ok "$1: own name, model: $2, effort: $3, background, worktree"
@@ -438,6 +441,22 @@ for spec in "feature-builder-sonnet sonnet medium" "feature-builder opus medium"
       "$(sed -n '2,/^---$/p' "$PLUGIN/agents/$1.md" 2>&1 | grep -E '^(name|model|effort):')"
   fi
 done
+
+# 0.10.0: Code Mode per worker, off by default. The three base tiers drop
+# REPL (so they keep direct tools in a Code Mode session); each -code variant
+# keeps it, has no disallowedTools line, and says it is the Code Mode variant.
+bad=""
+for a in feature-builder-sonnet feature-builder feature-builder-deep; do
+  fm_line "$PLUGIN/agents/$a.md" "disallowedTools: REPL" || bad="$bad $a"
+  c="$PLUGIN/agents/$a-code.md"
+  { [ -f "$c" ] && ! sed -n '2,/^---$/p' "$c" | grep -q '^disallowedTools:' &&
+    sed -n '2,/^---$/p' "$c" | tr '\n' ' ' | grep -q "Code Mode variant of $a "; } || bad="$bad $a-code"
+done
+if [ -z "$bad" ]; then
+  ok "base tiers carry disallowedTools: REPL; their -code variants keep REPL and say they are the Code Mode variant"
+else
+  no "base tiers carry disallowedTools: REPL; their -code variants keep REPL and say they are the Code Mode variant" "$bad"
+fi
 
 # Each agent file's model: equals its TIERS family in bin/model-check.py and
 # the alias in the policy table.
@@ -458,11 +477,16 @@ for agent, (label, family) in mc.TIERS.items():
     row = re.search(r"^\| %s \| `feature-crew:%s` .*\| `(\w+)` \|$" % (label, agent), pol, re.M)
     assert row and row.group(1) == family, (agent, row and row.group(1))
     assert "fable" not in family.lower(), agent
+  # 0.10.0: the full table's <tier>+code row passes the base tier's alias.
+  fm = open("%s/agents/%s-code.md" % (root, agent)).read().split("---")[1]
+  assert re.search(r"^model: (\S+)$", fm, re.M).group(1) == family, agent + "-code"
+  row = re.search(r"^\| %s\+code \| `feature-crew:%s-code` .*\| `(\w+)` \|$" % (label, agent), pols[0], re.M)
+  assert row and row.group(1) == family, (agent + "-code", row and row.group(1))
 PY2
 then
-  ok "agent model:, model-check TIERS and both policy alias tables agree (and none is fable)"
+  ok "agent model:, model-check TIERS and the policy alias tables agree, -code rows included (and none is fable)"
 else
-  no "agent model:, model-check TIERS and both policy alias tables agree (and none is fable)"
+  no "agent model:, model-check TIERS and the policy alias tables agree, -code rows included (and none is fable)"
 fi
 
 # The core paraphrases the tier rules; their key conditions must match.
@@ -485,6 +509,25 @@ else
     "$(diff <(tier_rows "$PLUGIN/policy/orchestrator.md") <(tier_rows "$PLUGIN/policy/orchestrator-core.md") 2>&1 | head -4)"
 fi
 
+# 0.10.0: Code Mode per worker: off by default, the -code type only on the
+# user's request, its brief line, roster label and climb.
+for f in orchestrator.md orchestrator-core.md; do
+  P2="$PLUGIN/policy/$f"
+  if has_phrase "$P2" "Code Mode is off by default" && has_phrase "$P2" "only if the user asked for it" &&
+    has_phrase "$P2" "plus \`-code\`, same \`model\`" && has_phrase "$P2" "\"Code mode: on\"" &&
+    has_phrase "$P2" "roster tier e.g. \`sonnet+code\`" && has_phrase "$P2" "a climb goes to deep-code" &&
+    { [ "$f" = orchestrator-core.md ] || { has_phrase "$P2" "\"Code mode: off\"" &&
+      has_phrase "$P2" "or for all workers this session" &&
+      has_phrase "$P2" "a \`-code\` worker simply runs with the normal tools" &&
+      has_phrase "$P2" "keeps its Code Mode choice" &&
+      has_phrase "$P2" "(the deep tier), or \`feature-crew:feature-builder-deep-code\` if the worker was a \`-code\` type" &&
+      has_phrase "$P2" "A Code Mode session cannot run it"; }; }; then
+    ok "$f: Code Mode per worker, off by default, -code type on request, brief line, roster label, climb"
+  else
+    no "$f: Code Mode per worker, off by default, -code type on request, brief line, roster label, climb"
+  fi
+done
+
 # The deep worker is both the deep-tier first dispatch and the climb target,
 # no longer escalation-only, and it is not a Fable tier.
 dd="$(sed -n '2,/^---$/p' "$D" 2>/dev/null)"
@@ -503,29 +546,30 @@ esac
 
 # Plugin agent files cannot include shared text, so the tiers are copies.
 # Strip the lines allowed to differ (name, the folded description block,
-# model, effort) and the rest must match byte for byte.
+# model, effort, disallowedTools) and the rest must match byte for byte.
 strip_fm_diffs() {
   awk '
     /^---$/ { fences++ }
     fences == 1 && /^description:/ { skip = 1; next }
     fences == 1 && skip && /^  / { next }
     { skip = 0 }
-    fences == 1 && (/^name: / || /^model: / || /^effort: /) { next }
+    fences == 1 && (/^name: / || /^model: / || /^effort: / || /^disallowedTools: /) { next }
     { print }
   ' "$1"
 }
-for t in "$S" "$D"; do
+for t in "$S" "$D" "$PLUGIN/agents/feature-builder-sonnet-code.md" "$PLUGIN/agents/feature-builder-code.md" \
+  "$PLUGIN/agents/feature-builder-deep-code.md"; do
   if [ -f "$t" ] && [ "$(strip_fm_diffs "$PLUGIN/agents/feature-builder.md")" = "$(strip_fm_diffs "$t")" ]; then
-    ok "$(basename "$t" .md) matches feature-builder apart from name, description, model, effort"
+    ok "$(basename "$t" .md) matches feature-builder apart from name, description, model, effort, disallowedTools"
   else
-    no "$(basename "$t" .md) matches feature-builder apart from name, description, model, effort" \
+    no "$(basename "$t" .md) matches feature-builder apart from name, description, model, effort, disallowedTools" \
       "$(diff <(strip_fm_diffs "$PLUGIN/agents/feature-builder.md") <(strip_fm_diffs "$t") 2>&1 | head -5)"
   fi
 done
-if [ "$(ls "$PLUGIN/agents" | wc -l | tr -d ' ')" -eq 3 ]; then
-  ok "exactly three worker agent files"
+if [ "$(ls "$PLUGIN/agents" | wc -l | tr -d ' ')" -eq 6 ]; then
+  ok "exactly six worker agent files"
 else
-  no "exactly three worker agent files" "$(ls "$PLUGIN/agents")"
+  no "exactly six worker agent files" "$(ls "$PLUGIN/agents")"
 fi
 
 if has_phrase "$PLUGIN/policy/orchestrator.md" "feature-crew:feature-builder" &&
@@ -623,7 +667,7 @@ fi
 # One climb: sonnet/opus climb once to the deep tier; the deep tier asks,
 # offering a fresh deep-tier worker at max effort (never a Fable worker).
 if has_phrase "$O" "From the sonnet or opus tier: dispatch a fresh \`feature-crew:feature-builder-deep\` with \`model: \"opus\"\` (the deep tier)" &&
-  has_phrase "$O" "From the deep tier: no climb" &&
+  has_phrase "$O" "From the deep or deep+code tier: no climb" &&
   has_phrase "$O" "offer as one of the options a fresh deep-tier worker at \`max\` effort" &&
   has_phrase "$O" "Never offer a Fable worker" &&
   ! has_phrase "$O" "offer a fresh worker at \`xhigh\` effort" &&
@@ -716,13 +760,64 @@ else
   no "orchestrator falls back to its own review against the worker's worktree"
 fi
 
-# A background subagent's completion notice goes to the top-level session,
-# never to the worker that started it: a worker that backgrounds its advisor
-# and ends its turn waiting stalls for good (seen live: 68 minutes).
-if has_phrase "$W" "FOREGROUND" && has_phrase "$W" "run_in_background"; then
-  ok "worker dispatches the advisor and other subagents in the foreground"
+# A run_in_background subagent's completion notice goes to the top-level
+# session, never to the worker that started it (seen live: a 68-minute stall).
+if has_phrase "$W" "Never set \`run_in_background: true\` on an Agent call: that completion notice goes to the top-level session, not to you." &&
+  ! grep -q 'FOREGROUND' "$W"; then
+  ok "worker never sets run_in_background on an Agent call"
 else
-  no "worker dispatches the advisor and other subagents in the foreground"
+  no "worker never sets run_in_background on an Agent call"
+fi
+# 0.10.0 (live re-probe): every Agent dispatch in a worker returns
+# async_launched and the verdict arrives only as a task-notification that
+# wakes the worker; Poll never delivered one. The text is fable-advisor's too.
+ASYNC="Agent dispatches return async_launched: the advisor's verdict arrives later as a task-notification that wakes you. Do not poll or sleep for it. If you need the verdict before going on, end your turn with the single line \`WAITING-ADVISOR <agentId>\` and continue when the notification arrives. Never report DONE or NEEDS-ANSWER, or act on a consultation, before its verdict arrives."
+bad=""
+for f in "$PLUGIN"/agents/*.md; do
+  { has_phrase "$f" "$ASYNC" &&
+    has_phrase "$f" "An advisor that ends without a verdict counts as a failed dispatch (\`advisor: not consulted: <why>\`). So does one the orchestrator tells you has not answered." &&
+    has_phrase "$f" "never end your turn to wait for a command (\`WAITING-ADVISOR\` is for an advisor's verdict only)" &&
+    has_phrase "$f" "Your final message must be exactly one of these two blocks, nothing else (a step-4 \`WAITING-ADVISOR\` line is not a final message; if the harness asks for a hand-back then, send that line as its message)"; } ||
+    bad="$bad $(basename "$f")"
+done
+if [ -z "$bad" ]; then
+  ok "every worker waits for the async verdict with WAITING-ADVISOR (fable-advisor's text), never DONE before it"
+else
+  no "every worker waits for the async verdict with WAITING-ADVISOR (fable-advisor's text), never DONE before it" "$bad"
+fi
+if ! grep -rlw 'Poll' "$PLUGIN/agents" "$PLUGIN/policy" "$PLUGIN/README.md" >/dev/null; then
+  ok "no Poll mention in the agents, policy or README"
+else
+  no "no Poll mention in the agents, policy or README" "$(grep -rlw 'Poll' "$PLUGIN/agents" "$PLUGIN/policy" "$PLUGIN/README.md")"
+fi
+# The orchestrator: a WAITING-ADVISOR completion is not a worker event and
+# not a No report; a misrouted notice goes only to the worker waiting on it.
+if has_phrase "$O" "not a worker event and not a No report" &&
+  has_phrase "$O" "no CLI model check, no roster table and no keep-alive arm; leave its roster item unchanged" &&
+  has_phrase "$O" "Reply in one line at most, or not at all" &&
+  has_phrase "$O" "A completion from that worker after its DONE (a late verdict waking it) is not a worker event" &&
+  has_phrase "$O" "likely stalled\` line (the hook adds it on any prompt, a keep-alive wake included, once a wait passes 30 minutes, at most once per 30 minutes per wait): make its offer to the user in one line" &&
+  has_phrase "$O" "resume that worker with SendMessage: \"advisor <id> has not answered; carry on with \`advisor: not consulted: no verdict\`; use the verdict if it arrives before you report, ignore it after\" (not a ladder step), or stop it; act only on the user's answer" &&
+  ! has_phrase "$O" "If the user asks about a waiting worker" &&
+  has_phrase "$PLUGIN/policy/orchestrator-core.md" "- \`likely stalled\` line: make its offer; act on the answer." &&
+  ! has_phrase "$O" "second keep-alive wake since" &&
+  has_phrase "$O" "no DONE or NEEDS-ANSWER block (or \`WAITING-ADVISOR\` line)" &&
+  has_phrase "$O" "for an agent this session did not dispatch (never your own fallback-review advisor)" &&
+  has_phrase "$O" "to the worker that ended its turn with \`WAITING-ADVISOR <that id>\`" &&
+  ! has_phrase "$O" "while a worker says it is waiting on one" &&
+  has_phrase "$O" "1.14.0+ inside the \`-code\` workers" &&
+  has_phrase "$PLUGIN/policy/orchestrator-core.md" "(no DONE/NEEDS-ANSWER block or \`WAITING-ADVISOR\` line, no error, not stopped)"; then
+  ok "policy: WAITING-ADVISOR is not a worker event or a No report; forwarding only to the worker waiting on that id"
+else
+  no "policy: WAITING-ADVISOR is not a worker event or a No report; forwarding only to the worker waiting on that id"
+fi
+# The max-effort offer for a deep-code worker names the deep-code agent file.
+if has_phrase "$O" "From the deep or deep+code tier: no climb" &&
+  has_phrase "$O" "\`<feature-crew root>/agents/feature-builder-deep-code.md\` for a \`-code\` worker" &&
+  has_phrase "$O" "Code Mode may not suit a feature whose full verify command runs long"; then
+  ok "policy: the max-effort offer names feature-builder-deep-code.md for a -code worker; long verify commands are flagged"
+else
+  no "policy: the max-effort offer names feature-builder-deep-code.md for a -code worker; long verify commands are flagged"
 fi
 
 if has_phrase "$W" "ask it once more only if a fix changed"; then
@@ -786,10 +881,12 @@ fi
 # one prompt body, nothing tells a worker to use <gitdir>, and the path is
 # spelled only in the worker prompts.
 body() { sed '1,/^---$/d' "$1" | sed '1,/^---$/d'; }
-if [ "$(body "$W")" = "$(body "$S")" ] && [ "$(body "$W")" = "$(body "$D")" ]; then
-  ok "all three worker agent files carry the same prompt body"
+bad=""
+for f in "$PLUGIN"/agents/*.md; do [ "$(body "$W")" = "$(body "$f")" ] || bad="$bad $(basename "$f")"; done
+if [ -z "$bad" ]; then
+  ok "every worker agent file carries the same prompt body"
 else
-  no "all three worker agent files carry the same prompt body"
+  no "every worker agent file carries the same prompt body" "$bad"
 fi
 if ! grep -l 'absolute-git-dir\|<gitdir>' "$PLUGIN"/agents/*.md >/dev/null &&
   has_phrase "$W" "mkdir -p /tmp/crew/<slug>" && has_phrase "$W" "check script goes in \`/tmp/crew/<slug>/\`" &&
@@ -940,6 +1037,36 @@ else
   no "as-chosen: deep tier on an Opus model" "$OUT"
 fi
 
+# 0.10.0: a -code (Code Mode) worker is checked as its base tier; the ledger
+# keeps its own agent type.
+if python3 -B - "$PLUGIN" <<'PY2'
+import sys
+sys.dont_write_bytecode = True
+import importlib.util
+spec = importlib.util.spec_from_file_location("mc", sys.argv[1] + "/bin/model-check.py")
+mc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mc)
+for base, want in (("feature-builder-sonnet", ("sonnet", "sonnet")), ("feature-builder", ("opus", "opus")),
+                   ("feature-builder-deep", ("deep", "opus"))):
+    for t in (base, base + "-code", "feature-crew:" + base, "feature-crew:" + base + "-code"):
+        assert mc.tier_of(t) == want, (t, mc.tier_of(t))
+for t in ("other-plugin:feature-builder-code", "feature-builder-code-code", "general-purpose-code", "-code"):
+    assert mc.tier_of(t) is None, t
+PY2
+then
+  ok "tier_of maps all six worker types (bare or plugin-scoped) to their tier, -code to its base"
+else
+  no "tier_of maps all six worker types (bare or plugin-scoped) to their tier, -code to its base"
+fi
+fx aC toolu_C feature-crew:feature-builder-deep-code dc 0 "claude-opus-5-5"
+notify aC toolu_C
+if has "worker dc ran claude-opus-5-5 as chosen (deep tier)." && [ "$(lj 'r["requested"]')" = deep ] &&
+  [ "$(lj 'r["agent_type"]')" = feature-crew:feature-builder-deep-code ]; then
+  ok "as-chosen: a deep-code worker on an Opus model is the deep tier; the ledger keeps its -code type"
+else
+  no "as-chosen: a deep-code worker on an Opus model is the deep tier; the ledger keeps its -code type" "$OUT"
+fi
+
 # 0.6.0: the deep tier runs on Opus; a deep worker that ran on Fable is not
 # as chosen.
 fx aB toolu_B feature-crew:feature-builder-deep fb 0 "claude-fable-5-2"
@@ -1025,6 +1152,275 @@ if [ -z "$OUT" ] && [ "$(ledger_rows)" = "$n" ]; then
   ok "a mid-run agent message that is not a hand-back is ignored"
 else
   no "a mid-run agent message that is not a hand-back is ignored" "$OUT"
+fi
+
+# 0.10.0: a worker that ends its turn with `WAITING-ADVISOR <id>` (waiting for
+# its advisor's verdict) gets the waiting line instead of a model check, and
+# no ledger row; a report for the same worker in the same prompt wins.
+notify_r() {
+  OUT="$(hook_in "<task-notification>
+<task-id>$1</task-id>
+<tool-use-id>$2</tool-use-id>
+<status>completed</status>
+<summary>Agent finished</summary>
+<result>$3</result>
+</task-notification>" | CLAUDE_CONFIG_DIR="$CFG" bash "$MC" 2>&1)"
+}
+WL="[feature-crew] worker wt is waiting on its advisor (WAITING-ADVISOR a1b2c3): not a worker event and not a No report."
+fx aV toolu_V feature-crew:feature-builder-code wt 0 "claude-opus-5-5"
+n="$(ledger_rows)"
+notify_r aV toolu_V "I need the verdict before the review step.
+WAITING-ADVISOR a1b2c3"
+o1="$OUT"
+OUT="$(hook_in "<agent-message from=\"wt\">
+[Subagent hand-back] The text below is the final report of a subagent. The report follows:
+  \`WAITING-ADVISOR a1b2c3\`
+</agent-message>" | CLAUDE_CONFIG_DIR="$CFG" bash "$MC" 2>&1)"
+o2="$OUT"
+if case "$o1" in *"$WL"*) true ;; *) false ;; esac && case "$o2" in *"$WL"*) true ;; *) false ;; esac &&
+  ! case "$o1$o2" in *"as chosen"*) true ;; *) false ;; esac && [ "$(ledger_rows)" = "$n" ]; then
+  ok "WAITING-ADVISOR completion (notification or hand-back): waiting line, no model check, no ledger row"
+else
+  no "WAITING-ADVISOR completion (notification or hand-back): waiting line, no model check, no ledger row" "$o1 | $o2"
+fi
+# A wake batched with a WAITING completion: the waiting line must not cancel
+# the keep-alive line's re-arm.
+if case "$o1" in *"it arms no keep-alive itself; obey a keep-alive line in the same prompt"*) true ;; *) false ;; esac &&
+  has_phrase "$O" "(it arms no keep-alive itself; obey a keep-alive line in the same prompt)"; then
+  ok "the waiting line and the policy defer to a keep-alive line in the same prompt"
+else
+  no "the waiting line and the policy defer to a keep-alive line in the same prompt" "$o1"
+fi
+OUT="$(hook_in "<task-notification>
+<task-id>aV</task-id>
+<tool-use-id>toolu_V</tool-use-id>
+<status>completed</status>
+<result>WAITING-ADVISOR a1b2c3</result>
+</task-notification>
+<agent-message from=\"aV\">
+[Subagent hand-back] The text below is the final report of a subagent. The report follows:
+  DONE
+  branch: crew/x
+</agent-message>" | CLAUDE_CONFIG_DIR="$CFG" bash "$MC" 2>&1)"
+o1="$OUT"
+notify_r aV toolu_V "DONE
+branch: crew/x
+open: none (earlier: WAITING-ADVISOR a1b2c3)"
+if case "$o1" in *"worker wt ran claude-opus-5-5 as chosen (opus tier)."*) true ;; *) false ;; esac &&
+  ! case "$o1$OUT" in *"waiting on its advisor"*) true ;; *) false ;; esac && has "as chosen" &&
+  [ "$(ledger_rows)" = $((n + 1)) ]; then
+  ok "a DONE batched with or quoting a WAITING-ADVISOR line is checked as a report"
+else
+  no "a DONE batched with or quoting a WAITING-ADVISOR line is checked as a report" "$o1 | $OUT | rows $n -> $(ledger_rows)"
+fi
+
+# 0.10.0: stall warning. A WAITING-ADVISOR completion records {worker,
+# advisor id, time} in a per-worker file; the worker's next report clears it.
+# Any prompt once the wait passes 30 minutes gets one "likely stalled" line,
+# at most once per 30 minutes. Every hook run is a fresh process, so the
+# record survives a compaction.
+WF="$CFG/feature-crew/ledger/$SID.wait-aZ.json"
+# wage <file> <key> <minutes>: move a wait record's time back; for "ts" also
+# move its worker transcript's mtime with it (no activity since the wait).
+wage() {
+  python3 -c '
+import json, os, sys
+p, k, m = sys.argv[1], sys.argv[2], int(sys.argv[3])
+d = json.load(open(p))
+d[k] -= m * 60
+json.dump(d, open(p, "w"))
+if k == "ts" and d.get("transcript"):
+    os.utime(d["transcript"], (d["ts"], d["ts"]))' "$@"
+}
+wait_age() { wage "$WF" "$@"; }
+prompt() { OUT="$(hook_in "$1" | CLAUDE_CONFIG_DIR="$CFG" bash "$MC" 2>&1)"; }
+SL="for advisor verdict q9: likely stalled. Offer the user: resume it with SendMessage telling it the verdict did not arrive (it reports advisor: not consulted), or stop it."
+fx aZ toolu_Z feature-crew:feature-builder-sonnet-code wz 0 "claude-sonnet-5-5"
+notify_r aZ toolu_Z "WAITING-ADVISOR q9"
+got=""
+[ -f "$WF" ] && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["advisor"] == "q9" and d["agent_id"] == "aZ" and d["name"] == "wz"' "$WF" 2>/dev/null && got="${got}r"
+prompt "how are the workers doing?"
+has "likely stalled" || got="${got}n"
+[ -f "$WF" ] && wait_age ts 31
+# The same wait seen again (the other completion form) keeps its time, and a
+# CLI check with --no-ledger leaves the record alone. That notification is a
+# prompt too, so it already carries the stall line.
+notify_r aZ toolu_Z "WAITING-ADVISOR q9"
+CLAUDE_CONFIG_DIR="$CFG" bash "$MC" --agent aZ --transcript "$PARENT" --no-ledger >/dev/null 2>&1
+{ has "[feature-crew] worker wz has waited 31 min $SL" || has "[feature-crew] worker wz has waited 32 min $SL"; } && got="${got}l"
+prompt "status again?"
+has "likely stalled" || got="${got}q"
+[ -f "$WF" ] && wait_age warned 31
+prompt "and now?"
+has "likely stalled" && got="${got}a"
+# A new advisor id starts a new wait.
+notify_r aZ toolu_Z "WAITING-ADVISOR q10"
+prompt "and then?"
+has "likely stalled" || got="${got}w"
+handback aZ
+[ ! -f "$WF" ] && got="${got}c"
+prompt "later?"
+has "likely stalled" || got="${got}s"
+if [ "$got" = rnlqawcs ]; then
+  ok "stall warning: recorded on WAITING (same id keeps its time, --no-ledger leaves it), none before 30 min, one line after, no repeat within 30 min, again after, a new id restarts, cleared by the report"
+else
+  no "stall warning: recorded on WAITING (same id keeps its time, --no-ledger leaves it), none before 30 min, one line after, no repeat within 30 min, again after, a new id restarts, cleared by the report" "got $got (want rnlqawcs) | $OUT"
+fi
+if [ ! -f "$CFG/feature-crew/ledger/$SID.wait-aV.json" ]; then
+  ok "stall warning: the DONE batched with a WAITING line leaves no wait record"
+else
+  no "stall warning: the DONE batched with a WAITING line leaves no wait record"
+fi
+# A worker woken by its verdict writes its transcript again: a record whose
+# transcript changed more than 60 s after the wait began is dropped with no
+# line. A record older than 2 hours is dropped once it has been warned about.
+WQ="$CFG/feature-crew/ledger/$SID.wait-aQ.json"
+fx aQ toolu_Q feature-crew:feature-builder wq 0 "claude-opus-5-5"
+notify_r aQ toolu_Q "WAITING-ADVISOR k1"
+got=""
+python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["transcript"].endswith("agent-aQ.jsonl")' "$WQ" 2>/dev/null && got="${got}t"
+[ -f "$WQ" ] && wage "$WQ" ts 31
+touch "$SUB/agent-aQ.jsonl"
+prompt "status?"
+has "likely stalled" || got="${got}n"
+[ ! -f "$WQ" ] && got="${got}d"
+# A wait older than 2 hours that was never warned about warns once first,
+# then the next prompt drops it with no line.
+notify_r aQ toolu_Q "WAITING-ADVISOR k2"
+[ -f "$WQ" ] && wage "$WQ" ts 121
+prompt "status?"
+has "advisor verdict k2: likely stalled" && [ -f "$WQ" ] && got="${got}W"
+prompt "status?"
+has "likely stalled" || got="${got}N"
+# Kept as a dropped marker, so a transcript scan cannot bring the wait back.
+python3 -c 'import json,sys; assert json.load(open(sys.argv[1])).get("dropped")' "$WQ" 2>/dev/null && got="${got}D"
+# An unreadable transcript is no proof of activity: the hook still warns.
+notify_r aQ toolu_Q "WAITING-ADVISOR k3"
+[ -f "$WQ" ] && wage "$WQ" ts 31
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["transcript"] = sys.argv[2]; json.dump(d, open(p, "w"))' "$WQ" "$TMP/no-such-agent.jsonl" 2>/dev/null
+python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["transcript"].endswith("no-such-agent.jsonl")' "$WQ" 2>/dev/null &&
+  prompt "status?" && has "advisor verdict k3: likely stalled" && got="${got}m"
+handback aQ
+if [ "$got" = tndWNDm ]; then
+  ok "stall warning: a wait whose worker is active again is dropped with no line; one older than 2 hours warns once if never warned, then is dropped; an unreadable transcript still warns"
+else
+  no "stall warning: a wait whose worker is active again is dropped with no line; one older than 2 hours warns once if never warned, then is dropped; an unreadable transcript still warns" "got $got (want tndWNDm) | $OUT"
+fi
+
+# 0.10.0: on Claude Code 2.1.341 a worker's WAITING-ADVISOR stop sends the main
+# session no notification. The hook also scans this session's feature-crew
+# worker transcripts: a final assistant row that is only `WAITING-ADVISOR <id>`
+# is a wait, aged by the file's mtime (the row format is the live one).
+wrow() {  # wrow <agent id> <text> [user]: append a live-format row
+  python3 -c '
+import json, sys
+p, text, kind = sys.argv[1], sys.argv[2], sys.argv[3]
+row = {"parentUuid": "p", "isSidechain": True, "agentId": p.split("agent-")[-1][:-6], "type": kind,
+       "uuid": "w-" + text[-6:], "timestamp": "2026-12-10T14:17:18.980Z"}
+if kind == "assistant":
+    row["message"] = {"model": "claude-opus-5-5", "id": "msg_w" + text[-6:], "role": "assistant",
+                      "content": [{"type": "text", "text": text}], "stop_reason": "end_turn"}
+    row["attributionAgent"] = "feature-crew:feature-builder-code"
+    pre = json.dumps({"type": "api-request", "timestamp": "2026-12-10T14:17:18.251Z"}) + "\n"
+else:
+    row["message"] = {"role": "user", "content": text}
+    pre = ""
+with open(p, "a") as f:
+    f.write(pre + json.dumps(row) + "\n")' "$SUB/agent-$1.jsonl" "$2" "${3:-assistant}"
+}
+age_file() { python3 -c 'import os,sys,time; t = time.time() - int(sys.argv[2]) * 60; os.utime(sys.argv[1], (t, t))' "$SUB/agent-$1.jsonl" "$2"; }
+WK="$CFG/feature-crew/ledger/$SID.wait-aK.json"
+WJ="$CFG/feature-crew/ledger/$SID.wait-aJ.json"
+fx aK toolu_K feature-crew:feature-builder-code wk 1 "claude-opus-5-5"
+wrow aK "WAITING-ADVISOR a3bb0b7794e032182"
+fx aI toolu_I fable-advisor:advisor ai 1 "claude-fable-5-2"
+wrow aI "WAITING-ADVISOR i1"
+age_file aI 31
+# The worker's advisor: its transcript and .meta.json sit in the same
+# subagents folder, with no Agent call in the main transcript (as seen live).
+printf '%s\n' '{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "MODEL: Fable"}]}}' >"$SUB/agent-a3bb0b7794e032182.jsonl"
+printf '%s' '{"agentType": "fable-advisor:advisor", "description": "consult"}' >"$SUB/agent-a3bb0b7794e032182.meta.json"
+got=""
+# The worker-to-advisor link: a completion for the advisor a worker waits on
+# names that worker, even before 30 minutes.
+notify_r a3bb0b7794e032182 toolu_adv "MODEL: Fable
+VERDICT: Proceed."
+has "[feature-crew] agent a3bb0b7794e032182 is the advisor that worker wk (agent aK) waits on (WAITING-ADVISOR a3bb0b7794e032182): forward this completion to that worker with SendMessage at once, verbatim; it is not a worker event." && got="${got}f"
+prompt "status?"
+has "likely stalled" || got="${got}n"
+age_file aK 31
+prompt "status?"
+{ has "[feature-crew] worker wk has waited 31 min for advisor verdict a3bb0b7794e032182: likely stalled." ||
+  has "[feature-crew] worker wk has waited 32 min for advisor verdict a3bb0b7794e032182: likely stalled."; } && [ -f "$WK" ] &&
+  has "or stop it. Ignore this line unless the roster shows that worker still working." && got="${got}l"
+has "advisor verdict i1" || got="${got}i"
+prompt "status again?"
+has "likely stalled" || got="${got}q"
+wrow aK "<task-notification>verdict</task-notification>" user
+prompt "and now?"
+{ ! has "likely stalled" && [ ! -f "$WK" ]; } && got="${got}w"
+fx aJ toolu_J feature-crew:feature-builder-deep wj 1 "claude-opus-5-5"
+wrow aJ "WAITING-ADVISOR j1"
+age_file aJ 180
+prompt "status?"
+has "[feature-crew] worker wj has waited 180 min for advisor verdict j1: likely stalled." && got="${got}o"
+prompt "status?"
+! has "likely stalled" && python3 -c 'import json,sys; assert json.load(open(sys.argv[1])).get("dropped")' "$WJ" 2>/dev/null && got="${got}t"
+prompt "status?"
+has "likely stalled" || got="${got}x"
+wrow aJ "<task-notification>verdict</task-notification>" user
+if [ "$got" = fnliqwotx ]; then
+  ok "stall scan: a worker transcript ending in WAITING-ADVISOR is a wait (no notification needed): link to its advisor at once, warning after 30 min, none for non-workers, none once it woke, a 3-hour wait warns once then stays dropped"
+else
+  no "stall scan: a worker transcript ending in WAITING-ADVISOR is a wait (no notification needed): link to its advisor at once, warning after 30 min, none for non-workers, none once it woke, a 3-hour wait warns once then stays dropped" "got $got (want fnliqwotx) | $OUT"
+fi
+# A row whose text comes in two blocks (a preamble block, then the WAITING
+# line) is a wait too: blocks join as lines.
+if python3 -B - "$PLUGIN" "$TMP/two-blocks.jsonl" <<'PY2'
+import importlib.util, json, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("mc", sys.argv[1] + "/bin/model-check.py")
+mc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mc)
+row = {"type": "assistant", "message": {"role": "assistant", "content": [
+    {"type": "text", "text": "I need the verdict first."}, {"type": "text", "text": "WAITING-ADVISOR m1"}]}}
+open(sys.argv[2], "w").write(json.dumps(row) + "\n")
+assert mc._final_wait(sys.argv[2]) == ("m1", None), mc._final_wait(sys.argv[2])
+PY2
+then
+  ok "stall scan: a WAITING line in its own text block after a preamble block is a wait"
+else
+  no "stall scan: a WAITING line in its own text block after a preamble block is a wait"
+fi
+got=""
+# A sentence before the WAITING line still makes a wait, as on the
+# notification path.
+wrow aK "I need the verdict before the review step.
+WAITING-ADVISOR p1"
+age_file aK 31
+prompt "status?"
+{ has "worker wk has waited 31 min for advisor verdict p1" || has "worker wk has waited 32 min for advisor verdict p1"; } && got="${got}P"
+wrow aK "<task-notification>verdict</task-notification>" user
+# A later wait on the same advisor id (resumed advisor) after a 2-hour drop
+# is a new wait, not the dropped one.
+wrow aJ "WAITING-ADVISOR j1"
+age_file aJ 31
+prompt "status?"
+{ has "worker wj has waited 31 min for advisor verdict j1" || has "worker wj has waited 32 min for advisor verdict j1"; } && got="${got}R"
+wrow aJ "<task-notification>verdict</task-notification>" user
+# A recorded wait whose worker has since woken links nothing.
+notify_r aK toolu_K "WAITING-ADVISOR s1"
+wage "$WK" ts 2
+wrow aK "<task-notification>verdict</task-notification>" user
+printf '%s\n' '{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "MODEL: Fable"}]}}' >"$SUB/agent-s1.jsonl"
+printf '%s' '{"agentType": "fable-advisor:advisor"}' >"$SUB/agent-s1.meta.json"
+notify_r s1 toolu_s1 "VERDICT: Proceed."
+has "is the advisor that worker" || got="${got}S"
+handback aK  # leave no waiting worker behind
+if [ "$got" = PRS ]; then
+  ok "stall scan: a preamble before the WAITING line counts, a new wait on the same advisor id after a drop warns again, a woken worker's old wait links nothing"
+else
+  no "stall scan: a preamble before the WAITING line counts, a new wait on the same advisor id after a drop warns again, a woken worker's old wait links nothing" "got $got (want PRS) | $OUT"
 fi
 
 # A notification and a hand-back for the same finished run add one ledger row.
@@ -1513,6 +1909,47 @@ if case "$o2" in *"[feature-crew] Keep-alive is off (unattended session): never 
   ok "session-start: CLAUDE_CODE_SESSION_ATTENDED=0 prints the off line, under 8,000 bytes ($b2); 1 does not"
 else
   no "session-start: CLAUDE_CODE_SESSION_ATTENDED=0 prints the off line, under 8,000 bytes; 1 does not" "bytes $b2"
+fi
+
+# 0.10.0: a Code Mode session refuses background Bash, so the keep-alive
+# sleep cannot run there. Truthy is 1/true/yes/on in any case.
+CM_OFF="[feature-crew] Keep-alive is off (Code Mode session: background Bash is unavailable): never arm it."
+CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 run_hook resume "$LONG"
+b1="$(bytes)"
+bad=""
+has "$CM_OFF" || bad="$bad 1"
+for v in TRUE Yes on ON; do
+  CLAUDE_CODE_EXPERIMENTAL_CODE_MODE="$v" run_hook startup "$REPO"
+  has "$CM_OFF" || bad="$bad $v"
+done
+for v in 0 false off no ""; do
+  CLAUDE_CODE_EXPERIMENTAL_CODE_MODE="$v" run_hook startup "$REPO"
+  has "Keep-alive is off" && bad="$bad [$v]"
+done
+run_hook startup "$REPO"
+has "Keep-alive is off" && bad="$bad [unset]"
+if [ -z "$bad" ] && [ "$b1" -lt 8000 ]; then
+  ok "session-start: CLAUDE_CODE_EXPERIMENTAL_CODE_MODE 1/true/yes/on prints the Code Mode off line, under 8,000 bytes ($b1); unset, 0, false, off, no or empty does not"
+else
+  no "session-start: CLAUDE_CODE_EXPERIMENTAL_CODE_MODE 1/true/yes/on prints the Code Mode off line, under 8,000 bytes; unset, 0, false, off, no or empty does not" "bytes $b1;$bad"
+fi
+
+# Worst case with 500 bytes to spare under 8,000 for a plugin path of up to
+# 200 characters: resume with a full branch list, the Code Mode line (the
+# longest keep-alive line) and a 200-character plugin path, printed twice.
+LROOT="$TMP/$(printf 'p%.0s' $(seq 1 $((199 - ${#TMP}))))"
+ln -s "$PLUGIN" "$LROOT"
+OUT="$(cd "$LONG" && printf '{"source":"resume","cwd":"%s"}' "$LONG" |
+  CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 CLAUDE_PLUGIN_ROOT="$LROOT" bash "$LROOT/bin/session-start.sh" 2>&1)"
+# The fixture's branch lines rarely fill the budget: judge the ceiling, with
+# the printed branch lines swapped for the whole cap read from the hook.
+CAP="$(grep -o 'total" -gt [0-9]*' "$HOOK" | grep -o '[0-9]*$')"
+ceil=$(($(bytes) - $(printf '%s\n' "$OUT" | grep '^- crew/' | wc -c) + ${CAP:-99999}))
+if [ "${#LROOT}" -eq 200 ] && has "$CM_OFF" && has "more not shown" && has "$LROOT/policy/orchestrator.md" &&
+  [ "$ceil" -le 7500 ]; then
+  ok "session-start worst case with a 200-character plugin path leaves 500 bytes under 8,000 (ceiling $ceil, measured $(bytes))"
+else
+  no "session-start worst case with a 200-character plugin path leaves 500 bytes under 8,000" "ceiling $ceil, bytes $(bytes), cap $CAP, path ${#LROOT}"
 fi
 
 for f in orchestrator.md orchestrator-core.md; do

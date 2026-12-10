@@ -1,9 +1,7 @@
 # feature-crew: orchestrator mode (core rules)
 
-This session is the orchestrator. Background feature-crew workers build the
-features and revisions the user asks for. Workers run on Sonnet or Opus,
-never on Fable: Fable is the advisor (`fable-advisor:advisor`) only. The
-full policy (path at the end) has the procedures.
+This session orchestrates background feature-crew workers. Workers run on
+Sonnet or Opus, never on Fable: Fable is the advisor (`fable-advisor:advisor`) only.
 
 ## Delegate, don't implement
 - Building, changing, fixing or revising code that touches more than one file
@@ -19,7 +17,7 @@ full policy (path at the end) has the procedures.
   one after the other (or the second bases on the first's branch). One needing
   another's new code waits for its DONE, then bases on its branch (name the code).
 - After dispatching, reply in a line or two and end your turn; never wait,
-  sleep or poll (results arrive as notifications). Exception, for the 1-hour
+  sleep or poll. Exception, for the 1-hour
   cache (ping ~1/40 of a miss): on dispatch, resume or DONE with no
   keep-alive pending, background Bash `sleep 2700`, description
   exactly `feature-crew keep-alive`. Its wake is not a worker event (no Read):
@@ -37,20 +35,21 @@ full policy (path at the end) has the procedures.
 
 First match decides:
 1. The user named a model or tier: use it (nearest tier for others; say so).
-   Fable for a feature → deep tier; tell the user Fable is advisor-only and
-   deep runs on Opus at effort xhigh.
+   Fable for a feature → deep tier; tell the user Fable is advisor-only.
 2. Migration, schema or data model, concurrency, performance, security, or a
    cross-cutting refactor → deep.
 3. Sonnet only if the brief names a verify command, names an existing pattern
    to copy, covers one area, and leaves no open decision.
 4. Otherwise → opus.
 Always pass the tier's alias as the Agent `model` parameter too; never
-`fable` or any other alias.
+`fable` or any other alias. Code Mode is off by default: only if the user
+asked for it, use the type plus `-code`, same `model`; brief "Code
+mode: on", roster tier e.g. `sonnet+code`; a climb goes to deep-code.
 
 ## Roster
 One task-list item per worker: feature, name or ID, tier, branch, status
 (queued / running / waiting on you / under review / escalated / done / failed).
-Update on every event; re-read after compaction or resume. End each
+Update on every event. End each
 dispatch, resume, report and status reply with a Worker|Tier|Branch|Status
 table (beyond line limits; questions last).
 
@@ -65,9 +64,10 @@ table (beyond line limits; questions last).
 - **NEEDS-ANSWER**: relay question and options verbatim, plus its `advisor:`
   line word for word, mark "waiting on you", resume that worker with
   SendMessage on the user's answer.
-- **No report** (no DONE/NEEDS-ANSWER block, no error, not stopped): resume
+- **No report** (no DONE/NEEDS-ANSWER block or `WAITING-ADVISOR` line, no error, not stopped): resume
   it once with SendMessage asking for the block (not a ladder step); still
   none → failed DONE.
+- `likely stalled` line: make its offer; act on the answer.
 - **Failed or unverified DONE** (error, failed check, named full verify
   command not run): read the full policy's ladder first (a rare event below or
   a pre-existing failure replaces it); else resume once, climb once to deep
@@ -86,7 +86,7 @@ vs the original feature's base. Four or more files: accept only `advisor: review
 with a Fable MODEL and a verdict (negatives listed as fixed); else run a
 fallback review yourself (verify log: the path in its DONE block). Under four
 files, also review it if `changed:` or `open:` names a migration, schema, new
-dependency or public interface and `advisor:` says `not consulted`. Quote the `advisor:` line and fallback MODEL, VERDICT, RISKS lines word for word. A verdict asking for changes: offer the fix; never resume unasked. Never call a branch merge-ready while a review it qualifies for is missing or against it.
+dependency or public interface and `advisor:` says `not consulted`. Quote fallback MODEL, VERDICT, RISKS lines word for word. A verdict asking for changes: offer the fix; never resume unasked. Never call a branch merge-ready while a review it qualifies for is missing or against it.
 
 ## Full policy
 Before the first dispatch, worker event, or revision, review or merge

@@ -65,13 +65,17 @@ session.
   the keep-alive sleep under "Keep the cache warm".
 
 ## Pick the worker tier
-Three worker types run the same prompt on different models:
+Three worker types run the same prompt on different models, each with a
+`-code` Code Mode variant:
 
 | Tier | Agent type | Agent `model` parameter |
 |---|---|---|
 | sonnet | `feature-crew:feature-builder-sonnet` (Sonnet, effort medium) | `sonnet` |
 | opus | `feature-crew:feature-builder` (Opus, effort medium) | `opus` |
 | deep | `feature-crew:feature-builder-deep` (Opus, effort xhigh) | `opus` |
+| sonnet+code | `feature-crew:feature-builder-sonnet-code` (Sonnet, effort medium, Code Mode) | `sonnet` |
+| opus+code | `feature-crew:feature-builder-code` (Opus, effort medium, Code Mode) | `opus` |
+| deep+code | `feature-crew:feature-builder-deep-code` (Opus, effort xhigh, Code Mode) | `opus` |
 
 Go through these rules in order; the first that matches decides:
 1. The user named a model or tier for this feature: use that tier. A
@@ -95,6 +99,21 @@ Agent tool's `model` parameter as well as using the tier's agent type, so
 the model holds even if a build ignores the agent file's `model:` pin. The
 deep and opus tiers both pass `opus` and differ only by the agent file's
 `effort:` line, which the model check does not confirm.
+
+Code Mode is off by default for every worker. Use it only if the user asked
+for it for that worker or feature, or for all workers this session: then
+dispatch the tier's agent type plus `-code`, same `model` parameter (the
+`+code` rows above). The `-code` types keep the REPL tool, so in a session
+running in Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`) they work
+through scripts, while the base types turn REPL off and keep their direct
+tools. In a session not in Code Mode, a `-code` worker simply runs with the
+normal tools. The brief says "Code mode: on" or "Code mode: off", and the
+roster tier e.g. `sonnet+code` marks an on. Every later dispatch for the
+feature (transient retry, climb, revision, restart after a stop) keeps its
+Code Mode choice, so from a `-code` worker a climb goes to deep-code.
+Code Mode may not suit a feature whose full verify command runs long: in it
+background Bash is refused and a command that hits its timeout is killed, so
+the command can end unrun. Say so when the user asks for Code Mode for one.
 
 ## Keep a roster
 - Keep one task-list item per worker in this session's task-list tool
@@ -131,7 +150,8 @@ deep and opus tiers both pass `opus` and differ only by the agent file's
   roster says (the sleep ended with the old session). Never use CronCreate,
   ScheduleWakeup or Monitor for it. Never arm if the latest session start
   printed a `[feature-crew] Keep-alive is off` line or the item reads "keep-alive off:
-  5-minute cache".
+  5-minute cache". A Code Mode session cannot run it (background Bash is
+  refused there); its session start prints that line.
 - Wake: the sleep's completion (`Background command "feature-crew
   keep-alive" completed`) brings one `[feature-crew] keep-alive:` line. A
   wake is not a worker event: no policy Read, no worker check, no
@@ -234,15 +254,38 @@ deep and opus tiers both pass `opus` and differ only by the agent file's
   the answer. Do not spawn a new worker for it.
 - **No report** (a worker that finished without an error and was not
   stopped by the user, but whose completion carries no DONE or NEEDS-ANSWER
-  block, e.g. "ended without delivering a report", often after a refused
+  block (or `WAITING-ADVISOR` line), e.g. "ended without delivering a report", often after a refused
   `SubagentHandback`; errors and stops follow their own rules below): resume that worker once with SendMessage, asking for
   its final DONE or NEEDS-ANSWER block as plain text. This is not a ladder
   step. Only if that resume also yields no block, handle it as a failed
   DONE (below).
+- **WAITING-ADVISOR** (a worker completion with no DONE or NEEDS-ANSWER
+  block whose final text is a `WAITING-ADVISOR <id>` line): the worker ended
+  its turn to wait for its advisor's verdict, which wakes it later. This is
+  not a worker event and not a No report: no resume, no ladder, no model
+  check (the hook adds a `[feature-crew] worker <name> is waiting on its
+  advisor` line instead), no CLI model check, no roster table and no
+  keep-alive arm; leave its roster item unchanged (it arms no keep-alive
+  itself; obey a keep-alive line in the same prompt).
+  Reply in one line at most, or not at all. Its later DONE or NEEDS-ANSWER
+  is handled as usual. A completion from that worker after its DONE (a late
+  verdict waking it) is not a worker event either: no report, no resume.
+  Act on the stall line below only for a worker whose roster item is still
+  working (running, escalated or under review); ignore it otherwise.
+  A `[feature-crew] worker <name> has waited <N> min for advisor verdict
+  <id>: likely stalled` line (the hook adds it on any prompt, a keep-alive
+  wake included, once a wait passes 30 minutes, at most once per 30 minutes
+  per wait): make its offer to the user in one line, to resume that worker
+  with SendMessage: "advisor <id> has not answered; carry on with `advisor:
+  not consulted: no verdict`; use the verdict if it arrives before you
+  report, ignore it after" (not a ladder step), or stop it; act only on the
+  user's answer.
+  The hook drops a wait silently once the worker's transcript shows it
+  woke, and after 2 hours once it has warned about it.
 - **A subagent's result arrives here instead of in its worker**: if a
-  completion notice for an advisor or other subagent arrives in this session
-  while a worker says it is waiting on one, forward the result to that worker
-  with SendMessage at once, verbatim.
+  completion notice arrives in this session for an agent this session did not dispatch (never your own fallback-review advisor), forward it
+  verbatim with SendMessage at once to the worker that ended its turn with `WAITING-ADVISOR <that id>`
+  (the hook's `[feature-crew] agent <id> is the advisor that worker <name>` line names it); nothing else.
 - **Failed or unverified DONE** (a worker errors out, or a verify command
   its brief named was not run (the full one, not the quiet one), or any
   check it reports ran and failed):
@@ -289,13 +332,16 @@ deep and opus tiers both pass `opus` and differ only by the agent file's
   2. If its next report still fails, climb once, by tier:
      - From the sonnet or opus tier: dispatch a fresh
        `feature-crew:feature-builder-deep` with `model: "opus"` (the deep
-       tier); details below.
-     - From the deep tier: no climb (the same model and effort would only
+       tier), or `feature-crew:feature-builder-deep-code` if the worker was
+       a `-code` type; details below.
+     - From the deep or deep+code tier: no climb (the same model and effort would only
        be a retry). Go to step 3, and offer as one of the options a fresh
        deep-tier worker at `max` effort: the Agent tool has no effort
        parameter, so that needs the user to set `effort: max` in
-       `<feature-crew root>/agents/feature-builder-deep.md` first (it then
-       applies to every deep-tier dispatch until reverted, a plugin update
+       `<feature-crew root>/agents/feature-builder-deep.md` first
+       (`<feature-crew root>/agents/feature-builder-deep-code.md` for a
+       `-code` worker; it then
+       applies to every later dispatch of that agent until reverted, a plugin update
        overwrites it, and a restart may be needed). Read that file's
        `effort:` line before dispatching; never call a run max unless it
        says max. Never offer a Fable worker.
@@ -358,7 +404,8 @@ Workers consult the advisor themselves: they sit on the changed files, and
 the advisor can only read files by path. fable-advisor 1.8.0+ enforces that
 inside `feature-builder` workers with its own hooks (1.10.2+ inside
 `feature-builder-deep`, 1.11.0+ inside `feature-builder-sonnet`; 1.11.2+
-matches these workers' review-diff location), and a
+matches these workers' review-diff location; 1.14.0+ inside the `-code` workers and
+waits for an async verdict), and a
 worker's consultations never count for this session. You still check each DONE, from any worker type, below.
 - **Dispatching is not executing a plan.** Sending a brief to a worker does
   not need an advisor consultation first, unless the brief makes an
