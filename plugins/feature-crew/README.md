@@ -438,12 +438,19 @@ folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=off` t
   session's subagent transcripts (`<session>/subagents/agent-<id>.jsonl`)
   and, for feature-crew workers (type from the `.meta.json`, else the row's
   `attributionAgent`) whose file is at least 30 minutes old, reads the last
-  64 KB: a final user or assistant row that is an assistant row with only
-  `WAITING-ADVISOR <id>` is a wait, aged by the file's mtime (any later
-  user or assistant row means it is no longer waiting). At most the 40
-  newest such files are read per prompt. Both sources feed the same
-  per-worker record, so the warning rules above hold for either, and a
-  wait dropped at 2 hours stays dropped. The same scan, at any age, links a
+  64 KB: a final user or assistant row that is a text-only assistant row
+  with a `WAITING-ADVISOR <id>` line and no DONE or NEEDS-ANSWER block (the
+  notification path's rule) is a wait, aged by the file's mtime (any later
+  user or assistant row means it is no longer waiting). Each prompt looks
+  at the 40 newest subagent transcripts that are at least 30 minutes old
+  (advisors' included, so 40 newer idle subagents could hide an older
+  wait), reading the `.meta.json` and, for a worker, the tail. Both sources
+  feed the same per-worker record, so the warning rules above hold for
+  either; a wait dropped at 2 hours stays dropped unless a later
+  `WAITING-ADVISOR` row starts a new one. A worker you stopped while it
+  waited, or one from before a resume, can still get the line (at most
+  four times); the main session ignores it for a worker the roster shows
+  stopped or gone. The same scan, at any age, links a
   completion that arrives here for the advisor a worker waits on to that
   worker: the hook adds `[feature-crew] agent <id> is the advisor that
   worker <name> (agent <id>) waits on`, so the main session can forward

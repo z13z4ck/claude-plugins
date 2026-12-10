@@ -1367,11 +1367,41 @@ prompt "status?"
 ! has "likely stalled" && python3 -c 'import json,sys; assert json.load(open(sys.argv[1])).get("dropped")' "$WJ" 2>/dev/null && got="${got}t"
 prompt "status?"
 has "likely stalled" || got="${got}x"
-wrow aJ "<task-notification>verdict</task-notification>" user  # leave no waiting worker behind
+wrow aJ "<task-notification>verdict</task-notification>" user
 if [ "$got" = fnliqwotx ]; then
   ok "stall scan: a worker transcript ending in WAITING-ADVISOR is a wait (no notification needed): link to its advisor at once, warning after 30 min, none for non-workers, none once it woke, a 3-hour wait warns once then stays dropped"
 else
   no "stall scan: a worker transcript ending in WAITING-ADVISOR is a wait (no notification needed): link to its advisor at once, warning after 30 min, none for non-workers, none once it woke, a 3-hour wait warns once then stays dropped" "got $got (want fnliqwotx) | $OUT"
+fi
+got=""
+# A sentence before the WAITING line still makes a wait, as on the
+# notification path.
+wrow aK "I need the verdict before the review step.
+WAITING-ADVISOR p1"
+age_file aK 31
+prompt "status?"
+{ has "worker wk has waited 31 min for advisor verdict p1" || has "worker wk has waited 32 min for advisor verdict p1"; } && got="${got}P"
+wrow aK "<task-notification>verdict</task-notification>" user
+# A later wait on the same advisor id (resumed advisor) after a 2-hour drop
+# is a new wait, not the dropped one.
+wrow aJ "WAITING-ADVISOR j1"
+age_file aJ 31
+prompt "status?"
+{ has "worker wj has waited 31 min for advisor verdict j1" || has "worker wj has waited 32 min for advisor verdict j1"; } && got="${got}R"
+wrow aJ "<task-notification>verdict</task-notification>" user
+# A recorded wait whose worker has since woken links nothing.
+notify_r aK toolu_K "WAITING-ADVISOR s1"
+wage "$WK" ts 2
+wrow aK "<task-notification>verdict</task-notification>" user
+printf '%s\n' '{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "MODEL: Fable"}]}}' >"$SUB/agent-s1.jsonl"
+printf '%s' '{"agentType": "fable-advisor:advisor"}' >"$SUB/agent-s1.meta.json"
+notify_r s1 toolu_s1 "VERDICT: Proceed."
+has "is the advisor that worker" || got="${got}S"
+handback aK  # leave no waiting worker behind
+if [ "$got" = PRS ]; then
+  ok "stall scan: a preamble before the WAITING line counts, a new wait on the same advisor id after a drop warns again, a woken worker's old wait links nothing"
+else
+  no "stall scan: a preamble before the WAITING line counts, a new wait on the same advisor id after a drop warns again, a woken worker's old wait links nothing" "got $got (want PRS) | $OUT"
 fi
 
 # A notification and a hand-back for the same finished run add one ledger row.

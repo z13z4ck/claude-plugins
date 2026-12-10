@@ -390,7 +390,6 @@ STALL_LINE = ("[feature-crew] worker %s has waited %d min for advisor verdict %s
 FORWARD_LINE = ("[feature-crew] agent %s is the advisor that worker %s (agent %s) waits on (WAITING-ADVISOR %s): "
                 "forward this completion to that worker with SendMessage at once, verbatim; it is not a worker "
                 "event.")
-_RE_WAIT_ONLY = re.compile(r"`*\s*WAITING-ADVISOR\s+([^\s`]+)\s*`*")
 
 
 def _wait_path(session_id, agent_id=None):
@@ -444,8 +443,9 @@ def _active_since(transcript, ts):
 
 def _final_wait(transcript):
     """(advisor id, attributionAgent) when the transcript's last user or
-    assistant row is an assistant row that is only `WAITING-ADVISOR <id>`,
-    else None. Only the tail is read; bookkeeping rows are skipped."""
+    assistant row is a text-only assistant row with a `WAITING-ADVISOR <id>`
+    line and no report (the notification path's rule), else None. Only the
+    tail is read; bookkeeping rows are skipped."""
     try:
         with open(transcript, "rb") as f:
             f.seek(0, 2)
@@ -466,8 +466,8 @@ def _final_wait(transcript):
             return None
         if any(not isinstance(b, dict) or b.get("type") != "text" for b in content):
             return None
-        m = _RE_WAIT_ONLY.fullmatch("".join(str(b.get("text", "")) for b in content).strip())
-        return (m.group(1), row.get("attributionAgent")) if m else None
+        advisor = _waiting("".join(str(b.get("text", "")) for b in content))
+        return (advisor, row.get("attributionAgent")) if advisor else None
     return None
 
 
@@ -518,7 +518,8 @@ def forwards(parent_transcript, session_id, refs, now=None):
     waits = {}
     for path in glob.glob(_wait_path(session_id)):
         st = _load(path)
-        if st and not st.get("dropped") and st.get("advisor"):
+        if (st and not st.get("dropped") and st.get("advisor")
+                and not _active_since(st.get("transcript"), st.get("ts"))):  # a woken worker waits no more
             waits[st["advisor"]] = (st.get("agent_id"), st.get("name"))
     if any(i not in waits for i in ids):
         for aid, (advisor, _, _) in scan_waits(parent_transcript, 0, now).items():
@@ -541,8 +542,10 @@ def stalls(session_id, parent_transcript=None, now=None):
         for aid, (advisor, mtime, path) in scan_waits(parent_transcript, STALL_SECONDS, now).items():
             wpath = _wait_path(session_id, aid)
             old = _load(wpath)
-            if old and old.get("advisor") == advisor:
-                continue  # known already: from a notification, an earlier scan, or dropped
+            old_ts = (old or {}).get("ts")
+            if (old and old.get("advisor") == advisor and isinstance(old_ts, (int, float))
+                    and mtime <= old_ts + ACTIVE_SLACK_SECONDS):
+                continue  # the same wait: from a notification, an earlier scan, or dropped
             _ka_save(wpath, {"agent_id": aid, "advisor": advisor, "ts": mtime, "warned": None,
                              "name": _who_name(parent_transcript, aid), "transcript": path})
     for path in sorted(glob.glob(_wait_path(session_id))):
