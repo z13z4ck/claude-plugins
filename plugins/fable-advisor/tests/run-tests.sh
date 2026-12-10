@@ -1753,6 +1753,74 @@ in_worker t_edit e.py
 worker_hook subagent-stop asn1 "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE"'
 [ -z "$HOOK_OUT" ] && ok "a task-notification turn does not re-arm the worker's once-per-prompt hold" || no "hold re-fired after a notification turn" "$HOOK_OUT"
 
+# Review round 3: the wait hold also binds under stop_hook_active, and
+# WAITING-ADVISOR passes only as a bare wait with something left to wake it.
+t_wait_denied() { printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","is_error":true,"content":"PreToolUse:ExitPlanMode hook denied: [fable-advisor] The advisor'"'"'s verdict has not arrived yet (pending agentId: x)."}]}}\n' "$1" >>"$T"; }
+new_worker acx asx1
+in_worker t_prompt "Build it"
+worker_hook post-tool asx1 "$WK" "$(adv_async aX5)"; in_worker t_consult_as aX5
+worker_hook subagent-stop asx1 "$WK" '"stop_hook_active":true,"last_assistant_message":"DONE\nbranch: crew/x"'
+[ "$(jget "$HOOK_OUT" decision)" = "block" ] && contains "$(jget "$HOOK_OUT" reason)" "verdict has not arrived" \
+  && ok "R3 a DONE right after a hold (stop_hook_active) is still held while the verdict is out" || no "DONE under stop_hook_active passed before the verdict" "$HOOK_OUT"
+worker_hook subagent-stop asx1 "$WK" "\"stop_hook_active\":false,\"last_assistant_message\":$(json_str "DONE
+branch: crew/x
+WAITING-ADVISOR aX5")"
+[ "$(jget "$HOOK_OUT" decision)" = "block" ] && ok "R3 a DONE block ending in WAITING-ADVISOR is a report, held while pending" || no "DONE with a trailing marker passed" "$HOOK_OUT"
+worker_hook subagent-stop asx1 "$WK" "\"stop_hook_active\":false,\"last_assistant_message\":$(json_str "Review launched; waiting for its verdict.
+WAITING-ADVISOR aX5")"
+[ -z "$HOOK_OUT" ] && ok "R3 a multi-line wait message ending in WAITING-ADVISOR passes (stop_hook_active false)" || no "multi-line wait held" "$HOOK_OUT"
+worker_hook subagent-stop asx1 "$WK" "\"stop_hook_active\":false,\"last_assistant_message\":$(json_str '```
+WAITING-ADVISOR aX5
+```')"
+[ -z "$HOOK_OUT" ] && ok "R3 a fenced WAITING-ADVISOR line passes" || no "fenced marker held" "$HOOK_OUT"
+adv_done aX5
+worker_hook subagent-stop asx1 "$WK" '"stop_hook_active":false,"last_assistant_message":"WAITING-ADVISOR aX5"'
+[ -z "$HOOK_OUT" ] && ok "R3 WAITING-ADVISOR after the verdict landed passes (its notification may still be queued)" || no "wait for a finished consult held" "$HOOK_OUT"
+new_worker acy asy1
+in_worker t_prompt "Build it"
+worker_hook subagent-stop asy1 "$WK" '"stop_hook_active":false,"last_assistant_message":"WAITING-ADVISOR aNone"'
+[ "$(jget "$HOOK_OUT" decision)" = "block" ] && contains "$(jget "$HOOK_OUT" reason)" "no notification will wake you" \
+  && ok "R3 WAITING-ADVISOR with nothing pending is held: nothing would wake the worker" || no "parked worker with nothing pending" "$HOOK_OUT"
+worker_hook subagent-stop asy1 "$WK" '"stop_hook_active":true,"last_assistant_message":"WAITING-ADVISOR aNone"'
+[ -z "$HOOK_OUT" ] && ok "R3 ... once (stop_hook_active passes)" || no "nothing-pending hold looped" "$HOOK_OUT"
+worker_hook post-tool asy1 "$WK" "$(adv_async aY1)"; in_worker t_consult_as aY1
+worker_hook post-tool asy1 "$WK" '"tool_name":"TaskStop","tool_input":{"task_id":"aY1"}'
+worker_hook subagent-stop asy1 "$WK" '"stop_hook_active":false,"last_assistant_message":"WAITING-ADVISOR aY1"'
+[ "$(jget "$HOOK_OUT" decision)" = "block" ] && ok "R3 WAITING-ADVISOR for a cancelled consult is held too" || no "wait on a cancelled consult passed" "$HOOK_OUT"
+new_worker acz asz1
+in_worker t_prompt "Build it"
+for f in a.py b.py c.py d.py; do in_worker t_edit "$f"; done
+worker_hook subagent-stop asz1 "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE"'
+contains "$(jget "$HOOK_OUT" reason)" "$ASYNC_TEXT" && ok "R3 the 4-file hold carries the wait rule for the review it asks for" || no "edit hold lacks the wait rule" "$(jget "$HOOK_OUT" reason)"
+
+new_transcript ag1
+t_prompt "plan it"; t_enter_plan
+run_hook post-tool "$(adv_async aG1)"; t_consult_as aG1
+t_exit_plan; t_wait_denied "$LAST_ID"; t_exit_plan; t_wait_denied "$LAST_ID"
+run_hook post-tool '"tool_name":"TaskStop","tool_input":{"task_id":"aG1"}'
+run_hook plan-gate '"tool_name":"ExitPlanMode","tool_use_id":"toolu_current"'
+is_plan_deny "$HOOK_OUT" && contains "$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecisionReason)" "has not been reviewed" \
+  && ok "R3 wait denials do not count toward the two-denial release" || no "wait denials used up the release" "$HOOK_OUT"
+new_transcript ah1
+t_prompt "plan it"; t_enter_plan
+run_hook post-tool "$(adv_async aH1)"; t_consult_as aH1
+run_hook post-tool '"tool_name":"TaskStop","tool_input":{"task_id":"aH1"}'
+adv_done aH1
+grep -q '"how": "cancelled"' "$FABLE_ADVISOR_HOME/state/$SID.done.aH1.json" && ok "R3 a SubagentStop after a TaskStop keeps the cancelled marker" || no "cancelled marker overwritten" "$(cat "$FABLE_ADVISOR_HOME/state/$SID.done.aH1.json")"
+new_transcript ai1
+put_pending aNoId "$SID" -60
+t_prompt "plan it"; t_enter_plan; t_consult
+run_hook post-tool '"tool_name":"TaskStop","tool_input":{"task_id":"aNoId"}'
+run_hook plan-gate '"tool_name":"ExitPlanMode"'
+grep -q "event=consult-void .*cancelled=-" "$FABLE_ADVISOR_HOME/events.log" && ok "R3 a cancelled consult with no tool_use_id is still logged as consult-void" || no "id-less void consult not logged"
+new_transcript aj1
+t_prompt "plan it"; t_enter_plan; t_consult
+run_hook post-tool '"tool_name":"Agent","tool_use_id":"toolu_fgJ","tool_input":{"subagent_type":"fable-advisor:advisor","prompt":"Critique","description":"c"}'
+run_hook post-tool "$(adv_async aJ1)"; t_consult_as aJ1
+run_hook post-tool '"tool_name":"TaskStop","tool_input":{"task_id":"aJ1"}'
+run_hook plan-gate '"tool_name":"ExitPlanMode"'
+[ -z "$HOOK_OUT" ] && ok "R3 a void latest consult does not hide an earlier real one in the episode" || no "earlier real consult lost" "$HOOK_OUT"
+
 # Pending files are session-wide; only the dispatcher's own scope waits on one.
 new_worker acs as1x
 put_pending aMainX "$SID" -60; put_pending aOtherW "$SID--as2x" -60

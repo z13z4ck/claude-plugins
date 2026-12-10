@@ -100,7 +100,7 @@ harness applies:
 | Edit watch | `PostToolUse` on `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Bash` | Counts distinct files edited since the last consultation and nudges at every multiple of the threshold (4, 8, 12 …). Since 1.10.3 an enforced worker keeps the count (its hold reads it) but gets no nudge: workers ignored it mid-build, and the nudge right after a final review set off a second full review. Bash writes count too — heredocs, `>`/`>>` redirects, `tee`, `sed -i` — because sessions in bypass-permissions mode are steered to edit through Bash, which the Edit/Write tools never see. Temp and device paths, anything inside a `.git` directory or the session repository's own git dir (asked of `git rev-parse --show-toplevel --absolute-git-dir --git-common-dir` once per hook call, so `repo.git/worktrees/<id>` and `--separate-git-dir` layouts are covered too; a git dir that contains the work tree, as in a bare clone with worktrees checked out inside it, is never excluded, and at a bare root or without git only the `.git` rule applies) — git internals, and the verify logs and review diffs feature-crew workers kept in their git dir before 0.6.2; `.gitignore` and `.github/` still count, Claude's own plan files and memory notes are ignored. A `cd` is followed: relative writes after `cd /some/dir` are resolved against it (so a scratch dir under `/tmp` drops out), and relative writes after a `cd` it cannot resolve (`cd $DIR`, `cd -`) are skipped rather than guessed into the project; a `cd` inside `( … )` ends with the subshell. Relative Bash writes are resolved against the session's directory, so a file written by `Write` and later by `sed -i` counts once — and a project that itself lives under the temp dir is not enforced, through Bash or the Edit tools. The same hook records advisor dispatches, so a consultation counts the moment it is made even before the transcript has caught up; since 1.14.0 the plan gate and the worker hold also wait for an async dispatch's verdict. |
 | Stop audit | `Stop` | If the turn that is ending edited at least the threshold of distinct files and the advisor was not consulted during that turn, **holds the turn once** with an instruction to get a verification review of the change set. It is a hold, not a lock: after the model has acted on it (or explained why it could not), the next stop goes through. Honours `stop_hook_active`, never holds the same turn twice, and never fires inside a subagent. |
 | Worker policy | `SubagentStart` | For enforced worker types only: puts a worker version of the policy into the subagent before its first prompt — a budget of two planned consultations (one on the design, only when its brief leaves a decision open, and one verification review of the final diff, written with `git diff -U25 <base>...HEAD`), mid-way consultations only after two failed fixes or an unexplained test failure, a re-review of only the fix diff (`<reviewed-commit>..HEAD`), and absolute paths for the advisor, since it reads files only. Logs every subagent start with its raw `agent_type`. |
-| Worker hold | `SubagentStop` | For enforced worker types only: if the worker edited at least the threshold of distinct files since **its own** last consultation (counted across resumes, not per prompt), **holds it once** per real prompt and asks for a verification review before it reports. Since 1.14.0 a task-notification turn (a verdict arriving) does not count as a new prompt, so the hold does not re-fire after each notification. Since 1.10.3, when the worker already sent the advisor a diff file (a verification review) and its fixes since then touch threshold+ files, the hold asks for a review of the fix diff (`<reviewed-commit>..HEAD`, in `crew-fix.diff`) instead of a second full `<base>...HEAD` review. Skipped when the worker is stopping with `NEEDS-ANSWER`, as its last message or (since 1.11.2) its last `SubagentHandback` message (the later `DONE` stop still catches it). Since 1.14.0 it also holds a worker whose `async_launched` consultation has no verdict yet, `DONE` and `NEEDS-ANSWER` alike; lets a stop whose last line is `WAITING-ADVISOR <agentId>` through as no report; does not count a cancelled or expired review as a consultation; and marks every advisor run done when the advisor's own `SubagentStop` fires. Honours `stop_hook_active`. |
+| Worker hold | `SubagentStop` | For enforced worker types only: if the worker edited at least the threshold of distinct files since **its own** last consultation (counted across resumes, not per prompt), **holds it once** per real prompt and asks for a verification review before it reports. Since 1.14.0 a task-notification turn (a verdict arriving) does not count as a new prompt, so the hold does not re-fire after each notification. Since 1.10.3, when the worker already sent the advisor a diff file (a verification review) and its fixes since then touch threshold+ files, the hold asks for a review of the fix diff (`<reviewed-commit>..HEAD`, in `crew-fix.diff`) instead of a second full `<base>...HEAD` review. Skipped when the worker is stopping with `NEEDS-ANSWER`, as its last message or (since 1.11.2) its last `SubagentHandback` message (the later `DONE` stop still catches it). Since 1.14.0 it also holds a worker whose `async_launched` consultation has no verdict yet, `DONE` and `NEEDS-ANSWER` alike; lets a bare stop whose last line is `WAITING-ADVISOR <agentId>` through as no report (held once when nothing could wake the worker); does not count a cancelled or expired review as a consultation; and marks every advisor run done when the advisor's own `SubagentStop` fires. The edit hold honours `stop_hook_active`; the wait hold does not (see [Async consultations](#async-consultations)). |
 
 Ground truth is the session transcript on disk (the same JSONL
 `/pause-resume:recover` reads), so a count cannot drift from what actually
@@ -209,8 +209,8 @@ the hooks counted the consultation at launch, so the plan gate passed and
 before its verdict, was woken by the notification, and reported DONE a
 second time.
 
-One wait rule, word for word in the session policy, the worker policy, the
-worker hold's reason and feature-crew's `-code` workers:
+One wait rule, word for word in the session policy, the worker policy, both
+worker holds' reasons and feature-crew's `-code` workers:
 
 > Agent dispatches return async_launched: the advisor's verdict arrives later
 > as a task-notification that wakes you. Do not poll or sleep for it. If you
@@ -239,26 +239,40 @@ pending agentId.
 - `PostToolUse` on `TaskStop` (newly in the matcher): a stopped advisor fires
   no `SubagentStop`, so stopping a pending one writes a `cancelled` marker and
   logs `consult-cancelled`, from whichever scope stops it: the main session
-  stopping a worker's advisor releases that worker. Stopping an advisor whose
-  verdict is already back cancels nothing.
+  stopping a worker's advisor releases that worker's hold. Stopping an advisor
+  whose verdict is already back cancels nothing, and a `SubagentStop` after a
+  `TaskStop` keeps the `cancelled` marker.
 - A pending consultation (no marker, younger than 30 minutes) holds the plan
   gate (`plan-gate-wait`; only one launched in the current planning episode)
   and the worker hold (`subagent-stop-wait`). While it is pending, retrying
-  `ExitPlanMode` never reaches the two-denial release; the wait ends with the
-  verdict, a `TaskStop` or the 30-minute expiry.
+  `ExitPlanMode` never reaches the two-denial release, and a wait denial is
+  not counted toward it later; the wait ends with the verdict, a `TaskStop`
+  or the 30-minute expiry. An advisor that died without a `SubagentStop` (a
+  restart, say) holds the gate for up to those 30 minutes; the ways out are
+  `TaskStop` while it still runs, switching out of plan mode by hand, or
+  `FABLE_ADVISOR_PLAN_GATE=0`.
 - A cancelled or expired consultation (stopped, or 30 minutes with no
   verdict) is no consultation. The plan gate and the worker's edit hold drop
-  its dispatch (`consult-void` in `events.log`): the plan counts as
-  unreviewed, and the worker's edits since its previous real consultation
-  still count.
-- A worker stop whose last line is `WAITING-ADVISOR <agentId>` is no report
-  and passes, whether it answers the wait hold or comes on its own
-  (`subagent-stop-pass reason=waiting-advisor`); the next stop is checked as
-  usual.
+  its dispatch (`consult-void` in `events.log`, logged at each gate check;
+  `-` when the dispatch id is unknown): the plan counts as unreviewed, and the
+  worker's edits since its previous real consultation still count. The edit
+  hold is a hold, not a lock: a review that is cancelled or expires after
+  that hold already fired for the prompt does not re-arm it.
+- A worker stop whose last line is `WAITING-ADVISOR <agentId>`, with no
+  `DONE` or `NEEDS-ANSWER` in the message, is no report and passes
+  (`subagent-stop-pass reason=waiting-advisor`), whether it answers a hold or
+  comes on its own; the next stop is checked as usual. It is held once
+  (`subagent-stop-nowait`) when nothing could wake the worker: no
+  consultation of its scope pending and none whose verdict is back (its
+  notification may still be queued). A message that carries a report and
+  ends with the marker counts as a report.
 - The worker's edit hold fires once per real prompt. A task-notification
   turn no longer counts as a new prompt for it, so the hold cannot re-fire
-  after each verdict that arrives. Like every hold, it and the wait hold
-  honour `stop_hook_active`.
+  after each verdict that arrives. Its reason carries the wait rule, since the
+  review it asks for comes back async too. It honours `stop_hook_active`, so
+  the stop right after it is not checked for edits again. The wait hold does
+  not: a `DONE` right after any hold is still held while a verdict is
+  pending, and ending with `WAITING-ADVISOR <agentId>` always gets through.
 - The main session's stop audit is unchanged on purpose: a launched
   consultation still satisfies it, because its verdict arrives as a
   notification turn after the turn being audited has ended.
@@ -278,8 +292,9 @@ a task-notification, never through `Poll`. The feature-builder that built
 1.14.0 ran outside Code Mode. Each of its advisor calls, sent without
 `run_in_background`, came back as "Async agent launched successfully", and
 each verdict reached it as a task-notification. `WAITING-ADVISOR`, the
-cancelled and expired handling, the parallel-dispatch storage and the
-notification-turn hold are unit-tested in `tests/run-tests.sh` only.
+cancelled and expired handling, the parallel-dispatch storage, the
+notification-turn hold and the wait hold under `stop_hook_active` are
+unit-tested in `tests/run-tests.sh` only.
 
 1.14.0 also enforces feature-crew's `feature-builder-code`,
 `feature-builder-sonnet-code` and `feature-builder-deep-code` workers by

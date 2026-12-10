@@ -19,8 +19,9 @@ deletes is never re-added; FABLE_ADVISOR_CLAUDE_MD=off opts out).
                  its verdict is back (releases after two denials, never while
                  a verdict is pending; a cancelled or expired consult is none)
   pre-agent      PreToolUse Agent|Task: deny an enforced worker's background
-                 dispatch (run_in_background), whose completion notice would go
-                 to the parent session and leave the worker waiting forever
+                 dispatch (run_in_background), whose completion notice went to
+                 the parent session on an earlier build and left the worker
+                 waiting for good
   post-tool      PostToolUse Edit|Write|MultiEdit|NotebookEdit|Bash: nudge each
                  time another N distinct files were edited since the last
                  consultation; PostToolUse Agent|Task: record a consultation
@@ -123,6 +124,7 @@ ASYNC_WAIT = (
 )
 ASYNC_RULE = ASYNC_WAIT + (" Never report DONE or NEEDS-ANSWER, or act on a consultation, before its "
                            "verdict arrives.")
+WAIT_DENIAL = "The advisor's verdict has not arrived"  # opens the plan gate's wait denial
 
 # Short form of session policy rule 2, reused wherever a hook asks for the advisor's reply to be relayed.
 RELAY = "quote the advisor's MODEL, VERDICT and RISKS lines to the user word for word in a block quote (policy rule 2)"
@@ -298,13 +300,14 @@ def mark_done(sid, agent_id, how):
 
 def consult_status(sid, key, since=None):
     """Async consultations dispatched from scope `key` (the session id, or a
-    worker's sid--agent_id). Returns (waiting, void): waiting = agentIds with
-    no done marker, younger than PENDING_MAX_AGE and, when `since` is given,
-    launched after it; void = {"cancelled"|"expired": [tool_use_id, ...]} for
-    ones stopped by TaskStop or past PENDING_MAX_AGE with no verdict, which
-    count as no consultation at all."""
+    worker's sid--agent_id). Returns (waiting, void, finished): waiting =
+    agentIds with no done marker, younger than PENDING_MAX_AGE and, when
+    `since` is given, launched after it; void = {"cancelled"|"expired":
+    [tool_use_id, ...]} for ones stopped by TaskStop or past PENDING_MAX_AGE
+    with no verdict, which count as no consultation at all ("-" when the id is
+    unknown); finished = agentIds whose verdict came back."""
     now = time.time()
-    waiting, void = [], {}
+    waiting, void, finished = [], {}, []
     prefix = _state_path(_pending_key(sid, ""))[:-len(".json")]
     for path in sorted(glob.glob(glob.escape(prefix) + "*.json")):
         try:
@@ -319,11 +322,12 @@ def consult_status(sid, key, since=None):
         why = "cancelled" if done.get("how") == "cancelled" else \
             "expired" if not done and now - ts > PENDING_MAX_AGE else None
         if why:
-            if p.get("tool_use_id"):
-                void.setdefault(why, []).append(str(p["tool_use_id"]))
-        elif not done and (since is None or ts > since):
+            void.setdefault(why, []).append(str(p.get("tool_use_id") or "-"))
+        elif done:
+            finished.append(str(aid))
+        elif since is None or ts > since:
             waiting.append(str(aid))
-    return waiting, void
+    return waiting, void, finished
 
 
 def drop_void(scan, void, sid, gate):
@@ -759,6 +763,7 @@ class Scan:
         self.exit_attempts = []  # (line, tool_use_id) ExitPlanMode calls
         self._exit_ids = set()
         self.exit_done = []      # line numbers of completed ExitPlanMode results
+        self.exit_results = {}   # ExitPlanMode tool_use_id -> its result text (hook denials included)
         self._last_mode = None   # permission-mode rows are written per prompt, not per change
         self.ts_of = {}          # line -> epoch, for rows that carry a timestamp
         self.last_text = ""      # newest assistant text (sidechain scans only)
@@ -869,6 +874,8 @@ class Scan:
                         # pre-agent denied this dispatch (it asked for the
                         # background): the advisor never ran, so it is no consultation.
                         self.drop(tid)
+                    if tid in self._exit_ids:
+                        self.exit_results[tid] = _block_text(b)
                     if tid in self._exit_ids and not b.get("is_error") \
                             and "[fable-advisor]" not in _block_text(b):
                         # A hook denial also yields a tool_result for the call; only a
@@ -1550,7 +1557,7 @@ def plan_gate(inp):
     state = load_state(sid)
     # A consultation launched in this episode counts only once its verdict is
     # back, and never when it was cancelled or expired.
-    waiting, void = consult_status(sid, sid, scan.ts_at(start))
+    waiting, void, _ = consult_status(sid, sid, scan.ts_at(start))
     drop_void(scan, void, sid, "plan-gate")
     if not waiting and scan.consulted_after(start):
         log("plan-gate-pass", sid)
@@ -1560,9 +1567,11 @@ def plan_gate(inp):
         log("plan-gate-pass", sid, source="state")
         return
     prior = scan.exit_attempts_since(start, exclude_id=inp.get("tool_use_id"))
+    # A wait denial is not one of the two that release the gate: waiting costs none of them.
+    prior = [a for a in prior if WAIT_DENIAL not in scan.exit_results.get(a[1], "")]
     if waiting:
         reason = (
-            "[fable-advisor] The advisor's verdict has not arrived yet (pending agentId: %s). %s Do not "
+            "[fable-advisor] " + WAIT_DENIAL + " yet (pending agentId: %s). %s Do not "
             "call ExitPlanMode again before its verdict arrives. When it has, fold accepted findings into "
             "the plan, %s, then call ExitPlanMode again." % (", ".join(waiting), ASYNC_WAIT, RELAY)
         )
@@ -1671,10 +1680,11 @@ def advisor_effort(inp, sc):
 
 
 def pre_agent(inp):
-    """PreToolUse Agent|Task. A background subagent's completion notice is
-    routed to the top-level session, never to the worker that started it, so a
-    worker that backgrounds the advisor (or any subagent) and ends its turn
-    waiting stalls until someone stops it. Deny that call for enforced workers.
+    """PreToolUse Agent|Task. On an earlier build a background subagent's
+    completion notice was routed to the top-level session, never to the worker
+    that started it, so a worker that backgrounded the advisor (or any
+    subagent) and ended its turn waiting stalled until someone stopped it
+    (not re-checked on 2.1.341, where a plain dispatch's notice does reach it). Deny that call for enforced workers.
     This guards against a hang rather than a skipped consultation, so it applies
     in nudge mode too; only FABLE_ADVISOR_ENFORCE=off disables it."""
     if CFG.mode == "off":
@@ -1851,7 +1861,7 @@ def stop_audit(inp):
         return
     # A launched (async) consultation counts here even before its verdict is
     # back, unlike the plan gate and the worker hold: the verdict arrives as a
-    # notification turn, and a main session outside Code Mode cannot wait for it.
+    # notification turn after the turn being audited has ended.
     if scan.consulted_after(turn):
         log("stop-audit-pass", sid, files=len(files))
         return
@@ -1938,12 +1948,13 @@ def subagent_stop(inp):
         # The advisor's run ended (its agent_id is the agentId its async dispatch
         # returned). Before the other early returns: the plan gate reads this
         # marker in nudge mode and with the worker hold off too.
-        mark_done(inp.get("session_id", ""), str(inp["agent_id"]), "stopped")
-        log("consult-done", inp.get("session_id", ""), agent=inp["agent_id"])
+        sid = inp.get("session_id", "")
+        if load_state(_done_key(sid, inp["agent_id"])).get("how") != "cancelled":  # TaskStop said so first
+            mark_done(sid, str(inp["agent_id"]), "stopped")
+        log("consult-done", sid, agent=inp["agent_id"])
     if CFG.mode != "full" or not CFG.subagent_stop:
         return
-    if inp.get("stop_hook_active"):
-        return
+    active = inp.get("stop_hook_active")
     sc = Scope(inp)
     if sc.kind != "worker":
         return
@@ -1951,12 +1962,28 @@ def subagent_stop(inp):
     last = inp.get("last_assistant_message")
     if last is None:
         last = scan.last_text  # builds that leave the field out
-    if ends_waiting(last):
-        # Ending the turn to wait for a verdict is no report; the next stop is checked.
-        log("subagent-stop-pass", sc.key, reason="waiting-advisor", agent=sc.agent_id)
+    waiting, void, finished = consult_status(sc.sid, sc.key)
+    report = _RE_DONE.search(str(last or "")) or _RE_NEEDS_ANSWER.search(str(last or ""))
+    if ends_waiting(last) and not report:
+        # Ending the turn to wait for a verdict is no report; the next stop is
+        # checked. Unless nothing can wake the worker: nothing pending, and no
+        # verdict back whose notification may still be queued.
+        if waiting or finished or active:
+            log("subagent-stop-pass", sc.key, reason="waiting-advisor", agent=sc.agent_id)
+            return
+        emit({
+            "decision": "block",
+            "reason": (
+                "[fable-advisor] No advisor consultation of yours is pending (none was launched, or it was "
+                "stopped or expired), so no notification will wake you. Do not wait: dispatch the advisor "
+                "again if you still need it, or go on and report."
+            ),
+        })
+        log("subagent-stop-nowait", sc.key, agent=sc.agent_id)
         return
-    waiting, void = consult_status(sc.sid, sc.key)
     if waiting:
+        # Also right after another hold (stop_hook_active): a report must not
+        # outrun its verdict, and ending with WAITING-ADVISOR always gets through.
         emit({
             "decision": "block",
             "reason": (
@@ -1966,6 +1993,8 @@ def subagent_stop(inp):
             ),
         })
         log("subagent-stop-wait", sc.key, agent=sc.agent_id, pending=",".join(waiting))
+        return
+    if active:
         return
     drop_void(scan, void, sc.key, "subagent-stop")
     hb_msg = scan.handback[1]
@@ -2017,8 +2046,8 @@ def subagent_stop(inp):
             "there, your worktree path, the goal and acceptance criteria, and what you ran; ask it to start "
             "from the diff and read only the log's run headers and tail (or grep it for failures). Fix what it flags inside your scope and commit. Then end with your "
             "final report again (for feature-builder: the DONE block, its advisor: line now reading "
-            "\"reviewed\"). This hold fires once."
-            % (len(files), _list_files(files), what)
+            "\"reviewed\"). This hold fires once. %s"
+            % (len(files), _list_files(files), what, ASYNC_RULE)
         ),
     })
     log("subagent-stop-hold", sc.key, files=len(files), agent_type=sc.agent_type, agent=sc.agent_id,
