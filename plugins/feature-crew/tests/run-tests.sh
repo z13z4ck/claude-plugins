@@ -152,13 +152,14 @@ fi
 MANY="$TMP/many"
 mkdir -p "$MANY"
 git_quiet -C "$MANY" init
-# Subject "x" and one- or two-letter names keep 25 lines (at most 30 bytes
-# each) under the 750-byte branch budget, so the line cap is what cuts.
+# Subject "x" and one- or two-letter names keep 25 lines at most 730 bytes in
+# total (English relative dates, hence LC_ALL=C below), under the 750-byte
+# branch budget, so the line cap is what cuts.
 git_quiet -C "$MANY" commit --allow-empty -m "x"
 for b in a b c d e f g h i j k l m n o p q r s t u v w x y z aa ab ac ad; do
   git_quiet -C "$MANY" branch "crew/$b"
 done
-run_hook resume "$MANY"
+LC_ALL=C run_hook resume "$MANY"
 n="$(printf '%s\n' "$OUT" | grep -c '^- crew/')"
 if [ "$n" -eq 25 ]; then ok "branch list is capped at 25"; else no "branch list is capped at 25" "got $n"; fi
 
@@ -1721,12 +1722,12 @@ else
   no "session-start: CLAUDE_CODE_EXPERIMENTAL_CODE_MODE 1/true/yes/on prints the Code Mode off line, under 8,000 bytes; unset, 0, false, off, no or empty does not" "bytes $b1;$bad"
 fi
 
-# Worst case with 500 bytes to spare under 8,000, whatever the checkout path:
-# resume with a full branch list, the Code Mode line (the longest keep-alive
-# line) and a 200-character plugin path, which the hook prints twice.
+# Worst case with 500 bytes to spare under 8,000 for a plugin path of up to
+# 200 characters: resume with a full branch list, the Code Mode line (the
+# longest keep-alive line) and a 200-character plugin path, printed twice.
 LROOT="$TMP/$(printf 'p%.0s' $(seq 1 $((199 - ${#TMP}))))"
 ln -s "$PLUGIN" "$LROOT"
-OUT="$(cd "$LONG" && printf '{"source":"resume"}' |
+OUT="$(cd "$LONG" && printf '{"source":"resume","cwd":"%s"}' "$LONG" |
   CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 CLAUDE_PLUGIN_ROOT="$LROOT" bash "$LROOT/bin/session-start.sh" 2>&1)"
 if [ "${#LROOT}" -eq 200 ] && has "$CM_OFF" && has "more not shown" && has "$LROOT/policy/orchestrator.md" &&
   [ "$(bytes)" -le 7500 ]; then
