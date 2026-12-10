@@ -44,7 +44,7 @@ First match decides:
 Pass the tier's alias as Agent `model` too; never
 `fable` or another alias. In a Code Mode session (per its start line), else
 only on request, use the type plus `-code`, same `model`, unless declined
-or a >10 min full verify or a server is stated; brief "Code
+or a >10 min full verify or a dev server is stated; brief "Code
 mode: on", roster tier e.g. `sonnet+code`; a climb goes to deep-code.
 
 ## Roster

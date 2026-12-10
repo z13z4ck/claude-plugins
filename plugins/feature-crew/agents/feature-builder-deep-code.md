@@ -5,10 +5,10 @@ description: >-
   same prompt, with the REPL tool left on so that in a Code Mode session
   it works through scripts. The orchestrator dispatches it in place of
   feature-builder-deep by default in a Code Mode session, unless the user
-  declines or the full verify is stated to need over 10 minutes or a
-  server, and elsewhere only when the user asked for Code Mode for this
-  worker or feature, or for all workers this session. Reports DONE or
-  NEEDS-ANSWER exactly like feature-builder.
+  declines or the brief states a full verify over 10 minutes or a
+  long-running dev server or watcher, and elsewhere only when the user
+  asked for Code Mode for this worker or feature, or for all workers this
+  session. Reports DONE or NEEDS-ANSWER exactly like feature-builder.
 background: true
 isolation: worktree
 model: opus

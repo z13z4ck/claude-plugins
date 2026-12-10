@@ -451,7 +451,8 @@ for a in feature-builder-sonnet feature-builder feature-builder-deep; do
   fm_line "$PLUGIN/agents/$a.md" "disallowedTools: REPL" || bad="$bad $a"
   c="$PLUGIN/agents/$a-code.md"
   { [ -f "$c" ] && ! sed -n '2,/^---$/p' "$c" | grep -q '^disallowedTools:' &&
-    sed -n '2,/^---$/p' "$c" | tr '\n' ' ' | grep -q "Code Mode variant of $a "; } || bad="$bad $a-code"
+    sed -n '2,/^---$/p' "$c" | tr '\n' ' ' | grep -q "Code Mode variant of $a " &&
+    sed -n '2,/^---$/p' "$c" | tr '\n' ' ' | grep -q "by default in a Code Mode session.*long-running dev server or watcher"; } || bad="$bad $a-code"
 done
 if [ -z "$bad" ]; then
   ok "base tiers carry disallowedTools: REPL; their -code variants keep REPL and say they are the Code Mode variant"
@@ -516,7 +517,8 @@ fi
 for f in orchestrator.md orchestrator-core.md; do
   P2="$PLUGIN/policy/$f"
   if has_phrase "$P2" "10 min" &&
-    { [ "$f" = orchestrator.md ] || { has_phrase "$P2" "In a Code Mode session" && has_phrase "$P2" "only on request"; }; } &&
+    { [ "$f" = orchestrator.md ] || { has_phrase "$P2" "In a Code Mode session" && has_phrase "$P2" "only on request" &&
+      has_phrase "$P2" "a dev server is stated"; }; } &&
     has_phrase "$P2" "plus \`-code\`, same \`model\`" && has_phrase "$P2" "\"Code mode: on\"" &&
     has_phrase "$P2" "roster tier e.g. \`sonnet+code\`" && has_phrase "$P2" "a climb goes to deep-code" &&
     { [ "$f" = orchestrator-core.md ] || { has_phrase "$P2" "\"Code mode: off\"" &&
@@ -524,6 +526,8 @@ for f in orchestrator.md orchestrator-core.md; do
       has_phrase "$P2" "In a session running Code Mode" && has_phrase "$P2" "only if the user asked for it" &&
       has_phrase "$P2" "default applies only in a Code Mode session" &&
       has_phrase "$P2" "that choice sticks for the feature" &&
+      has_phrase "$P2" "A session-wide opt-out gets its own roster item" &&
+      has_phrase "$P2" "that request wins" &&
       has_phrase "$P2" "Never guess at a verify's length" &&
       has_phrase "$P2" "a \`-code\` worker simply runs with the normal tools" &&
       has_phrase "$P2" "keeps its Code Mode choice" &&

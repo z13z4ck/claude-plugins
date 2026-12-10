@@ -192,10 +192,12 @@ session they get the normal direct tools (Agent, Bash, Edit, Read, Write,
 - **Asking for it elsewhere.** In a session without Code Mode the base tiers
   are used; say so when you hand over the feature ("use Code Mode for this
   one") or for the session ("Code Mode for all workers") to get the `-code`
-  agent. The brief says `Code mode: on` or
+  agent.
+- **Brief and roster.** The brief says `Code mode: on` or
   `Code mode: off`, and the roster shows the tier as e.g. `sonnet+code`.
   A retry, the climb (to `feature-builder-deep-code`), a revision or a
-  restart after a stop keeps the feature's choice.
+  restart after a stop keeps the feature's choice. A session-wide opt-out
+  gets its own roster item so it survives a compaction.
 - **Only in a Code Mode session.** A `-code` worker in a session without
   Code Mode simply runs with the normal tools, like its base tier, which is
   why the default follows the session.

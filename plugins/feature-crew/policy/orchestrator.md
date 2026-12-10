@@ -113,6 +113,8 @@ Mode, a `-code` worker simply runs with the normal tools, which is why the
 default applies only in a Code Mode session.
 Opt-out: if the user declines Code Mode for a feature or for the session, use
 the base type; that choice sticks for the feature like any Code Mode choice.
+A session-wide opt-out gets its own roster item ("Code Mode: off for this
+session"), so it holds after a compaction; honour it on every dispatch.
 Code Mode may not suit a feature whose full verify command runs long: in it
 background Bash is refused and a command that hits its timeout is killed, so
 the command can end unrun. So in a Code Mode session, pick the base type up
@@ -120,7 +122,8 @@ front only when the brief or the user states that the full verify runs over
 ~10 minutes or that the feature needs a long-running dev server or watcher,
 and tell the user so in one line. Never guess at a verify's length: otherwise
 dispatch the `-code` type and let the verify timeout rule (see the failure
-ladder) catch it. If the user asks for Code Mode for such a feature, say so.
+ladder) catch it. If the user asks for Code Mode for such a feature, that request wins; say the
+risk in one line.
 The brief says "Code mode: on" or "Code mode: off", and the roster tier e.g.
 `sonnet+code` marks an on. Every later dispatch for the
 feature (transient retry, climb, revision, restart after a stop) keeps its
