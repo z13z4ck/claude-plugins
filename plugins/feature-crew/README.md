@@ -367,9 +367,12 @@ folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=off` t
   fallbacks, missing model-check lines, stopped workers and fallback
   reviews. The root line
   and any session note come before the core, so a cut would drop the core's
-  tail before the note. Every start source stays under 8,000 bytes: the branch list
-  after a resume is capped at 25 lines and 1,500 bytes, with subjects cut
-  to 72 bytes without splitting a UTF-8 character (pure bash, any locale).
+  tail before the note. Every start source stays under 8,000 bytes, with at
+  least 500 to spare even for a 200-character plugin path: the branch list
+  after a resume is capped at 25 lines and 750 bytes (from 0.10.0; 1,500
+  before), so it shows fewer long branches and ends with a line pointing to
+  `git branch --list 'crew/*'`; subjects are cut to 72 bytes without
+  splitting a UTF-8 character (pure bash, any locale).
 
 - Up to 20 subagents run at once per session by default
   (`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`).
@@ -500,6 +503,9 @@ model check; the worker agents stay available for explicit use.
   SessionStart hook turns keep-alive off in a Code Mode session
   (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` 1/true/yes/on, any case), where
   background Bash is refused. New [Requirements](#requirements) section.
+  The resume branch list is capped at 750 bytes (was 1,500), so the
+  worst-case session start keeps 500 bytes of headroom under 8,000 even
+  with a 200-character plugin path (tested).
   The core policy was trimmed (intro, the deep tier's model repeat, the
   roster re-read note, a parenthetical, a repeated quote rule) so every
   start source stays within its old byte size. Pair with fable-advisor

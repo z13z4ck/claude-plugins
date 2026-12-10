@@ -152,11 +152,11 @@ fi
 MANY="$TMP/many"
 mkdir -p "$MANY"
 git_quiet -C "$MANY" init
-git_quiet -C "$MANY" commit --allow-empty -m "init"
-i=1
-while [ "$i" -le 30 ]; do
-  git_quiet -C "$MANY" branch "crew/f$i"
-  i=$((i + 1))
+# Subject "x" and one- or two-letter names keep 25 lines (at most 30 bytes
+# each) under the 750-byte branch budget, so the line cap is what cuts.
+git_quiet -C "$MANY" commit --allow-empty -m "x"
+for b in a b c d e f g h i j k l m n o p q r s t u v w x y z aa ab ac ad; do
+  git_quiet -C "$MANY" branch "crew/$b"
 done
 run_hook resume "$MANY"
 n="$(printf '%s\n' "$OUT" | grep -c '^- crew/')"
@@ -1719,6 +1719,20 @@ if [ -z "$bad" ] && [ "$b1" -lt 8000 ]; then
   ok "session-start: CLAUDE_CODE_EXPERIMENTAL_CODE_MODE 1/true/yes/on prints the Code Mode off line, under 8,000 bytes ($b1); unset, 0, false, off, no or empty does not"
 else
   no "session-start: CLAUDE_CODE_EXPERIMENTAL_CODE_MODE 1/true/yes/on prints the Code Mode off line, under 8,000 bytes; unset, 0, false, off, no or empty does not" "bytes $b1;$bad"
+fi
+
+# Worst case with 500 bytes to spare under 8,000, whatever the checkout path:
+# resume with a full branch list, the Code Mode line (the longest keep-alive
+# line) and a 200-character plugin path, which the hook prints twice.
+LROOT="$TMP/$(printf 'p%.0s' $(seq 1 $((199 - ${#TMP}))))"
+ln -s "$PLUGIN" "$LROOT"
+OUT="$(cd "$LONG" && printf '{"source":"resume"}' |
+  CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 CLAUDE_PLUGIN_ROOT="$LROOT" bash "$LROOT/bin/session-start.sh" 2>&1)"
+if [ "${#LROOT}" -eq 200 ] && has "$CM_OFF" && has "more not shown" && has "$LROOT/policy/orchestrator.md" &&
+  [ "$(bytes)" -le 7500 ]; then
+  ok "session-start worst case with a 200-character plugin path leaves 500 bytes under 8,000 ($(bytes))"
+else
+  no "session-start worst case with a 200-character plugin path leaves 500 bytes under 8,000" "bytes $(bytes), path ${#LROOT}"
 fi
 
 for f in orchestrator.md orchestrator-core.md; do

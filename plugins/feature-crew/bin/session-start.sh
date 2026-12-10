@@ -5,7 +5,8 @@
 # saved to a file and only a 2,000-character preview reaches context. So this
 # prints the compact core policy plus the absolute path of the full one, which
 # the core tells the orchestrator to Read, and keeps every path under 8,000
-# bytes (tests/run-tests.sh asserts it).
+# bytes, with 500 to spare for a 200-character plugin path (tests/run-tests.sh
+# asserts both).
 #
 # Plain stdout from a SessionStart hook is added to the session's context, so
 # this script only prints text. What it prints depends on where and how the
@@ -100,7 +101,7 @@ utf8_cut() {
 }
 
 # crew/* branches with age and subject, plus the worktree each is checked out
-# in, if any. Capped at 25 lines and 1,500 bytes (wc -c, so multibyte
+# in, if any. Capped at 25 lines and 750 bytes (wc -c, so multibyte
 # subjects count in full), subjects over 72 bytes cut to 69 plus "...", so
 # many or long branches cannot push the output past the cap.
 crew_branches() {
@@ -117,7 +118,7 @@ crew_branches() {
       line="- $name ($when): $subject"
       [ -n "$path" ] && line="$line [worktree: $path]"
       total=$((total + $(printf '%s\n' "$line" | wc -c)))
-      if [ "$total" -gt 1500 ]; then
+      if [ "$total" -gt 750 ]; then
         printf -- "- (more not shown; run git branch --list 'crew/*')\n"
         break
       fi
