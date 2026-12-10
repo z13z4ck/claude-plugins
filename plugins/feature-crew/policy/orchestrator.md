@@ -65,13 +65,17 @@ session.
   the keep-alive sleep under "Keep the cache warm".
 
 ## Pick the worker tier
-Three worker types run the same prompt on different models:
+Three worker types run the same prompt on different models, each with a
+`-code` Code Mode variant:
 
 | Tier | Agent type | Agent `model` parameter |
 |---|---|---|
 | sonnet | `feature-crew:feature-builder-sonnet` (Sonnet, effort medium) | `sonnet` |
 | opus | `feature-crew:feature-builder` (Opus, effort medium) | `opus` |
 | deep | `feature-crew:feature-builder-deep` (Opus, effort xhigh) | `opus` |
+| sonnet+code | `feature-crew:feature-builder-sonnet-code` (Sonnet, effort medium, Code Mode) | `sonnet` |
+| opus+code | `feature-crew:feature-builder-code` (Opus, effort medium, Code Mode) | `opus` |
+| deep+code | `feature-crew:feature-builder-deep-code` (Opus, effort xhigh, Code Mode) | `opus` |
 
 Go through these rules in order; the first that matches decides:
 1. The user named a model or tier for this feature: use that tier. A
@@ -95,6 +99,18 @@ Agent tool's `model` parameter as well as using the tier's agent type, so
 the model holds even if a build ignores the agent file's `model:` pin. The
 deep and opus tiers both pass `opus` and differ only by the agent file's
 `effort:` line, which the model check does not confirm.
+
+Code Mode is off by default for every worker. Use it only if the user asked
+for it for that worker or feature, or for all workers this session: then
+dispatch the tier's agent type plus `-code`, same `model` parameter (the
+`+code` rows above). The `-code` types keep the REPL tool, so in a session
+running in Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`) they work
+through scripts, while the base types turn REPL off and keep their direct
+tools. In a session not in Code Mode, a `-code` worker simply runs with the
+normal tools. The brief says "Code mode: on" or "Code mode: off", and the
+roster tier e.g. `sonnet+code` marks an on. Every later dispatch for the
+feature (transient retry, climb, revision, restart after a stop) keeps its
+Code Mode choice, so from a `-code` worker a climb goes to deep-code.
 
 ## Keep a roster
 - Keep one task-list item per worker in this session's task-list tool
@@ -131,7 +147,8 @@ deep and opus tiers both pass `opus` and differ only by the agent file's
   roster says (the sleep ended with the old session). Never use CronCreate,
   ScheduleWakeup or Monitor for it. Never arm if the latest session start
   printed a `[feature-crew] Keep-alive is off` line or the item reads "keep-alive off:
-  5-minute cache".
+  5-minute cache". A Code Mode session cannot run it (background Bash is
+  refused there); its session start prints that line.
 - Wake: the sleep's completion (`Background command "feature-crew
   keep-alive" completed`) brings one `[feature-crew] keep-alive:` line. A
   wake is not a worker event: no policy Read, no worker check, no
@@ -289,7 +306,8 @@ deep and opus tiers both pass `opus` and differ only by the agent file's
   2. If its next report still fails, climb once, by tier:
      - From the sonnet or opus tier: dispatch a fresh
        `feature-crew:feature-builder-deep` with `model: "opus"` (the deep
-       tier); details below.
+       tier), or `feature-crew:feature-builder-deep-code` if the worker was
+       a `-code` type; details below.
      - From the deep tier: no climb (the same model and effort would only
        be a retry). Go to step 3, and offer as one of the options a fresh
        deep-tier worker at `max` effort: the Agent tool has no effort

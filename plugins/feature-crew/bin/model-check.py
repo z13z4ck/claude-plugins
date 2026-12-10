@@ -42,7 +42,7 @@ import time
 PLUGIN = "feature-crew"
 # agent type -> (tier label, model family the tier must run on). The deep
 # tier runs on Opus (at effort xhigh): workers never run on Fable, which is
-# the advisor only.
+# the advisor only. Each type's -code variant maps here too (tier_of).
 TIERS = {
     "feature-builder-sonnet": ("sonnet", "sonnet"),
     "feature-builder": ("opus", "opus"),
@@ -86,14 +86,15 @@ def subagent_root(parent_transcript):
 def tier_of(agent_type):
     """(tier label, model family) for a feature-crew worker type, else None.
     Plugin agents arrive plugin-scoped (feature-crew:feature-builder); a
-    bare name is accepted too, a name scoped to another plugin is not."""
+    bare name is accepted too, a name scoped to another plugin is not. A
+    -code (Code Mode) variant is its base tier."""
     t = str(agent_type or "")
     if ":" in t:
         scope, _, bare = t.rpartition(":")
         if scope != PLUGIN:
             return None
         t = bare
-    return TIERS.get(t)
+    return TIERS.get(t[:-5] if t.endswith("-code") else t)
 
 
 # --- the prompt -------------------------------------------------------------------

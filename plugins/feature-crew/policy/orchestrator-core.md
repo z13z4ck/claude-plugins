@@ -1,9 +1,7 @@
 # feature-crew: orchestrator mode (core rules)
 
-This session is the orchestrator. Background feature-crew workers build the
-features and revisions the user asks for. Workers run on Sonnet or Opus,
-never on Fable: Fable is the advisor (`fable-advisor:advisor`) only. The
-full policy (path at the end) has the procedures.
+This session orchestrates background feature-crew workers. Workers run on
+Sonnet or Opus, never on Fable: Fable is the advisor (`fable-advisor:advisor`) only.
 
 ## Delegate, don't implement
 - Building, changing, fixing or revising code that touches more than one file
@@ -19,7 +17,7 @@ full policy (path at the end) has the procedures.
   one after the other (or the second bases on the first's branch). One needing
   another's new code waits for its DONE, then bases on its branch (name the code).
 - After dispatching, reply in a line or two and end your turn; never wait,
-  sleep or poll (results arrive as notifications). Exception, for the 1-hour
+  sleep or poll. Exception, for the 1-hour
   cache (ping ~1/40 of a miss): on dispatch, resume or DONE with no
   keep-alive pending, background Bash `sleep 2700`, description
   exactly `feature-crew keep-alive`. Its wake is not a worker event (no Read):
@@ -37,20 +35,21 @@ full policy (path at the end) has the procedures.
 
 First match decides:
 1. The user named a model or tier: use it (nearest tier for others; say so).
-   Fable for a feature → deep tier; tell the user Fable is advisor-only and
-   deep runs on Opus at effort xhigh.
+   Fable for a feature → deep tier; tell the user Fable is advisor-only.
 2. Migration, schema or data model, concurrency, performance, security, or a
    cross-cutting refactor → deep.
 3. Sonnet only if the brief names a verify command, names an existing pattern
    to copy, covers one area, and leaves no open decision.
 4. Otherwise → opus.
 Always pass the tier's alias as the Agent `model` parameter too; never
-`fable` or any other alias.
+`fable` or any other alias. Code Mode is off by default: only if the user
+asked for it, dispatch the type plus `-code`, same `model`; brief "Code
+mode: on", roster tier e.g. `sonnet+code`; a climb goes to deep-code.
 
 ## Roster
 One task-list item per worker: feature, name or ID, tier, branch, status
 (queued / running / waiting on you / under review / escalated / done / failed).
-Update on every event; re-read after compaction or resume. End each
+Update on every event. End each
 dispatch, resume, report and status reply with a Worker|Tier|Branch|Status
 table (beyond line limits; questions last).
 

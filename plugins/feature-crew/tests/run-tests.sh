@@ -7,8 +7,9 @@
 set -u
 
 PLUGIN="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# The hooks read it; print mode (claude -p) sets 0. Tests set it per case.
-unset CLAUDE_CODE_SESSION_ATTENDED
+# The hooks read them (print mode, claude -p, sets ATTENDED=0; a Code Mode
+# session sets CODE_MODE=1). Tests set them per case.
+unset CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CODE_EXPERIMENTAL_CODE_MODE
 HOOK="$PLUGIN/bin/session-start.sh"
 PASS=0
 FAIL=0
@@ -347,12 +348,12 @@ else
   no "hooks.json registers the UserPromptSubmit model check through bash, no SubagentStop"
 fi
 
-if grep -q '"version": "0.9.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
+if grep -q '"version": "0.10.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'on Fable' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'Fable worker' "$PLUGIN/.claude-plugin/plugin.json"; then
-  ok "plugin.json is 0.9.0 and no longer says workers run on Fable"
+  ok "plugin.json is 0.10.0 and no longer says workers run on Fable"
 else
-  no "plugin.json is 0.9.0 and no longer says workers run on Fable"
+  no "plugin.json is 0.10.0 and no longer says workers run on Fable"
 fi
 
 # 0.6.0: Fable is the advisor only. No worker agent pins it, no dispatch
@@ -429,7 +430,8 @@ tier_ok() {
   [ -f "$1" ] && fm_line "$1" "name: $2" && fm_line "$1" "model: $3" && fm_line "$1" "effort: $4" &&
     fm_line "$1" "background: true" && fm_line "$1" "isolation: worktree"
 }
-for spec in "feature-builder-sonnet sonnet medium" "feature-builder opus medium" "feature-builder-deep opus xhigh"; do
+for spec in "feature-builder-sonnet sonnet medium" "feature-builder opus medium" "feature-builder-deep opus xhigh" \
+  "feature-builder-sonnet-code sonnet medium" "feature-builder-code opus medium" "feature-builder-deep-code opus xhigh"; do
   set -- $spec
   if tier_ok "$PLUGIN/agents/$1.md" "$1" "$2" "$3"; then
     ok "$1: own name, model: $2, effort: $3, background, worktree"
@@ -438,6 +440,22 @@ for spec in "feature-builder-sonnet sonnet medium" "feature-builder opus medium"
       "$(sed -n '2,/^---$/p' "$PLUGIN/agents/$1.md" 2>&1 | grep -E '^(name|model|effort):')"
   fi
 done
+
+# 0.10.0: Code Mode per worker, off by default. The three base tiers drop
+# REPL (so they keep direct tools in a Code Mode session); each -code variant
+# keeps it, has no disallowedTools line, and says it is the Code Mode variant.
+bad=""
+for a in feature-builder-sonnet feature-builder feature-builder-deep; do
+  fm_line "$PLUGIN/agents/$a.md" "disallowedTools: REPL" || bad="$bad $a"
+  c="$PLUGIN/agents/$a-code.md"
+  { [ -f "$c" ] && ! sed -n '2,/^---$/p' "$c" | grep -q '^disallowedTools:' &&
+    sed -n '2,/^---$/p' "$c" | tr '\n' ' ' | grep -q "Code Mode variant of $a "; } || bad="$bad $a-code"
+done
+if [ -z "$bad" ]; then
+  ok "base tiers carry disallowedTools: REPL; their -code variants keep REPL and say they are the Code Mode variant"
+else
+  no "base tiers carry disallowedTools: REPL; their -code variants keep REPL and say they are the Code Mode variant" "$bad"
+fi
 
 # Each agent file's model: equals its TIERS family in bin/model-check.py and
 # the alias in the policy table.
@@ -458,11 +476,16 @@ for agent, (label, family) in mc.TIERS.items():
     row = re.search(r"^\| %s \| `feature-crew:%s` .*\| `(\w+)` \|$" % (label, agent), pol, re.M)
     assert row and row.group(1) == family, (agent, row and row.group(1))
     assert "fable" not in family.lower(), agent
+  # 0.10.0: the full table's <tier>+code row passes the base tier's alias.
+  fm = open("%s/agents/%s-code.md" % (root, agent)).read().split("---")[1]
+  assert re.search(r"^model: (\S+)$", fm, re.M).group(1) == family, agent + "-code"
+  row = re.search(r"^\| %s\+code \| `feature-crew:%s-code` .*\| `(\w+)` \|$" % (label, agent), pols[0], re.M)
+  assert row and row.group(1) == family, (agent + "-code", row and row.group(1))
 PY2
 then
-  ok "agent model:, model-check TIERS and both policy alias tables agree (and none is fable)"
+  ok "agent model:, model-check TIERS and the policy alias tables agree, -code rows included (and none is fable)"
 else
-  no "agent model:, model-check TIERS and both policy alias tables agree (and none is fable)"
+  no "agent model:, model-check TIERS and the policy alias tables agree, -code rows included (and none is fable)"
 fi
 
 # The core paraphrases the tier rules; their key conditions must match.
@@ -485,6 +508,25 @@ else
     "$(diff <(tier_rows "$PLUGIN/policy/orchestrator.md") <(tier_rows "$PLUGIN/policy/orchestrator-core.md") 2>&1 | head -4)"
 fi
 
+# 0.10.0: Code Mode per worker: off by default, the -code type only on the
+# user's request, its brief line, roster label and climb.
+for f in orchestrator.md orchestrator-core.md; do
+  P2="$PLUGIN/policy/$f"
+  if has_phrase "$P2" "Code Mode is off by default" && has_phrase "$P2" "only if the user asked for it" &&
+    has_phrase "$P2" "plus \`-code\`, same \`model\`" && has_phrase "$P2" "\"Code mode: on\"" &&
+    has_phrase "$P2" "roster tier e.g. \`sonnet+code\`" && has_phrase "$P2" "a climb goes to deep-code" &&
+    { [ "$f" = orchestrator-core.md ] || { has_phrase "$P2" "\"Code mode: off\"" &&
+      has_phrase "$P2" "or for all workers this session" &&
+      has_phrase "$P2" "a \`-code\` worker simply runs with the normal tools" &&
+      has_phrase "$P2" "keeps its Code Mode choice" &&
+      has_phrase "$P2" "(the deep tier), or \`feature-crew:feature-builder-deep-code\` if the worker was a \`-code\` type" &&
+      has_phrase "$P2" "A Code Mode session cannot run it"; }; }; then
+    ok "$f: Code Mode per worker, off by default, -code type on request, brief line, roster label, climb"
+  else
+    no "$f: Code Mode per worker, off by default, -code type on request, brief line, roster label, climb"
+  fi
+done
+
 # The deep worker is both the deep-tier first dispatch and the climb target,
 # no longer escalation-only, and it is not a Fable tier.
 dd="$(sed -n '2,/^---$/p' "$D" 2>/dev/null)"
@@ -503,29 +545,30 @@ esac
 
 # Plugin agent files cannot include shared text, so the tiers are copies.
 # Strip the lines allowed to differ (name, the folded description block,
-# model, effort) and the rest must match byte for byte.
+# model, effort, disallowedTools) and the rest must match byte for byte.
 strip_fm_diffs() {
   awk '
     /^---$/ { fences++ }
     fences == 1 && /^description:/ { skip = 1; next }
     fences == 1 && skip && /^  / { next }
     { skip = 0 }
-    fences == 1 && (/^name: / || /^model: / || /^effort: /) { next }
+    fences == 1 && (/^name: / || /^model: / || /^effort: / || /^disallowedTools: /) { next }
     { print }
   ' "$1"
 }
-for t in "$S" "$D"; do
+for t in "$S" "$D" "$PLUGIN/agents/feature-builder-sonnet-code.md" "$PLUGIN/agents/feature-builder-code.md" \
+  "$PLUGIN/agents/feature-builder-deep-code.md"; do
   if [ -f "$t" ] && [ "$(strip_fm_diffs "$PLUGIN/agents/feature-builder.md")" = "$(strip_fm_diffs "$t")" ]; then
-    ok "$(basename "$t" .md) matches feature-builder apart from name, description, model, effort"
+    ok "$(basename "$t" .md) matches feature-builder apart from name, description, model, effort, disallowedTools"
   else
-    no "$(basename "$t" .md) matches feature-builder apart from name, description, model, effort" \
+    no "$(basename "$t" .md) matches feature-builder apart from name, description, model, effort, disallowedTools" \
       "$(diff <(strip_fm_diffs "$PLUGIN/agents/feature-builder.md") <(strip_fm_diffs "$t") 2>&1 | head -5)"
   fi
 done
-if [ "$(ls "$PLUGIN/agents" | wc -l | tr -d ' ')" -eq 3 ]; then
-  ok "exactly three worker agent files"
+if [ "$(ls "$PLUGIN/agents" | wc -l | tr -d ' ')" -eq 6 ]; then
+  ok "exactly six worker agent files"
 else
-  no "exactly three worker agent files" "$(ls "$PLUGIN/agents")"
+  no "exactly six worker agent files" "$(ls "$PLUGIN/agents")"
 fi
 
 if has_phrase "$PLUGIN/policy/orchestrator.md" "feature-crew:feature-builder" &&
@@ -724,6 +767,14 @@ if has_phrase "$W" "FOREGROUND" && has_phrase "$W" "run_in_background"; then
 else
   no "worker dispatches the advisor and other subagents in the foreground"
 fi
+# 0.10.0: in Code Mode an Agent call from a script is always async.
+if has_phrase "$W" "may still return \`async_launched\` (in Code Mode it always does)" &&
+  has_phrase "$W" "arrives as a task-notification (in Code Mode, call Poll to wait for it)" &&
+  has_phrase "$W" "never report DONE before the verdict arrives"; then
+  ok "worker waits for an async advisor verdict (Poll in Code Mode) and never reports DONE before it"
+else
+  no "worker waits for an async advisor verdict (Poll in Code Mode) and never reports DONE before it"
+fi
 
 if has_phrase "$W" "ask it once more only if a fix changed"; then
   ok "worker re-asks the advisor only after a behaviour change"
@@ -786,10 +837,12 @@ fi
 # one prompt body, nothing tells a worker to use <gitdir>, and the path is
 # spelled only in the worker prompts.
 body() { sed '1,/^---$/d' "$1" | sed '1,/^---$/d'; }
-if [ "$(body "$W")" = "$(body "$S")" ] && [ "$(body "$W")" = "$(body "$D")" ]; then
-  ok "all three worker agent files carry the same prompt body"
+bad=""
+for f in "$PLUGIN"/agents/*.md; do [ "$(body "$W")" = "$(body "$f")" ] || bad="$bad $(basename "$f")"; done
+if [ -z "$bad" ]; then
+  ok "every worker agent file carries the same prompt body"
 else
-  no "all three worker agent files carry the same prompt body"
+  no "every worker agent file carries the same prompt body" "$bad"
 fi
 if ! grep -l 'absolute-git-dir\|<gitdir>' "$PLUGIN"/agents/*.md >/dev/null &&
   has_phrase "$W" "mkdir -p /tmp/crew/<slug>" && has_phrase "$W" "check script goes in \`/tmp/crew/<slug>/\`" &&
@@ -938,6 +991,36 @@ if has "worker dp ran claude-opus-5-5 as chosen (deep tier)." && [ "$(lj 'r["req
   ok "as-chosen: deep tier on an Opus model"
 else
   no "as-chosen: deep tier on an Opus model" "$OUT"
+fi
+
+# 0.10.0: a -code (Code Mode) worker is checked as its base tier; the ledger
+# keeps its own agent type.
+if python3 -B - "$PLUGIN" <<'PY2'
+import sys
+sys.dont_write_bytecode = True
+import importlib.util
+spec = importlib.util.spec_from_file_location("mc", sys.argv[1] + "/bin/model-check.py")
+mc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mc)
+for base, want in (("feature-builder-sonnet", ("sonnet", "sonnet")), ("feature-builder", ("opus", "opus")),
+                   ("feature-builder-deep", ("deep", "opus"))):
+    for t in (base, base + "-code", "feature-crew:" + base, "feature-crew:" + base + "-code"):
+        assert mc.tier_of(t) == want, (t, mc.tier_of(t))
+for t in ("other-plugin:feature-builder-code", "feature-builder-code-code", "general-purpose-code", "-code"):
+    assert mc.tier_of(t) is None, t
+PY2
+then
+  ok "tier_of maps all six worker types (bare or plugin-scoped) to their tier, -code to its base"
+else
+  no "tier_of maps all six worker types (bare or plugin-scoped) to their tier, -code to its base"
+fi
+fx aC toolu_C feature-crew:feature-builder-deep-code dc 0 "claude-opus-5-5"
+notify aC toolu_C
+if has "worker dc ran claude-opus-5-5 as chosen (deep tier)." && [ "$(lj 'r["requested"]')" = deep ] &&
+  [ "$(lj 'r["agent_type"]')" = feature-crew:feature-builder-deep-code ]; then
+  ok "as-chosen: a deep-code worker on an Opus model is the deep tier; the ledger keeps its -code type"
+else
+  no "as-chosen: a deep-code worker on an Opus model is the deep tier; the ledger keeps its -code type" "$OUT"
 fi
 
 # 0.6.0: the deep tier runs on Opus; a deep worker that ran on Fable is not
@@ -1513,6 +1596,29 @@ if case "$o2" in *"[feature-crew] Keep-alive is off (unattended session): never 
   ok "session-start: CLAUDE_CODE_SESSION_ATTENDED=0 prints the off line, under 8,000 bytes ($b2); 1 does not"
 else
   no "session-start: CLAUDE_CODE_SESSION_ATTENDED=0 prints the off line, under 8,000 bytes; 1 does not" "bytes $b2"
+fi
+
+# 0.10.0: a Code Mode session refuses background Bash, so the keep-alive
+# sleep cannot run there. Truthy is 1/true/yes in any case.
+CM_OFF="[feature-crew] Keep-alive is off (Code Mode session: background Bash is unavailable): never arm it."
+CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 run_hook resume "$LONG"
+b1="$(bytes)"
+bad=""
+has "$CM_OFF" || bad="$bad 1"
+for v in TRUE Yes; do
+  CLAUDE_CODE_EXPERIMENTAL_CODE_MODE="$v" run_hook startup "$REPO"
+  has "$CM_OFF" || bad="$bad $v"
+done
+for v in 0 false ""; do
+  CLAUDE_CODE_EXPERIMENTAL_CODE_MODE="$v" run_hook startup "$REPO"
+  has "Keep-alive is off" && bad="$bad [$v]"
+done
+run_hook startup "$REPO"
+has "Keep-alive is off" && bad="$bad [unset]"
+if [ -z "$bad" ] && [ "$b1" -lt 8000 ]; then
+  ok "session-start: a truthy CLAUDE_CODE_EXPERIMENTAL_CODE_MODE prints the Code Mode off line, under 8,000 bytes ($b1); unset, 0, false or empty does not"
+else
+  no "session-start: a truthy CLAUDE_CODE_EXPERIMENTAL_CODE_MODE prints the Code Mode off line, under 8,000 bytes; unset, 0, false or empty does not" "bytes $b1;$bad"
 fi
 
 for f in orchestrator.md orchestrator-core.md; do
