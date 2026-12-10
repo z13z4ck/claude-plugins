@@ -67,8 +67,10 @@ sent to the advisor, nudge once four distinct files have been edited without
 a consultation (Bash heredocs and `sed -i` count), and hold a turn that
 edited four or more files unadvised once at its end, asking for a
 verification review before it finishes. Background workers — by default
-feature-crew's `feature-builder`, `feature-builder-sonnet` and
-`feature-builder-deep` — get their own policy, tally and
+feature-crew's six: `feature-builder`, `feature-builder-sonnet` and
+`feature-builder-deep`, and their Code Mode variants
+`feature-builder-code`, `feature-builder-sonnet-code` and
+`feature-builder-deep-code` — get their own policy, tally and
 end-of-run hold inside their worktrees, and their reviews never count for
 the session that started them. `FABLE_ADVISOR_ENFORCE=nudge` keeps the
 reminders and drops the gates.
@@ -107,7 +109,9 @@ the advisor only. Workers plan a check per acceptance criterion before
 coding, and a model-check hook flags any worker that ran off its tier's
 model as WORKER FELL BACK TO <model>. A worker whose checks still fail after
 one resume is handed once to `feature-builder-deep` on `crew/<slug>-deep`;
-if that fails too, you are asked. Run the orchestrator session itself on
+if that fails too, you are asked. Each tier also has a Code Mode variant
+(`feature-builder-code`, `-sonnet-code`, `-deep-code`), used only when you
+ask for Code Mode for a worker; Code Mode is off by default. Run the orchestrator session itself on
 Opus at `medium` or `high`: it runs on every turn and mostly routes and
 relays, while Fable's judgment reaches the work through the advisor, which
 workers consult before decisions and before DONE and the main session
@@ -128,10 +132,11 @@ the full policy file. Workers keep their review diff and verify log under
 `/tmp/crew/<slug>/`, and a worker that ends without a report is asked for
 it once. A 45-minute background keep-alive keeps the main session's 1-hour
 prompt cache warm while workers run and for about 2 hours after the last
-activity; it stays off in unattended `claude -p` runs, and
-`FEATURE_CREW_KEEPALIVE=off` turns it off. A short rules refresher on every
-10th prompt replaces most full-policy re-reads (`FEATURE_CREW_REFRESH=off`).
-Use feature-crew 0.9.0 with fable-advisor 1.11.2 or later.
+activity; it stays off in unattended `claude -p` runs and in Code Mode
+sessions, and `FEATURE_CREW_KEEPALIVE=off` turns it off. A short rules
+refresher on every 10th prompt replaces most full-policy re-reads
+(`FEATURE_CREW_REFRESH=off`).
+Use feature-crew 0.10.0 with fable-advisor 1.14.0 or later.
 Limits and worktree housekeeping:
 [plugins/feature-crew](plugins/feature-crew/README.md).
 
