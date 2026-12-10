@@ -373,15 +373,24 @@ WAITING_LINE = ("[feature-crew] worker %s is waiting on its advisor (WAITING-ADV
 
 
 # --- advisor waits ----------------------------------------------------------------------
-# A WAITING-ADVISOR completion is recorded in one file per worker (parallel
-# hooks never write the same file); the worker's next report replaces or
-# clears it. Files outlive compaction, so the stall line still comes.
+# A wait is recorded in one file per worker (parallel hooks never write the
+# same file). Two sources, deduped by worker: a WAITING-ADVISOR completion
+# in the prompt, and a scan of this session's worker transcripts for a final
+# WAITING-ADVISOR row (on Claude Code 2.1.341 the waiting stop sends the main
+# session no notification at all). The worker's next report clears it.
+# Files outlive compaction, so the stall line still comes.
 STALL_SECONDS = 30 * 60  # fable-advisor also drops a pending consultation after 30 minutes
 STALL_DROP_SECONDS = 4 * STALL_SECONDS  # then a stopped or orphaned worker's record stops repeating
 ACTIVE_SLACK_SECONDS = 60  # transcript writes this long after the wait began mean the worker woke
+WAIT_TAIL_BYTES = 64 * 1024  # a waiting worker's transcript ends in its short WAITING row
+SCAN_MAX_FILES = 40  # newest subagent transcripts looked at per prompt
 STALL_LINE = ("[feature-crew] worker %s has waited %d min for advisor verdict %s: likely stalled. Offer the "
               "user: resume it with SendMessage telling it the verdict did not arrive (it reports advisor: "
               "not consulted), or stop it.")
+FORWARD_LINE = ("[feature-crew] agent %s is the advisor that worker %s (agent %s) waits on (WAITING-ADVISOR %s): "
+                "forward this completion to that worker with SendMessage at once, verbatim; it is not a worker "
+                "event.")
+_RE_WAIT_ONLY = re.compile(r"`*\s*WAITING-ADVISOR\s+([^\s`]+)\s*`*")
 
 
 def _wait_path(session_id, agent_id=None):
@@ -433,28 +442,124 @@ def _active_since(transcript, ts):
         return False
 
 
-def stalls(session_id, now=None):
+def _final_wait(transcript):
+    """(advisor id, attributionAgent) when the transcript's last user or
+    assistant row is an assistant row that is only `WAITING-ADVISOR <id>`,
+    else None. Only the tail is read; bookkeeping rows are skipped."""
+    try:
+        with open(transcript, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - WAIT_TAIL_BYTES))
+            rows = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    for line in reversed(rows):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or row.get("type") not in ("user", "assistant"):
+            continue
+        msg = row.get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if row["type"] != "assistant" or not isinstance(content, list) or not content:
+            return None
+        if any(not isinstance(b, dict) or b.get("type") != "text" for b in content):
+            return None
+        m = _RE_WAIT_ONLY.fullmatch("".join(str(b.get("text", "")) for b in content).strip())
+        return (m.group(1), row.get("attributionAgent")) if m else None
+    return None
+
+
+def scan_waits(parent_transcript, min_age, now):
+    """{agent id: (advisor id, mtime, transcript)} for this session's
+    feature-crew workers whose transcript ends in a WAITING-ADVISOR row and
+    was last written at least min_age seconds ago. Stats every subagent
+    transcript; reads the .meta.json and, for a worker, the tail of only the
+    newest SCAN_MAX_FILES of those old enough."""
+    sub = subagent_root(parent_transcript)
+    found = []
+    for path in glob.glob(os.path.join(glob.escape(sub), "agent-*.jsonl")):
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            continue
+        if now - mtime >= min_age:
+            found.append((mtime, path))
+    found.sort(reverse=True)
+    out = {}
+    for mtime, path in found[:SCAN_MAX_FILES]:
+        aid = os.path.basename(path)[len("agent-"):-len(".jsonl")]
+        agent_type = read_meta(sub, aid).get("agentType")
+        if agent_type and not tier_of(agent_type):
+            continue
+        w = _final_wait(path)
+        if w and tier_of(agent_type or w[1]):
+            out[aid] = (w[0], mtime, path)
+    return out
+
+
+def _who_name(parent_transcript, agent_id):
+    who = resolve(parent_transcript, agent_id, None) or {}
+    return who.get("name") or who.get("description") or agent_id
+
+
+def forwards(parent_transcript, session_id, refs, now=None):
+    """FORWARD_LINE for each completion in the prompt that belongs to the
+    advisor a worker waits on (a misrouted verdict)."""
+    now = time.time() if now is None else now
+    sub = subagent_root(parent_transcript)
+    # Only other subagents (an advisor has its own transcript here); not workers, not Bash tasks.
+    ids = [r for kind, r, _, _ in refs if kind == "notification"
+           and os.path.isfile(os.path.join(sub, "agent-%s.jsonl" % r))
+           and not tier_of(read_meta(sub, r).get("agentType"))]
+    if not ids:
+        return []
+    waits = {}
+    for path in glob.glob(_wait_path(session_id)):
+        st = _load(path)
+        if st and not st.get("dropped") and st.get("advisor"):
+            waits[st["advisor"]] = (st.get("agent_id"), st.get("name"))
+    if any(i not in waits for i in ids):
+        for aid, (advisor, _, _) in scan_waits(parent_transcript, 0, now).items():
+            if advisor in ids and advisor not in waits:
+                waits[advisor] = (aid, _who_name(parent_transcript, aid))
+    return [FORWARD_LINE % (i, waits[i][1], waits[i][0], i) for i in ids if i in waits]
+
+
+def stalls(session_id, parent_transcript=None, now=None):
     """One STALL_LINE per wait older than STALL_SECONDS, at most once per
-    STALL_SECONDS per wait. A wait whose worker is active again, or one
-    older than STALL_DROP_SECONDS that was warned about, is dropped with no
-    line (a never-warned old wait warns once first)."""
+    STALL_SECONDS per wait. A wait whose worker is active again is removed
+    with no line; one older than STALL_DROP_SECONDS that was warned about is
+    kept as a dropped marker with no line (a never-warned old wait warns
+    once first), so the transcript scan cannot bring it back."""
     now = time.time() if now is None else now
     lines = []
     if not session_id:
         return lines
+    if parent_transcript:
+        for aid, (advisor, mtime, path) in scan_waits(parent_transcript, STALL_SECONDS, now).items():
+            wpath = _wait_path(session_id, aid)
+            old = _load(wpath)
+            if old and old.get("advisor") == advisor:
+                continue  # known already: from a notification, an earlier scan, or dropped
+            _ka_save(wpath, {"agent_id": aid, "advisor": advisor, "ts": mtime, "warned": None,
+                             "name": _who_name(parent_transcript, aid), "transcript": path})
     for path in sorted(glob.glob(_wait_path(session_id))):
         st = _load(path)
         ts, warned = (st or {}).get("ts"), (st or {}).get("warned")
-        if not isinstance(ts, (int, float)) or now - ts < STALL_SECONDS:
+        if not isinstance(ts, (int, float)) or now - ts < STALL_SECONDS or st.get("dropped"):
             continue
-        # A woken worker appends to the same agent-<id>.jsonl (seen live on 2.1.341). A wait
-        # past the 2-hour mark is dropped only once it has been warned about.
-        old_warned = isinstance(warned, (int, float)) and now - ts >= STALL_DROP_SECONDS
-        if old_warned or _active_since(st.get("transcript"), ts):
+        # A woken worker appends to the same agent-<id>.jsonl (seen live on 2.1.341).
+        if _active_since(st.get("transcript"), ts):
             try:
                 os.remove(path)
             except OSError:
                 pass
+            continue
+        # Past the 2-hour mark a wait is dropped only once it has been warned about.
+        if isinstance(warned, (int, float)) and now - ts >= STALL_DROP_SECONDS:
+            _ka_save(path, dict(st, dropped=True))
             continue
         if isinstance(warned, (int, float)) and now - warned < STALL_SECONDS:
             continue
@@ -675,7 +780,7 @@ def hook():
     refs = completions(text)
     workers = run(tp, sid, refs) if refs else []
     ka = keepalive(text, tp, sid)
-    lines = ([ka] if ka else []) + workers + stalls(sid)
+    lines = ([ka] if ka else []) + workers + forwards(tp, sid, refs) + stalls(sid, tp)
     cwd = inp.get("cwd") if isinstance(inp.get("cwd"), str) else os.environ.get("CLAUDE_PROJECT_DIR")
     rf = refresher(text, sid, cwd)
     if rf:

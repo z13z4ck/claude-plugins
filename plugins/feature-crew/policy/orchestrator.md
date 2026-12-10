@@ -281,8 +281,8 @@ the command can end unrun. Say so when the user asks for Code Mode for one.
   transcript shows it woke, and after 2 hours once it has warned about it.
 - **A subagent's result arrives here instead of in its worker**: if a
   completion notice arrives in this session for an agent this session did not dispatch (never your own fallback-review advisor), forward it
-  verbatim with SendMessage at once to the worker that ended its turn with `WAITING-ADVISOR <that id>`.
-  Forward nothing else.
+  verbatim with SendMessage at once to the worker that ended its turn with `WAITING-ADVISOR <that id>`
+  (the hook's `[feature-crew] agent <id> is the advisor that worker <name>` line names it); nothing else.
 - **Failed or unverified DONE** (a worker errors out, or a verify command
   its brief named was not run (the full one, not the quiet one), or any
   check it reports ran and failed):

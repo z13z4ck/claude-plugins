@@ -46,7 +46,7 @@ No commands to learn. Install, enable in a project, and talk normally.
 | `agents/feature-builder-deep.md` | The deep tier: the same prompt at `model: opus`, `effort: xhigh`. Dispatched first for briefs with a deep trigger, and as the one climb when a sonnet- or opus-tier worker still fails its checks after one resume. Plugin agent files cannot share text, so the tiers are copies: keep all six worker files identical apart from `name`, `description`, `model`, `effort` and `disallowedTools` — `tests/run-tests.sh` fails if they drift. |
 | `agents/feature-builder-code.md`, `-sonnet-code.md`, `-deep-code.md` | The Code Mode variants of the three tiers: the same prompt, model and effort, without `disallowedTools`, so in a Code Mode session they keep the REPL tool. Dispatched only when you ask for Code Mode (see [Code Mode per worker](#code-mode-per-worker)). |
 | `hooks/hooks.json` | A `SessionStart` hook, on every start source, that runs `bin/session-start.sh`, and a `UserPromptSubmit` hook that runs `bin/model-check.sh`. |
-| `bin/model-check.py` (+ `model-check.sh`) | The model check. On a worker's completion notice it reads the worker's transcript, compares the models it ran on with the tier it was dispatched as, adds one `[feature-crew]` line for the main session, and appends a ledger row with the worker's token use. A completion that is only a `WAITING-ADVISOR <id>` line gets a "waiting on its advisor" line instead, with no check and no row, and a "likely stalled" line once that wait passes 30 minutes. On a keep-alive wake it adds the re-arm or stop line (see [Keep the cache warm](#keep-the-cache-warm)), and on every 10th user prompt the [Refresher](#refresher) block. Also a CLI (`--agent <id>`) the policy falls back to. Python 3, no dependencies, fail-open. |
+| `bin/model-check.py` (+ `model-check.sh`) | The model check. On a worker's completion notice it reads the worker's transcript, compares the models it ran on with the tier it was dispatched as, adds one `[feature-crew]` line for the main session, and appends a ledger row with the worker's token use. A completion that is only a `WAITING-ADVISOR <id>` line gets a "waiting on its advisor" line instead, with no check and no row, and a "likely stalled" line once that wait passes 30 minutes; it also finds waits by scanning the workers' transcripts for a final `WAITING-ADVISOR` row, and names the waiting worker when its advisor's completion arrives in the main session. On a keep-alive wake it adds the re-arm or stop line (see [Keep the cache warm](#keep-the-cache-warm)), and on every 10th user prompt the [Refresher](#refresher) block. Also a CLI (`--agent <id>`) the policy falls back to. Python 3, no dependencies, fail-open. |
 | `bin/session-start.sh` | Injects `policy/orchestrator-core.md` and the absolute path of `policy/orchestrator.md` so the main session delegates instead of implementing, keeps a roster, and resumes workers with your answers. Adds a session note after `compact` (re-read the roster), and after `resume`, `fork` or `clear` (earlier workers are gone or out of reach; here are the `crew/*` branches that exist, with their worktrees). Outside a git work tree it prints a one-line "inactive" note instead, since workers need worktrees. With `FEATURE_CREW_KEEPALIVE=off`, in an unattended session (`CLAUDE_CODE_SESSION_ATTENDED=0`) or in a Code Mode session (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` set to 1, true, yes or on) it adds a line saying keep-alive is off. Bash and git only, no jq or Python. |
 | `policy/orchestrator.md` | The full orchestrator rules. Edit this file to change how the main session behaves. |
 | `policy/orchestrator-core.md` | The compact core the hook injects on every start. Keep it in step with `orchestrator.md` (the tests compare their tier tables). |
@@ -433,12 +433,23 @@ folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=off` t
   that same file, confirmed live). A record older than 2 hours is dropped
   once it has been warned about, so a stopped or orphaned worker stops
   repeating; one never warned about warns once first, then is dropped.
-  On Claude Code 2.1.341 (one probe run) the waiting stop sent no
-  notification, so there the waiting line and the stall warning do not
-  fire: a worker stalled on a lost verdict keeps showing as working (and
-  keeps the keep-alive re-arming for up to about 6 hours), and a misrouted
-  notice cannot be forwarded because the main session never learns which
-  worker waits on which advisor. fable-advisor 1.14.0 and
+  Since the waiting stop itself sends no notification (seen on 2.1.341),
+  the hook also finds waits on its own: on every prompt it stats this
+  session's subagent transcripts (`<session>/subagents/agent-<id>.jsonl`)
+  and, for feature-crew workers (type from the `.meta.json`, else the row's
+  `attributionAgent`) whose file is at least 30 minutes old, reads the last
+  64 KB: a final user or assistant row that is an assistant row with only
+  `WAITING-ADVISOR <id>` is a wait, aged by the file's mtime (any later
+  user or assistant row means it is no longer waiting). At most the 40
+  newest such files are read per prompt. Both sources feed the same
+  per-worker record, so the warning rules above hold for either, and a
+  wait dropped at 2 hours stays dropped. The same scan, at any age, links a
+  completion that arrives here for the advisor a worker waits on to that
+  worker: the hook adds `[feature-crew] agent <id> is the advisor that
+  worker <name> (agent <id>) waits on`, so the main session can forward
+  it. Verified with fixtures and against the live transcript of the
+  re-probe, whose final worker row was the assistant text
+  `WAITING-ADVISOR a3bb0b7794e032182`. fable-advisor 1.14.0 and
   later wait for the verdict too, rather than counting the dispatch. Workers
   never set `run_in_background: true` on an Agent call: that completion
   notice goes to the main session, never to the worker, and from
@@ -517,9 +528,11 @@ model check; the worker agents stay available for explicit use.
   it, end the turn with `WAITING-ADVISOR <agentId>` when the verdict is
   needed first, and never report DONE or NEEDS-ANSWER, or act on a
   consultation, before it arrives; an advisor that ends without a verdict
-  counts as a failed dispatch. If a notification for that stop arrives
-  (none did on 2.1.341), the main session treats a `WAITING-ADVISOR`
-  completion as neither a worker event nor a missing report, the hook warns
+  counts as a failed dispatch. The hook finds waits by scanning the
+  workers' transcripts for a final `WAITING-ADVISOR` row (the waiting stop
+  sends no notification on 2.1.341) and links a misrouted advisor
+  completion to the waiting worker; a `WAITING-ADVISOR` completion, if one
+  arrives, is neither a worker event nor a missing report; the hook warns
   once a wait passes 30 minutes ("likely stalled", at most once per 30
   minutes; the main session then offers to resume the worker as not
   consulted or stop it; a wait whose worker's transcript shows it woke is

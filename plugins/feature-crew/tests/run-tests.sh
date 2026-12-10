@@ -1292,7 +1292,8 @@ prompt "status?"
 has "advisor verdict k2: likely stalled" && [ -f "$WQ" ] && got="${got}W"
 prompt "status?"
 has "likely stalled" || got="${got}N"
-[ ! -f "$WQ" ] && got="${got}D"
+# Kept as a dropped marker, so a transcript scan cannot bring the wait back.
+python3 -c 'import json,sys; assert json.load(open(sys.argv[1])).get("dropped")' "$WQ" 2>/dev/null && got="${got}D"
 # An unreadable transcript is no proof of activity: the hook still warns.
 notify_r aQ toolu_Q "WAITING-ADVISOR k3"
 [ -f "$WQ" ] && wage "$WQ" ts 31
@@ -1304,6 +1305,73 @@ if [ "$got" = tndWNDm ]; then
   ok "stall warning: a wait whose worker is active again is dropped with no line; one older than 2 hours warns once if never warned, then is dropped; an unreadable transcript still warns"
 else
   no "stall warning: a wait whose worker is active again is dropped with no line; one older than 2 hours warns once if never warned, then is dropped; an unreadable transcript still warns" "got $got (want tndWNDm) | $OUT"
+fi
+
+# 0.10.0: on Claude Code 2.1.341 a worker's WAITING-ADVISOR stop sends the main
+# session no notification. The hook also scans this session's feature-crew
+# worker transcripts: a final assistant row that is only `WAITING-ADVISOR <id>`
+# is a wait, aged by the file's mtime (the row format is the live one).
+wrow() {  # wrow <agent id> <text> [user]: append a live-format row
+  python3 -c '
+import json, sys
+p, text, kind = sys.argv[1], sys.argv[2], sys.argv[3]
+row = {"parentUuid": "p", "isSidechain": True, "agentId": p.split("agent-")[-1][:-6], "type": kind,
+       "uuid": "w-" + text[-6:], "timestamp": "2026-12-10T14:17:18.980Z"}
+if kind == "assistant":
+    row["message"] = {"model": "claude-opus-5-5", "id": "msg_w" + text[-6:], "role": "assistant",
+                      "content": [{"type": "text", "text": text}], "stop_reason": "end_turn"}
+    row["attributionAgent"] = "feature-crew:feature-builder-code"
+    pre = json.dumps({"type": "api-request", "timestamp": "2026-12-10T14:17:18.251Z"}) + "\n"
+else:
+    row["message"] = {"role": "user", "content": text}
+    pre = ""
+with open(p, "a") as f:
+    f.write(pre + json.dumps(row) + "\n")' "$SUB/agent-$1.jsonl" "$2" "${3:-assistant}"
+}
+age_file() { python3 -c 'import os,sys,time; t = time.time() - int(sys.argv[2]) * 60; os.utime(sys.argv[1], (t, t))' "$SUB/agent-$1.jsonl" "$2"; }
+WK="$CFG/feature-crew/ledger/$SID.wait-aK.json"
+WJ="$CFG/feature-crew/ledger/$SID.wait-aJ.json"
+fx aK toolu_K feature-crew:feature-builder-code wk 1 "claude-opus-5-5"
+wrow aK "WAITING-ADVISOR a3bb0b7794e032182"
+fx aI toolu_I fable-advisor:advisor ai 1 "claude-fable-5-2"
+wrow aI "WAITING-ADVISOR i1"
+age_file aI 31
+# The worker's advisor: its transcript and .meta.json sit in the same
+# subagents folder, with no Agent call in the main transcript (as seen live).
+printf '%s\n' '{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "MODEL: Fable"}]}}' >"$SUB/agent-a3bb0b7794e032182.jsonl"
+printf '%s' '{"agentType": "fable-advisor:advisor", "description": "consult"}' >"$SUB/agent-a3bb0b7794e032182.meta.json"
+got=""
+# The worker-to-advisor link: a completion for the advisor a worker waits on
+# names that worker, even before 30 minutes.
+notify_r a3bb0b7794e032182 toolu_adv "MODEL: Fable
+VERDICT: Proceed."
+has "[feature-crew] agent a3bb0b7794e032182 is the advisor that worker wk (agent aK) waits on (WAITING-ADVISOR a3bb0b7794e032182): forward this completion to that worker with SendMessage at once, verbatim; it is not a worker event." && got="${got}f"
+prompt "status?"
+has "likely stalled" || got="${got}n"
+age_file aK 31
+prompt "status?"
+{ has "[feature-crew] worker wk has waited 31 min for advisor verdict a3bb0b7794e032182: likely stalled." ||
+  has "[feature-crew] worker wk has waited 32 min for advisor verdict a3bb0b7794e032182: likely stalled."; } && [ -f "$WK" ] && got="${got}l"
+has "advisor verdict i1" || got="${got}i"
+prompt "status again?"
+has "likely stalled" || got="${got}q"
+wrow aK "<task-notification>verdict</task-notification>" user
+prompt "and now?"
+{ ! has "likely stalled" && [ ! -f "$WK" ]; } && got="${got}w"
+fx aJ toolu_J feature-crew:feature-builder-deep wj 1 "claude-opus-5-5"
+wrow aJ "WAITING-ADVISOR j1"
+age_file aJ 180
+prompt "status?"
+has "[feature-crew] worker wj has waited 180 min for advisor verdict j1: likely stalled." && got="${got}o"
+prompt "status?"
+! has "likely stalled" && python3 -c 'import json,sys; assert json.load(open(sys.argv[1])).get("dropped")' "$WJ" 2>/dev/null && got="${got}t"
+prompt "status?"
+has "likely stalled" || got="${got}x"
+wrow aJ "<task-notification>verdict</task-notification>" user  # leave no waiting worker behind
+if [ "$got" = fnliqwotx ]; then
+  ok "stall scan: a worker transcript ending in WAITING-ADVISOR is a wait (no notification needed): link to its advisor at once, warning after 30 min, none for non-workers, none once it woke, a 3-hour wait warns once then stays dropped"
+else
+  no "stall scan: a worker transcript ending in WAITING-ADVISOR is a wait (no notification needed): link to its advisor at once, warning after 30 min, none for non-workers, none once it woke, a 3-hour wait warns once then stays dropped" "got $got (want fnliqwotx) | $OUT"
 fi
 
 # A notification and a hand-back for the same finished run add one ledger row.
