@@ -278,8 +278,7 @@ the command can end unrun. Say so when the user asks for Code Mode for one.
   not consulted: no verdict`; use the verdict if it arrives before you
   report, ignore it after" (not a ladder step), or stop it; act only on the
   user's answer. The hook drops a wait silently once the worker's
-  transcript shows it woke, or after 2 hours (warned or not), so no line
-  means no stall it can still see.
+  transcript shows it woke, and after 2 hours once it has warned about it.
 - **A subagent's result arrives here instead of in its worker**: if a
   completion notice arrives in this session for an agent this session did not dispatch (never your own fallback-review advisor), forward it
   verbatim with SendMessage at once to the worker that ended its turn with `WAITING-ADVISOR <that id>`.

@@ -18,7 +18,8 @@ turn to wait for its advisor's verdict) gets one "... is waiting on its
 advisor" line instead, with no check and no ledger row, and is recorded; once
 that wait passes 30 minutes with no report from the worker, any prompt gets
 one "... likely stalled" line (at most once per 30 minutes), unless the
-worker's transcript shows it woke or 2 hours have passed; see stalls().
+worker's transcript shows it woke; after 2 hours a warned wait is dropped
+(a never-warned one warns once first); see stalls().
 On a keep-alive wake (the orchestrator's background "feature-crew keep-alive"
 sleep finished) it also injects one "[feature-crew] keep-alive: re-arm",
 "... re-arm only if a worker is still working" or "... keep-alive: stop
@@ -434,8 +435,9 @@ def _active_since(transcript, ts):
 
 def stalls(session_id, now=None):
     """One STALL_LINE per wait older than STALL_SECONDS, at most once per
-    STALL_SECONDS per wait. A wait whose worker is active again, or older
-    than STALL_DROP_SECONDS, is dropped with no line."""
+    STALL_SECONDS per wait. A wait whose worker is active again, or one
+    older than STALL_DROP_SECONDS that was warned about, is dropped with no
+    line (a never-warned old wait warns once first)."""
     now = time.time() if now is None else now
     lines = []
     if not session_id:
@@ -445,8 +447,10 @@ def stalls(session_id, now=None):
         ts, warned = (st or {}).get("ts"), (st or {}).get("warned")
         if not isinstance(ts, (int, float)) or now - ts < STALL_SECONDS:
             continue
-        # shortcut: assumes a woken worker appends to the same agent-<id>.jsonl; the live re-probe checks it.
-        if now - ts >= STALL_DROP_SECONDS or _active_since(st.get("transcript"), ts):
+        # A woken worker appends to the same agent-<id>.jsonl (seen live on 2.1.341). A wait
+        # past the 2-hour mark is dropped only once it has been warned about.
+        old_warned = isinstance(warned, (int, float)) and now - ts >= STALL_DROP_SECONDS
+        if old_warned or _active_since(st.get("transcript"), ts):
             try:
                 os.remove(path)
             except OSError:

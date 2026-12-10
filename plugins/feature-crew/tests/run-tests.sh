@@ -1284,8 +1284,12 @@ touch "$SUB/agent-aQ.jsonl"
 prompt "status?"
 has "likely stalled" || got="${got}n"
 [ ! -f "$WQ" ] && got="${got}d"
+# A wait older than 2 hours that was never warned about warns once first,
+# then the next prompt drops it with no line.
 notify_r aQ toolu_Q "WAITING-ADVISOR k2"
 [ -f "$WQ" ] && wage "$WQ" ts 121
+prompt "status?"
+has "advisor verdict k2: likely stalled" && [ -f "$WQ" ] && got="${got}W"
 prompt "status?"
 has "likely stalled" || got="${got}N"
 [ ! -f "$WQ" ] && got="${got}D"
@@ -1296,10 +1300,10 @@ python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["transcript"
 python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["transcript"].endswith("no-such-agent.jsonl")' "$WQ" 2>/dev/null &&
   prompt "status?" && has "advisor verdict k3: likely stalled" && got="${got}m"
 handback aQ
-if [ "$got" = tndNDm ]; then
-  ok "stall warning: a wait whose worker is active again, or older than 2 hours, is dropped with no line; an unreadable transcript still warns"
+if [ "$got" = tndWNDm ]; then
+  ok "stall warning: a wait whose worker is active again is dropped with no line; one older than 2 hours warns once if never warned, then is dropped; an unreadable transcript still warns"
 else
-  no "stall warning: a wait whose worker is active again, or older than 2 hours, is dropped with no line; an unreadable transcript still warns" "got $got (want tndNDm) | $OUT"
+  no "stall warning: a wait whose worker is active again is dropped with no line; one older than 2 hours warns once if never warned, then is dropped; an unreadable transcript still warns" "got $got (want tndWNDm) | $OUT"
 fi
 
 # A notification and a hand-back for the same finished run add one ledger row.
