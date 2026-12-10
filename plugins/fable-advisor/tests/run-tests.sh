@@ -1525,13 +1525,15 @@ adv_done() { run_hook subagent-stop "\"agent_id\":\"$1\",\"agent_type\":\"${2:-f
 now_epoch() { py -c 'import sys, time; print(time.time() + float(sys.argv[1]))' "${1:-0}"; }
 now_iso() { py -c 'import time; print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))'; }
 is_plan_deny() { [ "$(jget "$1" hookSpecificOutput.permissionDecision)" = "deny" ]; }
+# put_pending <agentId> <scope key> <age offset in seconds>: a pending file as post-tool writes it
+put_pending() { printf '{"agentId":"%s","key":"%s","ts":%s}' "$1" "$2" "$(now_epoch "$3")" >"$FABLE_ADVISOR_HOME/state/$SID.pending.$1.json"; }
 
 new_transcript ac1
 t_prompt "plan it"; t_enter_plan
 run_hook post-tool "$(adv_async aA1)"
 t_consult  # the transcript shows the dispatch row at launch
-grep -q '"aA1"' "$FABLE_ADVISOR_HOME/state/$SID.json" && grep -q "event=consult-recorded" "$FABLE_ADVISOR_HOME/events.log" \
-  && ok "AC1 an async dispatch is recorded as a consultation and as pending" || no "async dispatch not pending" "$(cat "$FABLE_ADVISOR_HOME/state/$SID.json" 2>/dev/null)"
+[ -f "$FABLE_ADVISOR_HOME/state/$SID.pending.aA1.json" ] && ! grep -q '"pending"' "$FABLE_ADVISOR_HOME/state/$SID.json" && grep -q "event=consult-recorded" "$FABLE_ADVISOR_HOME/events.log" \
+  && ok "AC1 an async dispatch is recorded as a consultation and pending in a file of its own" || no "async dispatch not pending" "$(ls "$FABLE_ADVISOR_HOME/state")"
 run_hook plan-gate '"tool_name":"ExitPlanMode"'
 r="$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecisionReason)"
 is_plan_deny "$HOOK_OUT" && contains "$r" "verdict has not arrived" \
@@ -1562,7 +1564,7 @@ FABLE_ADVISOR_ENFORCE=nudge run_hook plan-gate '"tool_name":"ExitPlanMode"'
 [ -z "$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecision)" ] && contains "$(context_of "$HOOK_OUT")" "verdict has not arrived" \
   && ok "AC1 ENFORCE=nudge: the wait is context only" || no "nudge mode wait misbehaved" "$HOOK_OUT"
 new_transcript ac1d
-printf '{"pending":[{"agentId":"aPre","ts":%s}]}' "$(now_epoch -60)" >"$FABLE_ADVISOR_HOME/state/$SID.json"
+put_pending aPre "$SID" -60
 t_prompt "plan it"
 printf '{"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_ep","name":"EnterPlanMode","input":{}}]}}\n' "$(now_iso)" >>"$T"
 t_consult
@@ -1610,8 +1612,8 @@ t_prompt "dispatch a worker"
 in_worker t_prompt "Build it"
 worker_hook post-tool asw1 "$WK" "$(adv_async aW1)"
 in_worker t_consult
-grep -q '"aW1"' "$(wstate asw1)" && ! grep -q '"aW1"' "$FABLE_ADVISOR_HOME/state/$SID.json" 2>/dev/null \
-  && ok "AC2 a worker's async dispatch is pending under the worker's own state key" || no "worker pending stored in the wrong state" "$(cat "$(wstate asw1)" 2>/dev/null)"
+grep -q "\"key\": \"$SID--asw1\"" "$FABLE_ADVISOR_HOME/state/$SID.pending.aW1.json" && ! grep -q '"pending"' "$(wstate asw1)" \
+  && ok "AC2 a worker's async dispatch is pending under the worker's own state key" || no "worker pending stored in the wrong state" "$(cat "$FABLE_ADVISOR_HOME/state/$SID.pending.aW1.json" 2>/dev/null)"
 worker_hook subagent-stop asw1 "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE\nbranch: crew/x"'
 r="$(jget "$HOOK_OUT" reason)"
 [ "$(jget "$HOOK_OUT" decision)" = "block" ] && contains "$r" "verdict has not arrived" \
@@ -1645,6 +1647,22 @@ run_hook post-tool '"tool_name":"TaskStop","tool_input":{"task_id":"aC1"},"tool_
   && ok "AC3 TaskStop of a pending advisor logs consult-cancelled" || no "consult-cancelled not logged" "$HOOK_OUT"
 run_hook plan-gate '"tool_name":"ExitPlanMode"'
 [ -z "$HOOK_OUT" ] && ok "AC3 a stopped advisor no longer holds the plan gate" || no "stopped advisor still pending" "$HOOK_OUT"
+new_worker acw5 asw5
+in_worker t_prompt "Build it"
+worker_hook post-tool asw5 "$WK" "$(adv_async aW5)"; in_worker t_consult
+run_hook post-tool '"tool_name":"TaskStop","tool_input":{"task_id":"aW5"},"tool_response":{"message":"Successfully stopped task: aW5 (consult)","task_id":"aW5"}'
+grep -q "event=consult-cancelled agent=aW5" "$FABLE_ADVISOR_HOME/events.log" && ok "AC3 the main session's TaskStop of a worker's advisor logs consult-cancelled" || no "cross-scope TaskStop not logged"
+worker_hook subagent-stop asw5 "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE"'
+[ -z "$HOOK_OUT" ] && ok "AC3 ... and releases the worker's hold" || no "worker still held after the main session stopped its advisor" "$HOOK_OUT"
+new_transcript ac3b
+t_prompt "plan it"; t_enter_plan
+run_hook post-tool "$(adv_async aX1)"; run_hook post-tool "$(adv_async agent-aX2)"; t_consult
+run_hook post-tool '"tool_name":"TaskStop","tool_input":{"task_id":"agent-aX1"}'
+run_hook post-tool '"tool_name":"TaskStop","tool_input":{"task_id":"aX2"}'
+grep -q "event=consult-cancelled agent=agent-aX1" "$FABLE_ADVISOR_HOME/events.log" && grep -q "event=consult-cancelled agent=aX2" "$FABLE_ADVISOR_HOME/events.log" \
+  && ok "AC3 TaskStop ids match with or without the agent- prefix, either way round" || no "prefixed TaskStop id not matched" "$(grep consult-cancelled "$FABLE_ADVISOR_HOME/events.log")"
+run_hook plan-gate '"tool_name":"ExitPlanMode"'
+[ -z "$HOOK_OUT" ] && ok "AC3 both stopped: the plan gate passes" || no "prefixed stop left the gate shut" "$HOOK_OUT"
 py - "$HJ" <<'PYEOF' && ok "AC3 hooks.json routes PostToolUse TaskStop to post-tool" || no "hooks.json PostToolUse matcher lacks TaskStop"
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -1654,23 +1672,71 @@ assert any("TaskStop" in e.get("matcher", "").split("|")
 PYEOF
 
 new_transcript ac4
-printf '{"pending":[{"agentId":"aOld","ts":%s}]}' "$(now_epoch -1860)" >"$FABLE_ADVISOR_HOME/state/$SID.json"
+put_pending aOld "$SID" -1860
 t_prompt "plan it"; t_enter_plan; t_consult
 run_hook plan-gate '"tool_name":"ExitPlanMode"'
 [ -z "$HOOK_OUT" ] && ok "AC4 a pending consultation older than 30 minutes no longer blocks" || no "stale pending blocked" "$HOOK_OUT"
-printf '{"pending":[{"agentId":"aYoung","ts":%s}]}' "$(now_epoch -1740)" >"$FABLE_ADVISOR_HOME/state/$SID.json"
+put_pending aYoung "$SID" -1740
 run_hook plan-gate '"tool_name":"ExitPlanMode"'
 is_plan_deny "$HOOK_OUT" && ok "AC4 one 29 minutes old still blocks" || no "29-minute pending ignored" "$HOOK_OUT"
 new_worker acw4 asw4
 in_worker t_prompt "Build it"; in_worker t_consult
-printf '{"pending":[{"agentId":"aOldW","ts":%s}]}' "$(now_epoch -1860)" >"$(wstate asw4)"
+put_pending aOldW "$SID--asw4" -1860
 worker_hook subagent-stop asw4 "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE"'
 [ -z "$HOOK_OUT" ] && ok "AC4 a stale pending does not hold a worker either" || no "stale pending held the worker" "$HOOK_OUT"
+
+# Code Mode fires a Promise.all of dispatches as parallel hook processes: no
+# pending entry may be lost to another process's write.
+new_transcript ac7
+t_prompt "plan it"; t_enter_plan
+for i in 1 2 3 4 5 6 7 8; do
+  printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s",%s}' "$SID" "$T" "$HOOK_CWD" "$(adv_async "aP$i")" \
+    | bash "$BIN/hook.sh" post-tool >/dev/null 2>&1 &
+done
+wait
+t_consult
+run_hook plan-gate '"tool_name":"ExitPlanMode"'
+n="$(grep "event=plan-gate-wait" "$FABLE_ADVISOR_HOME/events.log" | tail -n 1 | sed 's/.*pending=//' | tr ',' '\n' | grep -c '^aP')"
+is_plan_deny "$HOOK_OUT" && [ "$n" = 8 ] && ok "AC1 eight async dispatches written in parallel are all pending" || no "parallel dispatches lost pending entries ($n of 8)" "$HOOK_OUT"
+for i in 1 2 3 4 5 6 7; do adv_done "aP$i"; done
+run_hook plan-gate '"tool_name":"ExitPlanMode"'
+is_plan_deny "$HOOK_OUT" && ok "AC1 ... and the last one still holds the gate after the other seven finish" || no "last parallel dispatch not pending" "$HOOK_OUT"
+adv_done aP8
+run_hook plan-gate '"tool_name":"ExitPlanMode"'
+[ -z "$HOOK_OUT" ] && ok "AC1 ... and the gate passes once all eight are back" || no "gate shut after all parallel verdicts" "$HOOK_OUT"
+# The same race made deterministic: a second dispatch's hook runs completely
+# between the first one's state load and its pending write.
+new_transcript ac7b
+t_prompt "plan it"; t_enter_plan
+py - "$BIN" "$SID" "$T" <<'PYEOF'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import advisor_hooks as h
+sid, tp = sys.argv[2], sys.argv[3]
+def inp(aid):
+    return {"session_id": sid, "transcript_path": tp, "cwd": "/work/project", "tool_name": "Agent",
+            "tool_use_id": "toolu_" + aid,
+            "tool_input": {"subagent_type": "fable-advisor:advisor", "prompt": "Critique", "description": "c"},
+            "tool_response": {"isAsync": True, "status": "async_launched", "agentId": aid}}
+real_save, fired = h.save_state, []
+def save(key, state):
+    if not fired and "agentId" in json.dumps(state):
+        fired.append(1)
+        h.post_tool(inp("aI2"))
+    real_save(key, state)
+h.save_state = save
+h.post_tool(inp("aI1"))
+PYEOF
+t_consult
+run_hook plan-gate '"tool_name":"ExitPlanMode"'
+l="$(grep "event=plan-gate-wait" "$FABLE_ADVISOR_HOME/events.log" | tail -n 1)"
+is_plan_deny "$HOOK_OUT" && contains "$l" "aI1" && contains "$l" "aI2" \
+  && ok "AC1 a dispatch written between another's load and save keeps both pending" || no "interleaved write dropped a pending entry" "$l"
 
 new_transcript ac5
 t_prompt "plan it"; t_enter_plan
 run_hook post-tool '"tool_name":"Agent","tool_use_id":"toolu_fg","tool_input":{"subagent_type":"fable-advisor:advisor","prompt":"Critique","description":"c"},"tool_response":{"status":"completed","content":[{"type":"text","text":"VERDICT: ok"}]}'
-grep -q '"last_consult_ts"' "$FABLE_ADVISOR_HOME/state/$SID.json" && ! grep -q '"pending"' "$FABLE_ADVISOR_HOME/state/$SID.json" \
+grep -q '"last_consult_ts"' "$FABLE_ADVISOR_HOME/state/$SID.json" && [ -z "$(ls "$FABLE_ADVISOR_HOME/state/$SID.pending."* 2>/dev/null)" ] \
   && ok "AC5 a foreground (completed) dispatch is recorded with no pending entry" || no "foreground dispatch went pending" "$(cat "$FABLE_ADVISOR_HOME/state/$SID.json")"
 run_hook plan-gate '"tool_name":"ExitPlanMode"'
 [ -z "$HOOK_OUT" ] && ok "AC5 the foreground path opens the plan gate as before" || no "foreground path gated" "$HOOK_OUT"

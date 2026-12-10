@@ -268,28 +268,43 @@ def state_consult_after(state, epoch):
     return epoch is None or lc > epoch
 
 
-def _done_key(sid, agent_id):
-    """State key of the marker saying an advisor run ended. A file of its own:
-    state writes are unlocked load-then-save, so the advisor's SubagentStop
-    must never rewrite the dispatcher's state file under its feet."""
+def _aid(agent_id):
     aid = str(agent_id)
-    aid = aid[6:] if aid.startswith("agent-") else aid  # as Scope._derive
-    return "%s.done.%s" % (sid, aid)
+    return aid[6:] if aid.startswith("agent-") else aid  # as Scope._derive
+
+
+# Pending entries and done markers are files of their own, one per agent id,
+# keyed by session (not by scope, so a TaskStop from any scope finds them):
+# state writes are unlocked load-then-save, and parallel hooks (a Code Mode
+# Promise.all of dispatches, the advisor's SubagentStop) must never share one.
+def _done_key(sid, agent_id):
+    return "%s.done.%s" % (sid, _aid(agent_id))
+
+
+def _pending_key(sid, agent_id):
+    return "%s.pending.%s" % (sid, _aid(agent_id))
 
 
 def mark_done(sid, agent_id, how):
     save_state(_done_key(sid, agent_id), {"ts": time.time(), "how": how})
 
 
-def open_consults(sid, state, since=None):
-    """agentIds of async consultations still waiting for their verdict:
-    launched (state["pending"]), no completion marker, younger than
-    PENDING_MAX_AGE and, when `since` is given, launched after it."""
+def open_consults(sid, key, since=None):
+    """agentIds of async consultations dispatched from scope `key` (the
+    session id, or a worker's sid--agent_id) still waiting for their verdict:
+    no done marker, younger than PENDING_MAX_AGE and, when `since` is given,
+    launched after it."""
     now = time.time()
     out = []
-    for p in state.get("pending") or []:
+    prefix = _state_path(_pending_key(sid, ""))[:-len(".json")]
+    for path in sorted(glob.glob(glob.escape(prefix) + "*.json")):
+        try:
+            with open(path) as f:
+                p = json.load(f)
+        except (OSError, ValueError):
+            continue
         aid, ts = (p.get("agentId"), p.get("ts")) if isinstance(p, dict) else (None, None)
-        if not aid or not isinstance(ts, (int, float)) or now - ts > PENDING_MAX_AGE:
+        if not aid or p.get("key") != key or not isinstance(ts, (int, float)) or now - ts > PENDING_MAX_AGE:
             continue
         if since is not None and ts <= since:
             continue
@@ -1499,7 +1514,7 @@ def plan_gate(inp):
     start = scan.plan_episode_start()
     state = load_state(sid)
     # A consultation launched in this episode counts only once its verdict is back.
-    waiting = open_consults(sid, state, scan.ts_at(start))
+    waiting = open_consults(sid, sid, scan.ts_at(start))
     if not waiting and scan.consulted_after(start):
         log("plan-gate-pass", sid)
         return
@@ -1671,21 +1686,15 @@ def post_tool(inp):
             resp = inp.get("tool_response")
             if isinstance(resp, dict) and resp.get("agentId") and \
                     (_truthy(resp.get("isAsync")) or resp.get("status") == "async_launched"):
-                # Launched, not finished: the gates wait for its SubagentStop marker.
-                # shortcut: unlocked load-then-save, so a parallel hook write (Code Mode
-                # Promise.all) can drop this entry and the gate passes at launch as
-                # before 1.14; upgrade to one file per pending agentId if events.log
-                # shows plan-gate-pass between consult-recorded and consult-done.
-                state = load_state(sc.key)
-                pending = [p for p in state.get("pending") or [] if isinstance(p, dict)]
-                state["pending"] = (pending + [{"agentId": str(resp["agentId"]), "ts": time.time()}])[-20:]
-                save_state(sc.key, state)
+                # Launched, not finished: the gates of scope sc.key wait for its done marker.
+                save_state(_pending_key(sc.sid, resp["agentId"]),
+                           {"agentId": _aid(resp["agentId"]), "key": sc.key, "ts": time.time()})
         return
     if tool == "TaskStop":
-        # A stopped advisor fires no SubagentStop: close its pending entry here.
+        # A stopped advisor fires no SubagentStop: close its pending entry here,
+        # whichever scope (main session or worker) dispatched it.
         task = tool_input.get("task_id")
-        pending = load_state(sc.key).get("pending") or []
-        if task and any(isinstance(p, dict) and p.get("agentId") == task for p in pending):
+        if task and os.path.exists(_state_path(_pending_key(sc.sid, task))):
             mark_done(sc.sid, task, "cancelled")
             log("consult-cancelled", sc.sid, agent=task)
         return
@@ -1896,7 +1905,7 @@ def subagent_stop(inp):
     sc = Scope(inp)
     if sc.kind != "worker":
         return
-    waiting = open_consults(sc.sid, load_state(sc.key))
+    waiting = open_consults(sc.sid, sc.key)
     if waiting:
         emit({
             "decision": "block",

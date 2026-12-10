@@ -186,19 +186,21 @@ notification, and reported DONE a second time.
 
 - `PostToolUse` on `Agent`/`Task`: an `async_launched` dispatch to the advisor
   or the security reviewer is still recorded as a consultation (the edit tally
-  resets as before) and is also stored as pending under the dispatcher's state
-  key (the worker's own, inside a worker).
+  resets as before) and is also written as a pending file
+  `<session>.pending.<agentId>.json`, which records the dispatcher's scope
+  (the session, or the worker's own `<session>--<agent_id>` key inside a
+  worker).
 - `SubagentStop` of `fable-advisor:advisor` or `security-advisor:reviewer`:
   writes a marker `<session>.done.<agent_id>.json` before the other checks, so
   it is written in `nudge` mode and with the worker hold off (not in `off`).
-  It is a file of its own because state writes are not locked. The pending
-  list itself is still a field of the shared state file: a parallel hook
-  write (Code Mode `Promise.all`) can drop an entry, and then the gate passes
-  at launch as before 1.14.0. `events.log` shows that as a `plan-gate-pass`
-  between a `consult-recorded` and its `consult-done`.
+- Pending files and markers are one file per agent id, never fields of the
+  shared state file: state writes are not locked, and a Code Mode
+  `Promise.all` of dispatches runs its hooks in parallel. Ids are compared
+  with any `agent-` prefix stripped.
 - `PostToolUse` on `TaskStop` (newly in the matcher): a stopped advisor fires
   no `SubagentStop`, so stopping a pending one writes the marker and logs
-  `consult-cancelled`.
+  `consult-cancelled`, from whichever scope stops it: the main session
+  stopping a worker's advisor releases that worker's hold.
 - A pending entry with no marker, younger than 30 minutes, holds the plan
   gate (`plan-gate-wait`; only one launched in the current planning episode,
   and the two-denial release still applies) and the worker hold
