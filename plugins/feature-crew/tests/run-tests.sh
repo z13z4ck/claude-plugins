@@ -1273,7 +1273,7 @@ else
 fi
 # A worker woken by its verdict writes its transcript again: a record whose
 # transcript changed more than 60 s after the wait began is dropped with no
-# line. A record older than 2 hours is dropped with no line too.
+# line. A record older than 2 hours is dropped once it has been warned about.
 WQ="$CFG/feature-crew/ledger/$SID.wait-aQ.json"
 fx aQ toolu_Q feature-crew:feature-builder wq 0 "claude-opus-5-5"
 notify_r aQ toolu_Q "WAITING-ADVISOR k1"

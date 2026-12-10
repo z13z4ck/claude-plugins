@@ -433,9 +433,12 @@ folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=off` t
   that same file, confirmed live). A record older than 2 hours is dropped
   once it has been warned about, so a stopped or orphaned worker stops
   repeating; one never warned about warns once first, then is dropped.
-  Because the live run sent no notification for the waiting stop, the hook
-  may never see a `WAITING-ADVISOR` line, and then neither the waiting line
-  nor the stall warning comes. fable-advisor 1.14.0 and
+  On Claude Code 2.1.341 (one probe run) the waiting stop sent no
+  notification, so there the waiting line and the stall warning do not
+  fire: a worker stalled on a lost verdict keeps showing as working (and
+  keeps the keep-alive re-arming for up to about 6 hours), and a misrouted
+  notice cannot be forwarded because the main session never learns which
+  worker waits on which advisor. fable-advisor 1.14.0 and
   later wait for the verdict too, rather than counting the dispatch. Workers
   never set `run_in_background: true` on an Agent call: that completion
   notice goes to the main session, never to the worker, and from
@@ -514,7 +517,8 @@ model check; the worker agents stay available for explicit use.
   it, end the turn with `WAITING-ADVISOR <agentId>` when the verdict is
   needed first, and never report DONE or NEEDS-ANSWER, or act on a
   consultation, before it arrives; an advisor that ends without a verdict
-  counts as a failed dispatch. The main session treats a `WAITING-ADVISOR`
+  counts as a failed dispatch. If a notification for that stop arrives
+  (none did on 2.1.341), the main session treats a `WAITING-ADVISOR`
   completion as neither a worker event nor a missing report, the hook warns
   once a wait passes 30 minutes ("likely stalled", at most once per 30
   minutes; the main session then offers to resume the worker as not
