@@ -268,8 +268,10 @@ the command can end unrun. Say so when the user asks for Code Mode for one.
   keep-alive arm; leave its roster item unchanged (it arms no keep-alive
   itself; obey a keep-alive line in the same prompt).
   Reply in one line at most, or not at all. Its later DONE or NEEDS-ANSWER
-  is handled as usual. If the user asks about a waiting worker, say it is
-  waiting on advisor <id> and offer to resume it with SendMessage: "advisor
+  is handled as usual. A completion from that worker after its DONE (a late
+  verdict waking it) is not a worker event either: no report, no resume.
+  If the user asks about a waiting worker, or for status while one waits,
+  say it is waiting on advisor <id> and offer to resume it with SendMessage: "advisor
   <id> has not answered; carry on with `advisor: not consulted: no verdict`;
   use the verdict if it arrives before you report, ignore it after" (not a
   ladder step). Resume only when the user agrees.

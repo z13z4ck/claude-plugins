@@ -794,7 +794,8 @@ fi
 if has_phrase "$O" "not a worker event and not a No report" &&
   has_phrase "$O" "no CLI model check, no roster table and no keep-alive arm; leave its roster item unchanged" &&
   has_phrase "$O" "Reply in one line at most, or not at all" &&
-  has_phrase "$O" "If the user asks about a waiting worker, say it is waiting on advisor <id> and offer to resume it with SendMessage: \"advisor <id> has not answered; carry on with \`advisor: not consulted: no verdict\`; use the verdict if it arrives before you report, ignore it after\" (not a ladder step). Resume only when the user agrees" &&
+  has_phrase "$O" "A completion from that worker after its DONE (a late verdict waking it) is not a worker event" &&
+  has_phrase "$O" "If the user asks about a waiting worker, or for status while one waits, say it is waiting on advisor <id> and offer to resume it with SendMessage: \"advisor <id> has not answered; carry on with \`advisor: not consulted: no verdict\`; use the verdict if it arrives before you report, ignore it after\" (not a ladder step). Resume only when the user agrees" &&
   ! has_phrase "$O" "second keep-alive wake since" &&
   has_phrase "$O" "no DONE or NEEDS-ANSWER block (or \`WAITING-ADVISOR\` line)" &&
   has_phrase "$O" "for an agent this session did not dispatch (never your own fallback-review advisor)" &&
