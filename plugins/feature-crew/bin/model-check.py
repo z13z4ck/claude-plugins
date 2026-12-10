@@ -15,7 +15,9 @@ deduplicated by message.id, and
   - appends a ledger row to <config dir>/feature-crew/ledger/<session_id>.jsonl.
 A completion that is only a `WAITING-ADVISOR <id>` line (the worker ended its
 turn to wait for its advisor's verdict) gets one "... is waiting on its
-advisor" line instead, with no check and no ledger row.
+advisor" line instead, with no check and no ledger row, and is recorded; once
+that wait passes 30 minutes with no report from the worker, any prompt gets
+one "... likely stalled" line (at most once per 30 minutes); see stalls().
 On a keep-alive wake (the orchestrator's background "feature-crew keep-alive"
 sleep finished) it also injects one "[feature-crew] keep-alive: re-arm",
 "... re-arm only if a worker is still working" or "... keep-alive: stop
@@ -368,6 +370,68 @@ WAITING_LINE = ("[feature-crew] worker %s is waiting on its advisor (WAITING-ADV
                 "one line at most, or not at all.")
 
 
+# --- advisor waits ----------------------------------------------------------------------
+# A WAITING-ADVISOR completion is recorded in one file per worker (parallel
+# hooks never write the same file); the worker's next report replaces or
+# clears it. Files outlive compaction, so the stall line still comes.
+STALL_SECONDS = 30 * 60  # fable-advisor also drops a pending consultation after 30 minutes
+STALL_LINE = ("[feature-crew] worker %s has waited %d min for advisor verdict %s: likely stalled. Offer the "
+              "user: resume it with SendMessage telling it the verdict did not arrive (it reports advisor: "
+              "not consulted), or stop it.")
+
+
+def _wait_path(session_id, agent_id="*"):
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", session_id)
+    if agent_id != "*":
+        agent_id = re.sub(r"[^A-Za-z0-9_.-]", "_", agent_id)
+    return os.path.join(config_dir(), "feature-crew", "ledger", "%s.wait-%s.json" % (safe, agent_id))
+
+
+def _load(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            st = json.load(f)
+        return st if isinstance(st, dict) else None
+    except Exception:
+        return None
+
+
+def note_wait(session_id, who, advisor):
+    """Record a WAITING-ADVISOR completion; the same wait seen again keeps its time."""
+    path = _wait_path(session_id, who["agent_id"])
+    old = _load(path)
+    if old and old.get("advisor") == advisor:
+        return
+    _ka_save(path, {"agent_id": who["agent_id"], "advisor": advisor, "ts": time.time(), "warned": None,
+                    "name": who["name"] or who["description"] or who["agent_id"]})
+
+
+def clear_wait(session_id, agent_id):
+    try:
+        os.remove(_wait_path(session_id, agent_id))
+    except OSError:
+        pass
+
+
+def stalls(session_id, now=None):
+    """One STALL_LINE per wait older than STALL_SECONDS, at most once per
+    STALL_SECONDS per wait."""
+    now = time.time() if now is None else now
+    lines = []
+    if not session_id:
+        return lines
+    for path in sorted(glob.glob(_wait_path(session_id))):  # sanitized: no glob characters but the *
+        st = _load(path)
+        ts, warned = (st or {}).get("ts"), (st or {}).get("warned")
+        if not isinstance(ts, (int, float)) or now - ts < STALL_SECONDS:
+            continue
+        if isinstance(warned, (int, float)) and now - warned < STALL_SECONDS:
+            continue
+        lines.append(STALL_LINE % (st.get("name") or st.get("agent_id"), (now - ts) // 60, st.get("advisor")))
+        _ka_save(path, dict(st, warned=now))
+    return lines
+
+
 def run(parent_transcript, session_id, refs, ledger=True):
     lines, done = [], set()
     for _, ref, use_id, waiting in refs:
@@ -378,7 +442,11 @@ def run(parent_transcript, session_id, refs, ledger=True):
         if waiting:
             # No check or row: the worker's later report covers its whole transcript.
             lines.append(WAITING_LINE % (who["name"] or who["description"] or who["agent_id"], waiting))
+            if ledger:
+                note_wait(session_id, who, waiting)
             continue
+        if ledger:
+            clear_wait(session_id, who["agent_id"])
         line, row, dedupe = check(who)
         lines.append(line)
         if ledger:
@@ -576,7 +644,7 @@ def hook():
     refs = completions(text)
     workers = run(tp, sid, refs) if refs else []
     ka = keepalive(text, tp, sid)
-    lines = ([ka] if ka else []) + workers
+    lines = ([ka] if ka else []) + workers + stalls(sid)
     cwd = inp.get("cwd") if isinstance(inp.get("cwd"), str) else os.environ.get("CLAUDE_PROJECT_DIR")
     rf = refresher(text, sid, cwd)
     if rf:

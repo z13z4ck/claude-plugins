@@ -152,11 +152,11 @@ fi
 MANY="$TMP/many"
 mkdir -p "$MANY"
 git_quiet -C "$MANY" init
-# Subject "x" and one- or two-letter names keep 25 lines at most 730 bytes in
-# total (English relative dates, hence LC_ALL=C below), under the 750-byte
-# branch budget, so the line cap is what cuts.
-git_quiet -C "$MANY" commit --allow-empty -m "x"
-for b in a b c d e f g h i j k l m n o p q r s t u v w x y z aa ab ac ad; do
+# An empty subject and one-character names keep 25 lines at most 700 bytes in
+# total (28 each with English relative dates, hence LC_ALL=C below), under
+# the 720-byte branch budget, so the line cap is what cuts.
+git_quiet -C "$MANY" commit --allow-empty --allow-empty-message -m ""
+for b in 0 1 2 3 a b c d e f g h i j k l m n o p q r s t u v w x y z; do
   git_quiet -C "$MANY" branch "crew/$b"
 done
 LC_ALL=C run_hook resume "$MANY"
@@ -796,7 +796,10 @@ if has_phrase "$O" "not a worker event and not a No report" &&
   has_phrase "$O" "no CLI model check, no roster table and no keep-alive arm; leave its roster item unchanged" &&
   has_phrase "$O" "Reply in one line at most, or not at all" &&
   has_phrase "$O" "A completion from that worker after its DONE (a late verdict waking it) is not a worker event" &&
-  has_phrase "$O" "If the user asks about a waiting worker, or for status while one waits, say it is waiting on advisor <id> and offer to resume it with SendMessage: \"advisor <id> has not answered; carry on with \`advisor: not consulted: no verdict\`; use the verdict if it arrives before you report, ignore it after\" (not a ladder step). Resume only when the user agrees" &&
+  has_phrase "$O" "likely stalled\` line (the hook adds it on any prompt, a keep-alive wake included, once a wait passes 30 minutes, at most once per 30 minutes per wait): make its offer to the user in one line" &&
+  has_phrase "$O" "resume that worker with SendMessage: \"advisor <id> has not answered; carry on with \`advisor: not consulted: no verdict\`; use the verdict if it arrives before you report, ignore it after\" (not a ladder step), or stop it; act only on the user's answer" &&
+  ! has_phrase "$O" "If the user asks about a waiting worker" &&
+  has_phrase "$PLUGIN/policy/orchestrator-core.md" "- \`likely stalled\` line: make its offer; act on the answer." &&
   ! has_phrase "$O" "second keep-alive wake since" &&
   has_phrase "$O" "no DONE or NEEDS-ANSWER block (or \`WAITING-ADVISOR\` line)" &&
   has_phrase "$O" "for an agent this session did not dispatch (never your own fallback-review advisor)" &&
@@ -1209,6 +1212,44 @@ if case "$o1" in *"worker wt ran claude-opus-5-5 as chosen (opus tier)."*) true 
   ok "a DONE batched with or quoting a WAITING-ADVISOR line is checked as a report"
 else
   no "a DONE batched with or quoting a WAITING-ADVISOR line is checked as a report" "$o1 | $OUT | rows $n -> $(ledger_rows)"
+fi
+
+# 0.10.0: stall warning. A WAITING-ADVISOR completion records {worker,
+# advisor id, time} in a per-worker file; the worker's next report clears it.
+# Any prompt once the wait passes 30 minutes gets one "likely stalled" line,
+# at most once per 30 minutes. Every hook run is a fresh process, so the
+# record survives a compaction.
+WF="$CFG/feature-crew/ledger/$SID.wait-aZ.json"
+wait_age() { python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d[sys.argv[2]] -= int(sys.argv[3]) * 60; json.dump(d, open(p, "w"))' "$WF" "$1" "$2"; }
+prompt() { OUT="$(hook_in "$1" | CLAUDE_CONFIG_DIR="$CFG" bash "$MC" 2>&1)"; }
+SL="[feature-crew] worker wz has waited 31 min for advisor verdict q9: likely stalled. Offer the user: resume it with SendMessage telling it the verdict did not arrive (it reports advisor: not consulted), or stop it."
+fx aZ toolu_Z feature-crew:feature-builder-sonnet-code wz 0 "claude-sonnet-5-5"
+notify_r aZ toolu_Z "WAITING-ADVISOR q9"
+got=""
+[ -f "$WF" ] && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["advisor"] == "q9" and d["agent_id"] == "aZ" and d["name"] == "wz"' "$WF" 2>/dev/null && got="${got}r"
+prompt "how are the workers doing?"
+has "likely stalled" || got="${got}n"
+[ -f "$WF" ] && wait_age ts 31
+prompt "status?"
+has "$SL" && got="${got}l"
+prompt "status again?"
+has "likely stalled" || got="${got}q"
+[ -f "$WF" ] && wait_age warned 31
+prompt "and now?"
+has "likely stalled" && got="${got}a"
+handback aZ
+[ ! -f "$WF" ] && got="${got}c"
+prompt "later?"
+has "likely stalled" || got="${got}s"
+if [ "$got" = rnlqacs ]; then
+  ok "stall warning: recorded on WAITING, none before 30 min, one line after, no repeat within 30 min, again after, cleared by the report"
+else
+  no "stall warning: recorded on WAITING, none before 30 min, one line after, no repeat within 30 min, again after, cleared by the report" "got $got (want rnlqacs) | $OUT"
+fi
+if [ ! -f "$CFG/feature-crew/ledger/$SID.wait-aV.json" ]; then
+  ok "stall warning: the DONE batched with a WAITING line leaves no wait record"
+else
+  no "stall warning: the DONE batched with a WAITING line leaves no wait record"
 fi
 
 # A notification and a hand-back for the same finished run add one ledger row.

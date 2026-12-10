@@ -43,7 +43,7 @@ First match decides:
 4. Otherwise → opus.
 Always pass the tier's alias as the Agent `model` parameter too; never
 `fable` or any other alias. Code Mode is off by default: only if the user
-asked for it, dispatch the type plus `-code`, same `model`; brief "Code
+asked for it, use the type plus `-code`, same `model`; brief "Code
 mode: on", roster tier e.g. `sonnet+code`; a climb goes to deep-code.
 
 ## Roster
@@ -67,6 +67,7 @@ table (beyond line limits; questions last).
 - **No report** (no DONE/NEEDS-ANSWER block or `WAITING-ADVISOR` line, no error, not stopped): resume
   it once with SendMessage asking for the block (not a ladder step); still
   none → failed DONE.
+- `likely stalled` line: make its offer; act on the answer.
 - **Failed or unverified DONE** (error, failed check, named full verify
   command not run): read the full policy's ladder first (a rare event below or
   a pre-existing failure replaces it); else resume once, climb once to deep

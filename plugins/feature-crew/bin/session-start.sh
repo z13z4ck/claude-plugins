@@ -101,7 +101,7 @@ utf8_cut() {
 }
 
 # crew/* branches with age and subject, plus the worktree each is checked out
-# in, if any. Capped at 25 lines and 750 bytes (wc -c, so multibyte
+# in, if any. Capped at 25 lines and 720 bytes (wc -c, so multibyte
 # subjects count in full), subjects over 72 bytes cut to 69 plus "...", so
 # many or long branches cannot push the output past the cap.
 crew_branches() {
@@ -118,7 +118,7 @@ crew_branches() {
       line="- $name ($when): $subject"
       [ -n "$path" ] && line="$line [worktree: $path]"
       total=$((total + $(printf '%s\n' "$line" | wc -c)))
-      if [ "$total" -gt 750 ]; then
+      if [ "$total" -gt 720 ]; then
         printf -- "- (more not shown; run git branch --list 'crew/*')\n"
         break
       fi

@@ -270,11 +270,14 @@ the command can end unrun. Say so when the user asks for Code Mode for one.
   Reply in one line at most, or not at all. Its later DONE or NEEDS-ANSWER
   is handled as usual. A completion from that worker after its DONE (a late
   verdict waking it) is not a worker event either: no report, no resume.
-  If the user asks about a waiting worker, or for status while one waits,
-  say it is waiting on advisor <id> and offer to resume it with SendMessage: "advisor
-  <id> has not answered; carry on with `advisor: not consulted: no verdict`;
-  use the verdict if it arrives before you report, ignore it after" (not a
-  ladder step). Resume only when the user agrees.
+  A `[feature-crew] worker <name> has waited <N> min for advisor verdict
+  <id>: likely stalled` line (the hook adds it on any prompt, a keep-alive
+  wake included, once a wait passes 30 minutes, at most once per 30 minutes
+  per wait): make its offer to the user in one line, to resume that worker
+  with SendMessage: "advisor <id> has not answered; carry on with `advisor:
+  not consulted: no verdict`; use the verdict if it arrives before you
+  report, ignore it after" (not a ladder step), or stop it; act only on the
+  user's answer.
 - **A subagent's result arrives here instead of in its worker**: if a
   completion notice arrives in this session for an agent this session did not dispatch (never your own fallback-review advisor), forward it
   verbatim with SendMessage at once to the worker that ended its turn with `WAITING-ADVISOR <that id>`.
