@@ -110,7 +110,8 @@ tools. In a session not in Code Mode, a `-code` worker simply runs with the
 normal tools. The brief says "Code mode: on" or "Code mode: off", and the
 roster tier e.g. `sonnet+code` marks an on. Every later dispatch for the
 feature (transient retry, climb, revision, restart after a stop) keeps its
-Code Mode choice, so from a `-code` worker a climb goes to deep-code.
+Code Mode choice, so from a `-code` worker a climb goes to deep-code,
+except after a verify timeout (see the failure ladder).
 Code Mode may not suit a feature whose full verify command runs long: in it
 background Bash is refused and a command that hits its timeout is killed, so
 the command can end unrun. Say so when the user asks for Code Mode for one.
@@ -292,7 +293,7 @@ the command can end unrun. Say so when the user asks for Code Mode for one.
   escalate in this order
   without asking, updating the roster item at each step. This is separate
   from an advisor verdict that asks for changes, which you only offer to
-  the user (see "Act on the verdict"). Check the three rules below first.
+  the user (see "Act on the verdict"). Check the four rules below first.
   - Transient error (check before step 1): if the dispatch or the worker
     failed with a rate-limit or overload error, retry exactly once per
     feature, whichever worker hit it: resume the worker with SendMessage if
@@ -327,13 +328,30 @@ the command can end unrun. Say so when the user asks for Code Mode for one.
     normal DONE (advisor check included), calling the failure out to the
     user. A failure the brief asked the worker to fix is never
     pre-existing.
+  - Code Mode verify timeout (check before step 1): a `-code` worker whose
+    named full verify command ended unrun or was killed by a timeout
+    ("Command timed out", exit 143, the REPL's 10-minute script stop) is
+    not resumed in Code Mode and not climbed to deep-code: the same limit
+    would kill the command again. Dispatch the same tier's base agent type
+    (`feature-crew:feature-builder-sonnet`, `feature-crew:feature-builder`
+    or `feature-crew:feature-builder-deep`, same `model` parameter) with the
+    same brief, "Code mode: off", branch `crew/<slug>-r<N>` from the
+    `-code` worker's branch and the original feature's base as its review
+    base, saving uncommitted work first as under "Stopped by the user".
+    Tell the user in one line that Code Mode was dropped for that worker
+    because its verify hit the script time limit, and update the roster
+    item (tier without `+code`, new branch). This re-dispatch replaces step
+    1's resume and counts as the feature's one ladder step: if it fails
+    too, go to step 3 (no resume, no climb). Any other failure of a `-code`
+    worker follows the ladder below unchanged.
   1. Resume the same worker once with SendMessage, quoting the failure
      evidence (the failing check, its output, any named command not run).
   2. If its next report still fails, climb once, by tier:
      - From the sonnet or opus tier: dispatch a fresh
        `feature-crew:feature-builder-deep` with `model: "opus"` (the deep
        tier), or `feature-crew:feature-builder-deep-code` if the worker was
-       a `-code` type; details below.
+       a `-code` type and its failure was not a verify timeout (that one
+       goes to its base type, above); details below.
      - From the deep or deep+code tier: no climb (the same model and effort would only
        be a retry). Go to step 3, and offer as one of the options a fresh
        deep-tier worker at `max` effort: the Agent tool has no effort

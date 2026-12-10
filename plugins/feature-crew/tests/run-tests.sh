@@ -349,12 +349,12 @@ else
   no "hooks.json registers the UserPromptSubmit model check through bash, no SubagentStop"
 fi
 
-if grep -q '"version": "0.10.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
+if grep -q '"version": "0.10.1"' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'on Fable' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'Fable worker' "$PLUGIN/.claude-plugin/plugin.json"; then
-  ok "plugin.json is 0.10.0 and no longer says workers run on Fable"
+  ok "plugin.json is 0.10.1 and no longer says workers run on Fable"
 else
-  no "plugin.json is 0.10.0 and no longer says workers run on Fable"
+  no "plugin.json is 0.10.1 and no longer says workers run on Fable"
 fi
 
 # 0.6.0: Fable is the advisor only. No worker agent pins it, no dispatch
@@ -527,6 +527,25 @@ for f in orchestrator.md orchestrator-core.md; do
     no "$f: Code Mode per worker, off by default, -code type on request, brief line, roster label, climb"
   fi
 done
+
+# 0.10.1: a -code worker whose full verify command ended unrun or hit a
+# timeout is re-dispatched once on its base type, never climbed to deep-code.
+O="$PLUGIN/policy/orchestrator.md"
+if has_phrase "$O" "Check the four rules below first" &&
+  has_phrase "$O" "Code Mode verify timeout (check before step 1)" &&
+  has_phrase "$O" "ended unrun or was killed by a timeout" &&
+  has_phrase "$O" "not resumed in Code Mode and not climbed to deep-code" &&
+  has_phrase "$O" "the same tier's base agent type" &&
+  has_phrase "$O" "\`crew/<slug>-r<N>\` from the \`-code\` worker's branch" &&
+  has_phrase "$O" "Code Mode was dropped for that worker because its verify hit the script time limit" &&
+  has_phrase "$O" "counts as the feature's one ladder step" &&
+  has_phrase "$O" "if the worker was a \`-code\` type and its failure was not a verify timeout" &&
+  has_phrase "$O" "except after a verify timeout" &&
+  has_phrase "$PLUGIN/policy/orchestrator-core.md" "\`-code\` verify timeout"; then
+  ok "policy: a -code worker's verify timeout re-dispatches its base type once (no Code Mode resume, no deep-code climb)"
+else
+  no "policy: a -code worker's verify timeout re-dispatches its base type once (no Code Mode resume, no deep-code climb)"
+fi
 
 # The deep worker is both the deep-tier first dispatch and the climb target,
 # no longer escalation-only, and it is not a Fable tier.

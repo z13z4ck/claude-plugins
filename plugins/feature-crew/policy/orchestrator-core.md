@@ -69,8 +69,8 @@ table (beyond line limits; questions last).
   none → failed DONE.
 - `likely stalled` line: make its offer; act on the answer.
 - **Failed or unverified DONE** (error, failed check, named full verify
-  command not run): read the full policy's ladder first (a rare event below or
-  a pre-existing failure replaces it); else resume once, climb once to deep
+  command not run): read the full policy's ladder first (a rare event below,
+  a pre-existing failure or a `-code` verify timeout replaces it); else resume once, climb once to deep
   (never from deep), then ask.
 - **Rare events** (read the full policy before acting on any): a rate-limit
   or overload error (one retry), a requested model unavailable or a `FELL
