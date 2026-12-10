@@ -1222,7 +1222,7 @@ fi
 WF="$CFG/feature-crew/ledger/$SID.wait-aZ.json"
 wait_age() { python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d[sys.argv[2]] -= int(sys.argv[3]) * 60; json.dump(d, open(p, "w"))' "$WF" "$1" "$2"; }
 prompt() { OUT="$(hook_in "$1" | CLAUDE_CONFIG_DIR="$CFG" bash "$MC" 2>&1)"; }
-SL="[feature-crew] worker wz has waited 31 min for advisor verdict q9: likely stalled. Offer the user: resume it with SendMessage telling it the verdict did not arrive (it reports advisor: not consulted), or stop it."
+SL="for advisor verdict q9: likely stalled. Offer the user: resume it with SendMessage telling it the verdict did not arrive (it reports advisor: not consulted), or stop it."
 fx aZ toolu_Z feature-crew:feature-builder-sonnet-code wz 0 "claude-sonnet-5-5"
 notify_r aZ toolu_Z "WAITING-ADVISOR q9"
 got=""
@@ -1230,21 +1230,29 @@ got=""
 prompt "how are the workers doing?"
 has "likely stalled" || got="${got}n"
 [ -f "$WF" ] && wait_age ts 31
-prompt "status?"
-has "$SL" && got="${got}l"
+# The same wait seen again (the other completion form) keeps its time, and a
+# CLI check with --no-ledger leaves the record alone. That notification is a
+# prompt too, so it already carries the stall line.
+notify_r aZ toolu_Z "WAITING-ADVISOR q9"
+CLAUDE_CONFIG_DIR="$CFG" bash "$MC" --agent aZ --transcript "$PARENT" --no-ledger >/dev/null 2>&1
+{ has "[feature-crew] worker wz has waited 31 min $SL" || has "[feature-crew] worker wz has waited 32 min $SL"; } && got="${got}l"
 prompt "status again?"
 has "likely stalled" || got="${got}q"
 [ -f "$WF" ] && wait_age warned 31
 prompt "and now?"
 has "likely stalled" && got="${got}a"
+# A new advisor id starts a new wait.
+notify_r aZ toolu_Z "WAITING-ADVISOR q10"
+prompt "and then?"
+has "likely stalled" || got="${got}w"
 handback aZ
 [ ! -f "$WF" ] && got="${got}c"
 prompt "later?"
 has "likely stalled" || got="${got}s"
-if [ "$got" = rnlqacs ]; then
-  ok "stall warning: recorded on WAITING, none before 30 min, one line after, no repeat within 30 min, again after, cleared by the report"
+if [ "$got" = rnlqawcs ]; then
+  ok "stall warning: recorded on WAITING (same id keeps its time, --no-ledger leaves it), none before 30 min, one line after, no repeat within 30 min, again after, a new id restarts, cleared by the report"
 else
-  no "stall warning: recorded on WAITING, none before 30 min, one line after, no repeat within 30 min, again after, cleared by the report" "got $got (want rnlqacs) | $OUT"
+  no "stall warning: recorded on WAITING (same id keeps its time, --no-ledger leaves it), none before 30 min, one line after, no repeat within 30 min, again after, a new id restarts, cleared by the report" "got $got (want rnlqawcs) | $OUT"
 fi
 if [ ! -f "$CFG/feature-crew/ledger/$SID.wait-aV.json" ]; then
   ok "stall warning: the DONE batched with a WAITING line leaves no wait record"
@@ -1770,11 +1778,15 @@ LROOT="$TMP/$(printf 'p%.0s' $(seq 1 $((199 - ${#TMP}))))"
 ln -s "$PLUGIN" "$LROOT"
 OUT="$(cd "$LONG" && printf '{"source":"resume","cwd":"%s"}' "$LONG" |
   CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 CLAUDE_PLUGIN_ROOT="$LROOT" bash "$LROOT/bin/session-start.sh" 2>&1)"
+# The fixture's branch lines rarely fill the budget: judge the ceiling, with
+# the printed branch lines swapped for the whole cap read from the hook.
+CAP="$(grep -o 'total" -gt [0-9]*' "$HOOK" | grep -o '[0-9]*$')"
+ceil=$(($(bytes) - $(printf '%s\n' "$OUT" | grep '^- crew/' | wc -c) + ${CAP:-99999}))
 if [ "${#LROOT}" -eq 200 ] && has "$CM_OFF" && has "more not shown" && has "$LROOT/policy/orchestrator.md" &&
-  [ "$(bytes)" -le 7500 ]; then
-  ok "session-start worst case with a 200-character plugin path leaves 500 bytes under 8,000 ($(bytes))"
+  [ "$ceil" -le 7500 ]; then
+  ok "session-start worst case with a 200-character plugin path leaves 500 bytes under 8,000 (ceiling $ceil, measured $(bytes))"
 else
-  no "session-start worst case with a 200-character plugin path leaves 500 bytes under 8,000" "bytes $(bytes), path ${#LROOT}"
+  no "session-start worst case with a 200-character plugin path leaves 500 bytes under 8,000" "ceiling $ceil, bytes $(bytes), cap $CAP, path ${#LROOT}"
 fi
 
 for f in orchestrator.md orchestrator-core.md; do

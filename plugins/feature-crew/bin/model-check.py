@@ -380,11 +380,14 @@ STALL_LINE = ("[feature-crew] worker %s has waited %d min for advisor verdict %s
               "not consulted), or stop it.")
 
 
-def _wait_path(session_id, agent_id="*"):
+def _wait_path(session_id, agent_id=None):
+    """The wait file of one worker; with no agent id, a glob for all of the
+    session's (only its directory needs escaping: the names are sanitized)."""
+    d = os.path.join(config_dir(), "feature-crew", "ledger")
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", session_id)
-    if agent_id != "*":
-        agent_id = re.sub(r"[^A-Za-z0-9_.-]", "_", agent_id)
-    return os.path.join(config_dir(), "feature-crew", "ledger", "%s.wait-%s.json" % (safe, agent_id))
+    if agent_id is None:
+        return os.path.join(glob.escape(d), "%s.wait-*.json" % safe)
+    return os.path.join(d, "%s.wait-%s.json" % (safe, re.sub(r"[^A-Za-z0-9_.-]", "_", agent_id)))
 
 
 def _load(path):
@@ -420,7 +423,7 @@ def stalls(session_id, now=None):
     lines = []
     if not session_id:
         return lines
-    for path in sorted(glob.glob(_wait_path(session_id))):  # sanitized: no glob characters but the *
+    for path in sorted(glob.glob(_wait_path(session_id))):
         st = _load(path)
         ts, warned = (st or {}).get("ts"), (st or {}).get("warned")
         if not isinstance(ts, (int, float)) or now - ts < STALL_SECONDS:
