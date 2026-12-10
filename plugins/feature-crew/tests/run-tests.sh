@@ -545,6 +545,9 @@ if has_phrase "$O" "Check the four rules below first" &&
   has_phrase "$O" "exit 124 or 143" &&
   has_phrase "$O" "A feature's first \`-code\` worker, before any resume or climb" &&
   has_phrase "$O" "if it fails too, go to step 3 (no resume, no climb" &&
+  has_phrase "$O" "A timeout from a later \`-code\` worker (after a resume or a climb to deep-code) goes to step 3 as well" &&
+  has_phrase "$O" "the Transient-error rule wins over this one" &&
+  has_phrase "$O" "a transient retry or a restart after a stop does not count" &&
   has_phrase "$O" "the feature stays off Code Mode and its live branch is \`crew/<slug>-r<N>\`" &&
   has_phrase "$O" "rule above applies, or the Code Mode verify timeout rule does" &&
   has_phrase "$PLUGIN/policy/orchestrator-core.md" "\`-code\` verify timeout"; then

@@ -201,13 +201,14 @@ session they get the normal direct tools (Agent, Bash, Edit, Read, Write,
 - **Long verify commands.** Background Bash is refused in Code Mode and a
   command that hits its timeout is killed, so a feature whose full verify
   command runs long may end with it unrun (which starts the failure
-  ladder). Keep such features on the base tiers. From 0.10.1 a `-code`
-  worker whose full verify command ended unrun or was killed by a timeout
+  ladder). Keep such features on the base tiers. From 0.10.1 a feature's
+  first `-code` worker whose full verify command ended unrun or was killed by a timeout
   is not resumed in Code Mode or climbed to deep-code: the orchestrator
   re-dispatches the same tier's base type with the same brief (branch
   `crew/<slug>-r<N>`), tells you Code Mode was dropped for that worker, and
   counts that as the feature's one ladder step; the feature then stays off
-  Code Mode. A baseline killed by the same limit does not count as
+  Code Mode. A timeout from a later `-code` worker goes to you, and a
+  verify skipped or blocked for another reason is not a timeout. A baseline killed by the same limit does not count as
   pre-existing. Other failures climb to deep-code as before.
 - **No keep-alive.** Background Bash is refused inside the REPL, so the
   keep-alive sleep cannot run in a Code Mode orchestrator session (see
@@ -529,13 +530,16 @@ model check; the worker agents stay available for explicit use.
 
 - **0.10.1** — The failure ladder gets an exit from Code Mode. Code Mode
   scripts stop after 10 minutes, so a verify command killed by that limit
-  would be killed again at the deep-code tier. Now a `-code` worker whose
-  named full verify command ended unrun or hit a timeout ("Command timed
+  would be killed again at the deep-code tier. Now a feature's first `-code` worker whose
+  named full verify command was killed by a timeout ("Command timed
   out", exit 124 or 143, the REPL's 10-minute stop) is re-dispatched on the same
   tier's base type (`crew/<slug>-r<N>` from its branch, original base as
   review base) with a one-line note that Code Mode was dropped; that
   re-dispatch replaces the resume and counts as the feature's one ladder
-  step. Any other `-code` failure still climbs to deep-code.
+  step, and the feature stays off Code Mode. It wins over the pre-existing
+  exception (a baseline killed by the same limit is not pre-existing); a
+  later `-code` worker's timeout goes to the user. Any other `-code`
+  failure still climbs to deep-code.
 - **0.10.0** — Code Mode per worker, off by default (checked on Claude Code
   2.1.341). The three tier agents carry `disallowedTools: REPL`, so they
   keep their direct tools in a Code Mode session; new

@@ -332,8 +332,12 @@ the command can end unrun. Say so when the user asks for Code Mode for one.
   - Code Mode verify timeout (check before step 1): a verify timeout means
     the named full verify command ended unrun or was killed by a timeout
     ("Command timed out", exit 124 or 143, the REPL's 10-minute script
-    stop). A feature's first `-code` worker, before any resume or climb,
-    whose report shows one is not resumed in Code Mode and not climbed to
+    stop); a command unrun for another reason (skipped, a missing tool,
+    dependency or credential, a transient error) is not one, and the
+    Transient-error rule wins over this one. A feature's first `-code`
+    worker, before any resume or climb (a transient retry or a restart
+    after a stop does not count), whose report, error or verify log shows
+    one is not resumed in Code Mode and not climbed to
     deep-code: the same limit would kill the command again. This rule wins
     over the pre-existing exception (a baseline killed by the same limit
     is not pre-existing); Requested-model-unavailable wins over it.
@@ -413,7 +417,8 @@ the command can end unrun. Say so when the user asks for Code Mode for one.
 - To revise a feature whose worker has finished, first resume that worker with
   SendMessage; it keeps its history and branch. If it cannot be resumed,
   dispatch a new worker of the feature's current tier with base branch `crew/<slug>` (or
-  `crew/<slug>-deep` after an escalation) and new branch `crew/<slug>-r<N>`,
+  `crew/<slug>-deep` after an escalation; in general the feature's live
+  branch) and new branch `crew/<slug>-r<N>`,
   and name the original feature's base in the brief as the base for its
   review step, so its review covers the whole feature.
 
