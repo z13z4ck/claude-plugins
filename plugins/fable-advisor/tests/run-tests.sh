@@ -1613,7 +1613,7 @@ in_worker t_prompt "Build it"
 worker_hook post-tool asw1 "$WK" "$(adv_async aW1)"
 in_worker t_consult
 grep -q "\"key\": \"$SID--asw1\"" "$FABLE_ADVISOR_HOME/state/$SID.pending.aW1.json" && ! grep -q '"pending"' "$(wstate asw1)" \
-  && ok "AC2 a worker's async dispatch is pending under the worker's own state key" || no "worker pending stored in the wrong state" "$(cat "$FABLE_ADVISOR_HOME/state/$SID.pending.aW1.json" 2>/dev/null)"
+  && ok "AC2 a worker's async dispatch is pending with the worker's own scope key" || no "worker pending stored in the wrong state" "$(cat "$FABLE_ADVISOR_HOME/state/$SID.pending.aW1.json" 2>/dev/null)"
 worker_hook subagent-stop asw1 "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE\nbranch: crew/x"'
 r="$(jget "$HOOK_OUT" reason)"
 [ "$(jget "$HOOK_OUT" decision)" = "block" ] && contains "$r" "verdict has not arrived" \
@@ -1685,6 +1685,19 @@ put_pending aOldW "$SID--asw4" -1860
 worker_hook subagent-stop asw4 "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE"'
 [ -z "$HOOK_OUT" ] && ok "AC4 a stale pending does not hold a worker either" || no "stale pending held the worker" "$HOOK_OUT"
 
+# Pending files are session-wide; only the dispatcher's own scope waits on one.
+new_worker acs as1x
+put_pending aMainX "$SID" -60; put_pending aOtherW "$SID--as2x" -60
+in_worker t_prompt "Build it"; in_worker t_consult
+worker_hook subagent-stop as1x "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE"'
+[ -z "$HOOK_OUT" ] && ok "scope: the main session's and another worker's pending consults do not hold this worker" || no "foreign pending held the worker" "$HOOK_OUT"
+t_prompt "plan it"; t_enter_plan; t_consult
+run_hook plan-gate '"tool_name":"ExitPlanMode"'
+is_plan_deny "$HOOK_OUT" && ok "scope: the session's own pending consult still holds its plan gate" || no "own pending ignored" "$HOOK_OUT"
+rm -f "$FABLE_ADVISOR_HOME/state/$SID.pending.aMainX.json"
+run_hook plan-gate '"tool_name":"ExitPlanMode"'
+[ -z "$HOOK_OUT" ] && ok "scope: a worker's pending consult does not hold the main plan gate" || no "worker pending held the main gate" "$HOOK_OUT"
+
 # Code Mode fires a Promise.all of dispatches as parallel hook processes: no
 # pending entry may be lost to another process's write.
 new_transcript ac7
@@ -1705,7 +1718,8 @@ adv_done aP8
 run_hook plan-gate '"tool_name":"ExitPlanMode"'
 [ -z "$HOOK_OUT" ] && ok "AC1 ... and the gate passes once all eight are back" || no "gate shut after all parallel verdicts" "$HOOK_OUT"
 # The same race made deterministic: a second dispatch's hook runs completely
-# between the first one's state load and its pending write.
+# just before the first one writes its pending entry (with the old shared
+# state field: between its load and its save).
 new_transcript ac7b
 t_prompt "plan it"; t_enter_plan
 py - "$BIN" "$SID" "$T" <<'PYEOF'
