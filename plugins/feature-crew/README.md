@@ -13,12 +13,13 @@ No commands to learn. Install, enable in a project, and talk normally.
 
 | Component | Purpose |
 |---|---|
-| `agents/feature-builder.md` | The worker, opus tier (the default): `background: true`, `isolation: worktree`, `model: opus`, `effort: medium`. Branches as `crew/<slug>`, stays in its assigned files, plans a check per acceptance criterion before coding, consults `fable-advisor:advisor` itself when installed, runs its checks into a log outside the tree, commits, and ends with a fixed `DONE` or `NEEDS-ANSWER` block that carries `model:` and `advisor:` lines. |
+| `agents/feature-builder.md` | The worker, opus tier (the default): `background: true`, `isolation: worktree`, `model: opus`, `effort: medium`, `disallowedTools: REPL` (Code Mode off). Branches as `crew/<slug>`, stays in its assigned files, plans a check per acceptance criterion before coding, consults `fable-advisor:advisor` itself when installed, runs its checks into a log outside the tree, commits, and ends with a fixed `DONE` or `NEEDS-ANSWER` block that carries `model:` and `advisor:` lines. |
 | `agents/feature-builder-sonnet.md` | The sonnet tier: the same prompt at `model: sonnet`, `effort: medium`, for well-scoped briefs (see [Model routing](#model-routing)). |
-| `agents/feature-builder-deep.md` | The deep tier: the same prompt at `model: opus`, `effort: xhigh`. Dispatched first for briefs with a deep trigger, and as the one climb when a sonnet- or opus-tier worker still fails its checks after one resume. Plugin agent files cannot share text, so the three are copies: keep them identical apart from `name`, `description`, `model` and `effort` — `tests/run-tests.sh` fails if they drift. |
+| `agents/feature-builder-deep.md` | The deep tier: the same prompt at `model: opus`, `effort: xhigh`. Dispatched first for briefs with a deep trigger, and as the one climb when a sonnet- or opus-tier worker still fails its checks after one resume. Plugin agent files cannot share text, so the tiers are copies: keep all six worker files identical apart from `name`, `description`, `model`, `effort` and `disallowedTools` — `tests/run-tests.sh` fails if they drift. |
+| `agents/feature-builder-code.md`, `-sonnet-code.md`, `-deep-code.md` | The Code Mode variants of the three tiers: the same prompt, model and effort, without `disallowedTools`, so in a Code Mode session they keep the REPL tool. Dispatched only when you ask for Code Mode (see [Code Mode per worker](#code-mode-per-worker)). |
 | `hooks/hooks.json` | A `SessionStart` hook, on every start source, that runs `bin/session-start.sh`, and a `UserPromptSubmit` hook that runs `bin/model-check.sh`. |
 | `bin/model-check.py` (+ `model-check.sh`) | The model check. On a worker's completion notice it reads the worker's transcript, compares the models it ran on with the tier it was dispatched as, adds one `[feature-crew]` line for the main session, and appends a ledger row with the worker's token use. On a keep-alive wake it adds the re-arm or stop line (see [Keep the cache warm](#keep-the-cache-warm)), and on every 10th user prompt the [Refresher](#refresher) block. Also a CLI (`--agent <id>`) the policy falls back to. Python 3, no dependencies, fail-open. |
-| `bin/session-start.sh` | Injects `policy/orchestrator-core.md` and the absolute path of `policy/orchestrator.md` so the main session delegates instead of implementing, keeps a roster, and resumes workers with your answers. Adds a session note after `compact` (re-read the roster), and after `resume`, `fork` or `clear` (earlier workers are gone or out of reach; here are the `crew/*` branches that exist, with their worktrees). Outside a git work tree it prints a one-line "inactive" note instead, since workers need worktrees. With `FEATURE_CREW_KEEPALIVE=off` or in an unattended session (`CLAUDE_CODE_SESSION_ATTENDED=0`) it adds a line saying keep-alive is off. Bash and git only, no jq or Python. |
+| `bin/session-start.sh` | Injects `policy/orchestrator-core.md` and the absolute path of `policy/orchestrator.md` so the main session delegates instead of implementing, keeps a roster, and resumes workers with your answers. Adds a session note after `compact` (re-read the roster), and after `resume`, `fork` or `clear` (earlier workers are gone or out of reach; here are the `crew/*` branches that exist, with their worktrees). Outside a git work tree it prints a one-line "inactive" note instead, since workers need worktrees. With `FEATURE_CREW_KEEPALIVE=off`, in an unattended session (`CLAUDE_CODE_SESSION_ATTENDED=0`) or in a Code Mode session (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` set to 1, true or yes) it adds a line saying keep-alive is off. Bash and git only, no jq or Python. |
 | `policy/orchestrator.md` | The full orchestrator rules. Edit this file to change how the main session behaves. |
 | `policy/orchestrator-core.md` | The compact core the hook injects on every start. Keep it in step with `orchestrator.md` (the tests compare their tier tables). |
 | `tests/run-tests.sh` | `bash tests/run-tests.sh` — exercises the hook against throwaway repos and checks the plugin files agree. |
@@ -130,6 +131,45 @@ check does not confirm (it checks the model, not the effort).
   NEEDS-ANSWER or resume adds a row, so use the last row per `agent_id`;
   advisor consultations inside the worker are not counted.
   There is no costs command or price table: the ledger is raw data.
+
+## Code Mode per worker
+
+Claude Code's Code Mode is turned on per session with
+`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`, set in the `env` block of your user
+`settings.json` or in the shell that starts `claude` (project settings do not
+turn it on). In it the model's only direct tools are `REPL` and `Poll`, and
+every other tool is called from JavaScript.
+
+From 0.10.0 Code Mode is chosen per worker and is **off by default**. The
+three tier agents carry `disallowedTools: REPL`, so even in a Code Mode
+session they get the normal direct tools (Agent, Bash, Edit, Read, Write,
+...). Each tier has a Code Mode variant that keeps REPL:
+
+| Tier | Agent | Model, effort |
+|---|---|---|
+| sonnet+code | `feature-builder-sonnet-code` | Sonnet, `medium` |
+| opus+code | `feature-builder-code` | Opus, `medium` |
+| deep+code | `feature-builder-deep-code` | Opus, `xhigh` |
+
+- **Asking for it.** Say so when you hand over the feature ("use Code Mode
+  for this one") or for the session ("Code Mode for all workers"). The main
+  session picks the tier as usual and dispatches that tier's `-code` agent
+  with the same `model` parameter. The brief says `Code mode: on` or
+  `Code mode: off`, and the roster shows the tier as e.g. `sonnet+code`.
+  A retry, the climb (to `feature-builder-deep-code`), a revision or a
+  restart after a stop keeps the feature's choice.
+- **Only in a Code Mode session.** A `-code` worker in a session without
+  Code Mode simply runs with the normal tools, like its base tier.
+- **Inside a Code Mode worker** an Agent call made from a script always
+  returns `async_launched`; the worker waits for the advisor's verdict with
+  `Poll` and never reports DONE before it arrives. Hooks still see every
+  tool call made from a script under its real name, so ponytail and
+  fable-advisor work unchanged. fable-advisor enforces a `-code` worker only
+  if its worker list names it; on versions whose default list does not, add
+  the `-code` names to `FABLE_ADVISOR_SUBAGENTS`.
+- **No keep-alive.** Background Bash is refused inside the REPL, so the
+  keep-alive sleep cannot run in a Code Mode orchestrator session (see
+  [Keep the cache warm](#keep-the-cache-warm)).
 
 ## Quality and escalation
 
@@ -246,6 +286,12 @@ The model-check hook adds `[feature-crew] keep-alive: re-arm` (wake 1),
   SessionStart hook says keep-alive is off there too. An unset or other
   value counts as attended.
 
+In a Code Mode session (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` set to 1, true or
+yes, any case) the SessionStart hook says `Keep-alive is off (Code Mode
+session: background Bash is unavailable)`, so the orchestrator never arms
+it: background Bash is refused inside the REPL, and a `sleep` given a
+timeout there is killed rather than backgrounded.
+
 If the hook cannot tell (no transcript, a parse error) it says re-arm. In
 auto mode the sleep needs no permission; other permission modes may prompt
 for it, so allowlist `Bash(sleep 2700)` to keep wakes silent.
@@ -318,7 +364,9 @@ folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=off` t
   the worker that started it, so a worker that backgrounds its advisor and
   waits never wakes up. If such a notice does reach the main session, it
   forwards the result to the worker. From fable-advisor 1.10.0 its hooks deny
-  a worker's background dispatch outright.
+  a worker's background dispatch outright. A Code Mode worker's dispatches
+  are always async (see [Code Mode per worker](#code-mode-per-worker)); it
+  waits with `Poll`.
 - A worker you stop cannot be resumed. The main session saves all of its
   uncommitted work, new and binary files included, as a patch and offers a
   new worker on `crew/<slug>-r<N>` that applies it.
@@ -341,7 +389,7 @@ folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=off` t
   consultations. The ledger records each worker's own tokens (not the advisor
   consultations it ran, which have their own transcripts).
   To change a tier's model or effort, edit `model:` and `effort:` in its
-  agent file and the alias tables in `policy/orchestrator.md` and
+  agent file and its `-code` copy, and the alias tables in `policy/orchestrator.md` and
   `policy/orchestrator-core.md` together: the
   model check compares the models run against the tier's model in
   `bin/model-check.py` (`TIERS`), so update it too, or a tier pointed at
@@ -375,6 +423,23 @@ model check; the worker agents stay available for explicit use.
 
 ## Changelog
 
+- **0.10.0** — Code Mode per worker, off by default (checked on Claude Code
+  2.1.341). The three tier agents carry `disallowedTools: REPL`, so they
+  keep their direct tools in a Code Mode session; new
+  `feature-builder-code`, `feature-builder-sonnet-code` and
+  `feature-builder-deep-code` run the same prompt, model and effort with
+  REPL on, and the orchestrator dispatches them only when you ask for Code
+  Mode for a worker or for all workers. Briefs say `Code mode: on|off`, the
+  roster shows e.g. `sonnet+code`, and every retry, climb, revision or
+  restart keeps the choice. The model check counts a `-code` worker as its
+  base tier (its ledger row keeps the `-code` type). The worker prompt now
+  says an Agent dispatch may return `async_launched` (always, in Code Mode):
+  wait for the verdict (with `Poll` in Code Mode) and never report DONE
+  before it. The SessionStart hook turns keep-alive off in a Code Mode
+  session (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` 1/true/yes), where
+  background Bash is refused. The core policy was trimmed (intro, the deep
+  tier's model repeat, the roster re-read note, a parenthetical) so every
+  start source stays within its old byte size.
 - **0.9.0** — Three worker rules from Lauren Tan's talk "All code is slop
   (except mine)": a behaviour bug the advisor flags in review first gets a
   check that fails, logged as a `red` run, before the fix (or "no red run:
