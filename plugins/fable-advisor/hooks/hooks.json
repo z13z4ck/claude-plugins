@@ -48,7 +48,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|Agent|Task",
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|Agent|Task|TaskStop",
         "hooks": [
           {
             "type": "command",

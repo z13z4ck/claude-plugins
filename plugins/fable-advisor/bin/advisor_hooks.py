@@ -15,21 +15,27 @@ deletes is never re-added; FABLE_ADVISOR_CLAUDE_MD=off opts out).
   prompt         UserPromptSubmit: recognise decision / planning / stalled-fix /
                  review prompts and state that the policy applies to this turn
   plan-gate      PreToolUse ExitPlanMode: deny until the plan was sent to the
-                 advisor in this planning episode (releases after two denials)
+                 advisor in this planning episode and, for an async dispatch,
+                 its verdict is back (releases after two denials)
   pre-agent      PreToolUse Agent|Task: deny an enforced worker's background
                  dispatch (run_in_background), whose completion notice would go
                  to the parent session and leave the worker waiting forever
   post-tool      PostToolUse Edit|Write|MultiEdit|NotebookEdit|Bash: nudge each
                  time another N distinct files were edited since the last
                  consultation; PostToolUse Agent|Task: record a consultation
+                 (and, when it returned async_launched, a pending entry);
+                 PostToolUse TaskStop: close a stopped advisor's pending entry
   stop-audit     Stop: hold the turn once when it edited >= N files with no
                  consultation, asking for a verification review of the change set
   subagent-start SubagentStart: inject a worker policy into enforced subagent
                  types (feature-crew:feature-builder,
-                 feature-crew:feature-builder-sonnet and
-                 feature-crew:feature-builder-deep by default)
-  subagent-stop  SubagentStop: hold an enforced worker once when it edited >= N
-                 files since its last consultation, asking for a review first
+                 feature-crew:feature-builder-sonnet,
+                 feature-crew:feature-builder-deep and their -code
+                 variants by default)
+  subagent-stop  SubagentStop: mark an advisor run done (closes its pending
+                 entry); hold an enforced worker while its consultation's verdict
+                 is out, and once when it edited >= N files since its last
+                 consultation, asking for a review first
   status         plain-text summary for /fable-advisor:status
   claude-md      claude-md [install|remove|status] for /fable-advisor:claude-md
 
@@ -65,7 +71,8 @@ Configuration (environment variables, e.g. via settings.json "env"):
   FABLE_ADVISOR_SUBAGENTS       comma list of enforced subagent types
                                 (feature-crew:feature-builder,
                                 feature-crew:feature-builder-sonnet,
-                                feature-crew:feature-builder-deep); none disables
+                                feature-crew:feature-builder-deep and the
+                                same three with -code); none disables
   FABLE_ADVISOR_SUBAGENT_STOP   0 disables the worker end-of-run hold
   FABLE_ADVISOR_CLAUDE_MD       0 stops the automatic user CLAUDE.md block
   FABLE_ADVISOR_HOME            state + events.log dir (~/.claude/fable-advisor)
@@ -92,7 +99,12 @@ DISPATCH_TOOLS = {"Agent", "Task"}
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 STATE_MAX_AGE = 7 * 86400
 DEFAULT_WORKERS = ("feature-crew:feature-builder,feature-crew:feature-builder-sonnet,"
-                   "feature-crew:feature-builder-deep")
+                   "feature-crew:feature-builder-deep,feature-crew:feature-builder-code,"
+                   "feature-crew:feature-builder-sonnet-code,feature-crew:feature-builder-deep-code")
+# An async (launched) consultation whose verdict is not back after this long
+# no longer holds a gate: the advisor died without a SubagentStop, or its
+# stop was missed.
+PENDING_MAX_AGE = 30 * 60
 
 DISPATCH = (
     'dispatch the fable-advisor:advisor agent (Agent tool, subagent_type '
@@ -248,6 +260,34 @@ def state_consult_after(state, epoch):
     if not isinstance(lc, (int, float)):
         return False
     return epoch is None or lc > epoch
+
+
+def _done_key(sid, agent_id):
+    """State key of the marker saying an advisor run ended. A file of its own:
+    state writes are unlocked load-then-save, so the advisor's SubagentStop
+    must never rewrite the dispatcher's state file under its feet."""
+    return "%s.done.%s" % (sid, agent_id)
+
+
+def mark_done(sid, agent_id, how):
+    save_state(_done_key(sid, agent_id), {"ts": time.time(), "how": how})
+
+
+def open_consults(sid, state, since=None):
+    """agentIds of async consultations still waiting for their verdict:
+    launched (state["pending"]), no completion marker, younger than
+    PENDING_MAX_AGE and, when `since` is given, launched after it."""
+    now = time.time()
+    out = []
+    for p in state.get("pending") or []:
+        aid, ts = (p.get("agentId"), p.get("ts")) if isinstance(p, dict) else (None, None)
+        if not aid or not isinstance(ts, (int, float)) or now - ts > PENDING_MAX_AGE:
+            continue
+        if since is not None and ts <= since:
+            continue
+        if not os.path.exists(_state_path(_done_key(sid, aid))):
+            out.append(str(aid))
+    return out
 
 
 def reap_state():
@@ -892,7 +932,9 @@ def policy_text():
         "merge them into your prose. This overrides any brevity or output-style instruction. "
         "If MODEL is not Fable, label the verdict \"ADVISOR RUNNING DEGRADED\" above the quote. If the dispatch fails, "
         "retry once with model \"opus\" and label it degraded. Never skip a consultation because the "
-        "built-in advisor tool is unavailable — this agent is the replacement path.",
+        "built-in advisor tool is unavailable — this agent is the replacement path. "
+        "Agent calls may return async_launched: the verdict arrives later as a task-notification (in Code "
+        "Mode, call Poll to wait for it); never act on or report a consultation before its verdict arrives.",
         "",
         "3. HOOKS IN FORCE: ExitPlanMode is denied until the plan was sent to the advisor; a nudge fires "
         "once %d distinct files were edited since the last consultation; a turn that edited %d+ files "
@@ -1448,20 +1490,30 @@ def plan_gate(inp):
     sid = inp.get("session_id", "")
     scan = Scan(tp)
     start = scan.plan_episode_start()
-    if scan.consulted_after(start):
+    state = load_state(sid)
+    # A consultation launched in this episode counts only once its verdict is back.
+    waiting = open_consults(sid, state, scan.ts_at(start))
+    if not waiting and scan.consulted_after(start):
         log("plan-gate-pass", sid)
         return
-    if state_consult_after(load_state(sid), scan.ts_at(start)):
+    if not waiting and state_consult_after(state, scan.ts_at(start)):
         log("plan-gate-pass", sid, source="state")
         return
     prior = scan.exit_attempts_since(start, exclude_id=inp.get("tool_use_id"))
-    reason = (
-        "[fable-advisor] This plan has not been reviewed by the advisor. Before exiting plan mode, %s "
-        "with the full plan, the files it touches and its assumptions; ask for wrong assumptions, "
-        "missing steps, ordering risks and cheaper alternatives. Fold accepted findings into the plan, "
-        "%s, then call ExitPlanMode again. If the "
-        "dispatch fails, retry once with model \"opus\" and label the verdict degraded." % (DISPATCH, RELAY)
-    )
+    if waiting:
+        reason = (
+            "[fable-advisor] The advisor's verdict has not arrived yet: the consultation was launched "
+            "and is still running. Wait for it (it arrives as a task-notification; in Code Mode, call "
+            "Poll), fold accepted findings into the plan, %s, then call ExitPlanMode again." % RELAY
+        )
+    else:
+        reason = (
+            "[fable-advisor] This plan has not been reviewed by the advisor. Before exiting plan mode, %s "
+            "with the full plan, the files it touches and its assumptions; ask for wrong assumptions, "
+            "missing steps, ordering risks and cheaper alternatives. Fold accepted findings into the plan, "
+            "%s, then call ExitPlanMode again. If the "
+            "dispatch fails, retry once with model \"opus\" and label the verdict degraded." % (DISPATCH, RELAY)
+        )
     if CFG.mode == "nudge":
         context("PreToolUse", reason)
         log("plan-gate-nudge", sid)
@@ -1471,8 +1523,9 @@ def plan_gate(inp):
         # user keeps their veto over an unreviewed plan.
         context(
             "PreToolUse",
-            "[fable-advisor] Plan gate released after %d denials without an advisor consultation. "
-            "Tell the user the plan is proceeding unreviewed and why." % len(prior),
+            "[fable-advisor] Plan gate released after %d denials %s. "
+            "Tell the user the plan is proceeding unreviewed and why."
+            % (len(prior), "before the advisor's verdict arrived" if waiting else "without an advisor consultation"),
         )
         log("plan-gate-release", sid, denials=len(prior))
         return
@@ -1483,7 +1536,10 @@ def plan_gate(inp):
             "permissionDecisionReason": reason + " (This gate releases by itself after two denials.)",
         }
     })
-    log("plan-gate-deny", sid, prior=len(prior))
+    if waiting:
+        log("plan-gate-wait", sid, prior=len(prior), pending=",".join(waiting))
+    else:
+        log("plan-gate-deny", sid, prior=len(prior))
 
 
 BACKGROUND_DENIAL = (
@@ -1603,6 +1659,22 @@ def post_tool(inp):
             record_consult(sc.key, tool_use_id=inp.get("tool_use_id"),
                            note=str(tool_input.get("description") or "")[:60],
                            agent=sc.agent_id if sc.kind == "worker" else "")
+            resp = inp.get("tool_response")
+            if isinstance(resp, dict) and resp.get("agentId") and \
+                    (_truthy(resp.get("isAsync")) or resp.get("status") == "async_launched"):
+                # Launched, not finished: the gates wait for its SubagentStop marker.
+                state = load_state(sc.key)
+                pending = [p for p in state.get("pending") or [] if isinstance(p, dict)]
+                state["pending"] = (pending + [{"agentId": str(resp["agentId"]), "ts": time.time()}])[-20:]
+                save_state(sc.key, state)
+        return
+    if tool == "TaskStop":
+        # A stopped advisor fires no SubagentStop: close its pending entry here.
+        task = tool_input.get("task_id")
+        pending = load_state(sc.key).get("pending") or []
+        if task and any(isinstance(p, dict) and p.get("agentId") == task for p in pending):
+            mark_done(sc.sid, task, "cancelled")
+            log("consult-cancelled", sc.sid, agent=task)
         return
     edit_watch(inp)
 
@@ -1712,6 +1784,9 @@ def stop_audit(inp):
                 files.append(fp)
     if len(files) < CFG.threshold:
         return
+    # A launched (async) consultation counts here even before its verdict is
+    # back, unlike the plan gate and the worker hold: the verdict arrives as a
+    # notification turn, and a main session outside Code Mode cannot wait for it.
     if scan.consulted_after(turn):
         log("stop-audit-pass", sid, files=len(files))
         return
@@ -1763,6 +1838,9 @@ def worker_policy_text():
         "run_in_background): a background subagent's result is delivered to the parent session, never "
         "to you." % (DISPATCH, CFG.threshold),
         "",
+        "Agent calls may return async_launched: the verdict arrives later as a task-notification (in Code "
+        "Mode, call Poll to wait for it); never act on or report a consultation before its verdict arrives.",
+        "",
         _worker_hooks_line(),
     ])
 
@@ -1793,12 +1871,31 @@ _RE_DONE = re.compile(r"^\s*`*\s*DONE\b", re.M)
 
 
 def subagent_stop(inp):
+    if inp.get("agent_type") in CONSULT_AGENTS and inp.get("agent_id"):
+        # The advisor's run ended (its agent_id is the agentId its async dispatch
+        # returned). Before every early return: the plan gate reads this marker
+        # in nudge mode and with the worker hold off too.
+        mark_done(inp.get("session_id", ""), str(inp["agent_id"]), "stopped")
+        log("consult-done", inp.get("session_id", ""), agent=inp["agent_id"])
     if CFG.mode != "full" or not CFG.subagent_stop:
         return
     if inp.get("stop_hook_active"):
         return
     sc = Scope(inp)
     if sc.kind != "worker":
+        return
+    waiting = open_consults(sc.sid, load_state(sc.key))
+    if waiting:
+        emit({
+            "decision": "block",
+            "reason": (
+                "[fable-advisor] Your advisor consultation was launched but its verdict has not arrived yet. "
+                "Do not report DONE or NEEDS-ANSWER until it does: it arrives as a task-notification (in "
+                "Code Mode, call Poll to wait for it). Then act on it and quote it in your report's "
+                "advisor: line."
+            ),
+        })
+        log("subagent-stop-wait", sc.key, agent=sc.agent_id, pending=",".join(waiting))
         return
     scan = Scan(sc.transcript, sidechain=True)
     last = inp.get("last_assistant_message")
