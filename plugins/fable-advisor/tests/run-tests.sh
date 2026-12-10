@@ -1538,6 +1538,8 @@ is_plan_deny "$HOOK_OUT" && contains "$r" "verdict has not arrived" \
   && ok "AC1 plan gate denies ExitPlanMode while the launched advisor has no verdict" || no "plan gate passed before the verdict" "$HOOK_OUT"
 contains "$r" "task-notification" && contains "$r" "Poll" && contains "$r" "call ExitPlanMode again" && contains "$r" "word for word" \
   && ok "AC1 the wait denial says how to wait (notification, Poll) and to relay the verdict" || no "wait denial wording" "$r"
+contains "$r" "end your turn" && ! contains "$r" "releases by itself" \
+  && ok "AC1 the wait denial says to end the turn and does not advertise the two-denial release" || no "wait denial invites a retry" "$r"
 grep -q "event=plan-gate-wait .*pending=aA1" "$FABLE_ADVISOR_HOME/events.log" && ok "AC1 events.log records plan-gate-wait" || no "plan-gate-wait not logged"
 adv_done aA1
 [ -z "$HOOK_OUT" ] && [ -f "$FABLE_ADVISOR_HOME/state/$SID.done.aA1.json" ] \
@@ -1579,6 +1581,29 @@ FABLE_ADVISOR_ENFORCE=nudge adv_done aN1
 FABLE_ADVISOR_SUBAGENT_STOP=0 adv_done aN2
 [ -f "$FABLE_ADVISOR_HOME/state/$SID.done.aN1.json" ] && [ -f "$FABLE_ADVISOR_HOME/state/$SID.done.aN2.json" ] \
   && ok "AC1 the marker is written in nudge mode and with the worker hold off" || no "marker skipped by an early return"
+FABLE_ADVISOR_ENFORCE=off adv_done aN3
+[ ! -f "$FABLE_ADVISOR_HOME/state/$SID.done.aN3.json" ] && ! grep -q "event=consult-done agent=aN3" "$FABLE_ADVISOR_HOME/events.log" \
+  && ok "AC1 ENFORCE=off writes no marker (off silences every hook)" || no "marker written in off mode"
+new_transcript ac1g
+t_prompt "plan it"
+printf '{"type":"assistant","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_ep","name":"EnterPlanMode","input":{}}]}}\n' "$(now_iso)" >>"$T"
+run_hook post-tool "$(adv_async aT1)"; t_consult
+run_hook post-tool "$(adv_async aT2 security-advisor:reviewer)"; t_tool_use Agent '{"subagent_type":"security-advisor:reviewer","prompt":"review"}'
+run_hook plan-gate '"tool_name":"ExitPlanMode"'
+is_plan_deny "$HOOK_OUT" && ok "AC1 a launch after a timed episode start is awaited" || no "timed episode start let a later launch through" "$HOOK_OUT"
+adv_done aT1
+run_hook plan-gate '"tool_name":"ExitPlanMode"'
+is_plan_deny "$HOOK_OUT" && grep -q "event=plan-gate-wait .*pending=aT2$" "$FABLE_ADVISOR_HOME/events.log" \
+  && ok "AC1 with two launched, one verdict back is not enough" || no "second pending entry lost" "$HOOK_OUT"
+adv_done agent-aT2 security-advisor:reviewer
+run_hook plan-gate '"tool_name":"ExitPlanMode"'
+[ -z "$HOOK_OUT" ] && ok "AC1 both back (one id reported with an agent- prefix): the gate passes" || no "prefixed agent_id not matched" "$HOOK_OUT"
+new_transcript ac1h
+t_prompt "plan it"; t_enter_plan
+run_hook post-tool '"tool_name":"Task","tool_use_id":"toolu_tk","tool_input":{"subagent_type":"fable-advisor:advisor","prompt":"Critique","description":"c"},"tool_response":{"isAsync":true,"status":"async_launched","agentId":"aK1"}'
+t_tool_use Task '{"subagent_type":"fable-advisor:advisor","prompt":"Critique"}'
+run_hook plan-gate '"tool_name":"ExitPlanMode"'
+is_plan_deny "$HOOK_OUT" && ok "AC1 an async dispatch under the Task name is awaited too" || no "async Task dispatch not pending" "$HOOK_OUT"
 
 new_worker acw asw1
 t_prompt "dispatch a worker"
@@ -1602,6 +1627,13 @@ worker_hook subagent-stop asw1 "$WK" '"stop_hook_active":true,"last_assistant_me
 adv_done aW1
 worker_hook subagent-stop asw1 "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE\nbranch: crew/x"'
 [ -z "$HOOK_OUT" ] && ok "AC2 the worker is released once the advisor's SubagentStop marker exists" || no "worker still held after the verdict" "$HOOK_OUT"
+new_worker acw3 asw3
+in_worker t_prompt "Build it"
+worker_hook post-tool asw3 "$WK" "$(adv_async aW3)"; in_worker t_consult
+worker_hook post-tool asw3 "$WK" '"tool_name":"TaskStop","tool_input":{"task_id":"aW3"},"tool_response":{"message":"Successfully stopped task: aW3 (consult)","task_id":"aW3"}'
+grep -q "event=consult-cancelled agent=aW3" "$FABLE_ADVISOR_HOME/events.log" || no "worker TaskStop not logged"
+worker_hook subagent-stop asw3 "$WK" '"stop_hook_active":false,"last_assistant_message":"DONE"'
+[ -z "$HOOK_OUT" ] && ok "AC3 a worker's TaskStop of its pending advisor releases its hold" || no "worker TaskStop did not clear pending" "$HOOK_OUT"
 
 new_transcript ac3
 t_prompt "plan it"; t_enter_plan

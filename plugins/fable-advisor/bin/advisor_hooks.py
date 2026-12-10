@@ -111,6 +111,12 @@ DISPATCH = (
     '"fable-advisor:advisor", model "fable")'
 )
 
+ASYNC_RULE = (
+    "Agent calls may return async_launched even without run_in_background: the verdict arrives later as a "
+    "task-notification (in Code Mode, call Poll to wait for it); never act on or report a consultation "
+    "before its verdict arrives."
+)
+
 # Short form of session policy rule 2, reused wherever a hook asks for the advisor's reply to be relayed.
 RELAY = "quote the advisor's MODEL, VERDICT and RISKS lines to the user word for word in a block quote (policy rule 2)"
 
@@ -266,7 +272,9 @@ def _done_key(sid, agent_id):
     """State key of the marker saying an advisor run ended. A file of its own:
     state writes are unlocked load-then-save, so the advisor's SubagentStop
     must never rewrite the dispatcher's state file under its feet."""
-    return "%s.done.%s" % (sid, agent_id)
+    aid = str(agent_id)
+    aid = aid[6:] if aid.startswith("agent-") else aid  # as Scope._derive
+    return "%s.done.%s" % (sid, aid)
 
 
 def mark_done(sid, agent_id, how):
@@ -932,11 +940,10 @@ def policy_text():
         "merge them into your prose. This overrides any brevity or output-style instruction. "
         "If MODEL is not Fable, label the verdict \"ADVISOR RUNNING DEGRADED\" above the quote. If the dispatch fails, "
         "retry once with model \"opus\" and label it degraded. Never skip a consultation because the "
-        "built-in advisor tool is unavailable — this agent is the replacement path. "
-        "Agent calls may return async_launched: the verdict arrives later as a task-notification (in Code "
-        "Mode, call Poll to wait for it); never act on or report a consultation before its verdict arrives.",
+        "built-in advisor tool is unavailable — this agent is the replacement path. " + ASYNC_RULE,
         "",
-        "3. HOOKS IN FORCE: ExitPlanMode is denied until the plan was sent to the advisor; a nudge fires "
+        "3. HOOKS IN FORCE: ExitPlanMode is denied until the plan was sent to the advisor and its verdict "
+        "is back; a nudge fires "
         "once %d distinct files were edited since the last consultation; a turn that edited %d+ files "
         "with no consultation is held once at its end for a verification review. Consulting early is "
         "cheaper than being held later. /fable-advisor:status shows the tally; "
@@ -1503,8 +1510,9 @@ def plan_gate(inp):
     if waiting:
         reason = (
             "[fable-advisor] The advisor's verdict has not arrived yet: the consultation was launched "
-            "and is still running. Wait for it (it arrives as a task-notification; in Code Mode, call "
-            "Poll), fold accepted findings into the plan, %s, then call ExitPlanMode again." % RELAY
+            "and is still running. Wait for it: end your turn (it arrives as a task-notification) or, in "
+            "Code Mode, call Poll. Do not call ExitPlanMode before it has arrived; then fold accepted "
+            "findings into the plan, %s, then call ExitPlanMode again." % RELAY
         )
     else:
         reason = (
@@ -1533,7 +1541,8 @@ def plan_gate(inp):
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": reason + " (This gate releases by itself after two denials.)",
+            # The wait denial does not advertise the release: it would invite two quick retries.
+            "permissionDecisionReason": reason if waiting else reason + " (This gate releases by itself after two denials.)",
         }
     })
     if waiting:
@@ -1663,6 +1672,10 @@ def post_tool(inp):
             if isinstance(resp, dict) and resp.get("agentId") and \
                     (_truthy(resp.get("isAsync")) or resp.get("status") == "async_launched"):
                 # Launched, not finished: the gates wait for its SubagentStop marker.
+                # shortcut: unlocked load-then-save, so a parallel hook write (Code Mode
+                # Promise.all) can drop this entry and the gate passes at launch as
+                # before 1.14; upgrade to one file per pending agentId if events.log
+                # shows plan-gate-pass between consult-recorded and consult-done.
                 state = load_state(sc.key)
                 pending = [p for p in state.get("pending") or [] if isinstance(p, dict)]
                 state["pending"] = (pending + [{"agentId": str(resp["agentId"]), "ts": time.time()}])[-20:]
@@ -1838,8 +1851,7 @@ def worker_policy_text():
         "run_in_background): a background subagent's result is delivered to the parent session, never "
         "to you." % (DISPATCH, CFG.threshold),
         "",
-        "Agent calls may return async_launched: the verdict arrives later as a task-notification (in Code "
-        "Mode, call Poll to wait for it); never act on or report a consultation before its verdict arrives.",
+        ASYNC_RULE,
         "",
         _worker_hooks_line(),
     ])
@@ -1871,10 +1883,10 @@ _RE_DONE = re.compile(r"^\s*`*\s*DONE\b", re.M)
 
 
 def subagent_stop(inp):
-    if inp.get("agent_type") in CONSULT_AGENTS and inp.get("agent_id"):
+    if CFG.mode != "off" and inp.get("agent_type") in CONSULT_AGENTS and inp.get("agent_id"):
         # The advisor's run ended (its agent_id is the agentId its async dispatch
-        # returned). Before every early return: the plan gate reads this marker
-        # in nudge mode and with the worker hold off too.
+        # returned). Before the other early returns: the plan gate reads this
+        # marker in nudge mode and with the worker hold off too.
         mark_done(inp.get("session_id", ""), str(inp["agent_id"]), "stopped")
         log("consult-done", inp.get("session_id", ""), agent=inp["agent_id"])
     if CFG.mode != "full" or not CFG.subagent_stop:
