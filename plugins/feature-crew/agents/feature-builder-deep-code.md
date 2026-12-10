@@ -1,10 +1,12 @@
 ---
 name: feature-builder-deep-code
 description: >-
-  Code Mode variant of feature-builder-deep (model opus, effort xhigh), same
-  prompt, with the REPL tool left on so that in a Code Mode session it
-  works through scripts. The orchestrator dispatches it in place of
-  feature-builder-deep only when the user asked for Code Mode for this
+  Code Mode variant of feature-builder-deep (model opus, effort xhigh),
+  same prompt, with the REPL tool left on so that in a Code Mode session
+  it works through scripts. The orchestrator dispatches it in place of
+  feature-builder-deep by default in a Code Mode session, unless the user
+  declines or the full verify is stated to need over 10 minutes or a
+  server, and elsewhere only when the user asked for Code Mode for this
   worker or feature, or for all workers this session. Reports DONE or
   NEEDS-ANSWER exactly like feature-builder.
 background: true

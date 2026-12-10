@@ -349,12 +349,12 @@ else
   no "hooks.json registers the UserPromptSubmit model check through bash, no SubagentStop"
 fi
 
-if grep -q '"version": "0.10.1"' "$PLUGIN/.claude-plugin/plugin.json" &&
+if grep -q '"version": "0.11.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'on Fable' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'Fable worker' "$PLUGIN/.claude-plugin/plugin.json"; then
-  ok "plugin.json is 0.10.1 and no longer says workers run on Fable"
+  ok "plugin.json is 0.11.0 and no longer says workers run on Fable"
 else
-  no "plugin.json is 0.10.1 and no longer says workers run on Fable"
+  no "plugin.json is 0.11.0 and no longer says workers run on Fable"
 fi
 
 # 0.6.0: Fable is the advisor only. No worker agent pins it, no dispatch
@@ -442,7 +442,8 @@ for spec in "feature-builder-sonnet sonnet medium" "feature-builder opus medium"
   fi
 done
 
-# 0.10.0: Code Mode per worker, off by default. The three base tiers drop
+# 0.10.0: Code Mode per worker (0.11.0: the default in a Code Mode session).
+# The three base tiers drop
 # REPL (so they keep direct tools in a Code Mode session); each -code variant
 # keeps it, has no disallowedTools line, and says it is the Code Mode variant.
 bad=""
@@ -509,22 +510,28 @@ else
     "$(diff <(tier_rows "$PLUGIN/policy/orchestrator.md") <(tier_rows "$PLUGIN/policy/orchestrator-core.md") 2>&1 | head -4)"
 fi
 
-# 0.10.0: Code Mode per worker: off by default, the -code type only on the
-# user's request, its brief line, roster label and climb.
+# 0.11.0: Code Mode per worker: the -code type by default in a Code Mode
+# session, else only on the user's request; opt-out, the pre-emptive base
+# type, its brief line, roster label and climb.
 for f in orchestrator.md orchestrator-core.md; do
   P2="$PLUGIN/policy/$f"
-  if has_phrase "$P2" "Code Mode is off by default" && has_phrase "$P2" "only if the user asked for it" &&
+  if has_phrase "$P2" "10 min" &&
+    { [ "$f" = orchestrator.md ] || { has_phrase "$P2" "In a Code Mode session" && has_phrase "$P2" "only on request"; }; } &&
     has_phrase "$P2" "plus \`-code\`, same \`model\`" && has_phrase "$P2" "\"Code mode: on\"" &&
     has_phrase "$P2" "roster tier e.g. \`sonnet+code\`" && has_phrase "$P2" "a climb goes to deep-code" &&
     { [ "$f" = orchestrator-core.md ] || { has_phrase "$P2" "\"Code mode: off\"" &&
       has_phrase "$P2" "or for all workers this session" &&
+      has_phrase "$P2" "In a session running Code Mode" && has_phrase "$P2" "only if the user asked for it" &&
+      has_phrase "$P2" "default applies only in a Code Mode session" &&
+      has_phrase "$P2" "that choice sticks for the feature" &&
+      has_phrase "$P2" "Never guess at a verify's length" &&
       has_phrase "$P2" "a \`-code\` worker simply runs with the normal tools" &&
       has_phrase "$P2" "keeps its Code Mode choice" &&
       has_phrase "$P2" "(the deep tier), or \`feature-crew:feature-builder-deep-code\` if the worker was a \`-code\` type" &&
       has_phrase "$P2" "A Code Mode session cannot run it"; }; }; then
-    ok "$f: Code Mode per worker, off by default, -code type on request, brief line, roster label, climb"
+    ok "$f: Code Mode per worker, -code by default in a Code Mode session, else on request, opt-out, brief line, roster label, climb"
   else
-    no "$f: Code Mode per worker, off by default, -code type on request, brief line, roster label, climb"
+    no "$f: Code Mode per worker, -code by default in a Code Mode session, else on request, opt-out, brief line, roster label, climb"
   fi
 done
 
@@ -1960,6 +1967,15 @@ if [ -z "$bad" ] && [ "$b1" -lt 8000 ]; then
   ok "session-start: CLAUDE_CODE_EXPERIMENTAL_CODE_MODE 1/true/yes/on prints the Code Mode off line, under 8,000 bytes ($b1); unset, 0, false, off, no or empty does not"
 else
   no "session-start: CLAUDE_CODE_EXPERIMENTAL_CODE_MODE 1/true/yes/on prints the Code Mode off line, under 8,000 bytes; unset, 0, false, off, no or empty does not" "bytes $b1;$bad"
+fi
+
+# 0.11.0: the Code Mode reason wins over FEATURE_CREW_KEEPALIVE=off, since the
+# orchestrator reads that line to default workers to their -code type.
+FEATURE_CREW_KEEPALIVE=off CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 run_hook startup "$REPO"
+if has "$CM_OFF"; then
+  ok "session-start: Code Mode with FEATURE_CREW_KEEPALIVE=off still prints the Code Mode off line"
+else
+  no "session-start: Code Mode with FEATURE_CREW_KEEPALIVE=off still prints the Code Mode off line" "$(printf '%s\n' "$OUT" | grep 'Keep-alive')"
 fi
 
 # Worst case with 500 bytes to spare under 8,000 for a plugin path of up to

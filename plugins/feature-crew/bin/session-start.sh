@@ -69,10 +69,11 @@ printf 'feature-crew root (for the model check CLI): %s\n' "$ROOT"
 # Code Mode refuses run_in_background, so the sleep cannot run there.
 ka_off=""
 [ "${CLAUDE_CODE_SESSION_ATTENDED:-}" = 0 ] && ka_off="unattended session"
+[ "${FEATURE_CREW_KEEPALIVE:-on}" = off ] && ka_off="FEATURE_CREW_KEEPALIVE=off"
+# Code Mode last: the orchestrator reads this reason to default to -code workers.
 case "$(printf '%s' "${CLAUDE_CODE_EXPERIMENTAL_CODE_MODE:-}" | tr '[:upper:]' '[:lower:]')" in
   1 | true | yes | on) ka_off="Code Mode session: background Bash is unavailable" ;;
 esac
-[ "${FEATURE_CREW_KEEPALIVE:-on}" = off ] && ka_off="FEATURE_CREW_KEEPALIVE=off"
 [ -n "$ka_off" ] &&
   printf '[feature-crew] Keep-alive is off (%s): never arm it.\n' "$ka_off"
 

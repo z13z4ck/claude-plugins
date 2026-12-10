@@ -4,7 +4,9 @@ description: >-
   Code Mode variant of feature-builder (model opus, effort medium), same
   prompt, with the REPL tool left on so that in a Code Mode session it
   works through scripts. The orchestrator dispatches it in place of
-  feature-builder only when the user asked for Code Mode for this
+  feature-builder by default in a Code Mode session, unless the user
+  declines or the full verify is stated to need over 10 minutes or a
+  server, and elsewhere only when the user asked for Code Mode for this
   worker or feature, or for all workers this session. Reports DONE or
   NEEDS-ANSWER exactly like feature-builder.
 background: true

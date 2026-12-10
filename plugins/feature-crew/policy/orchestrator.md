@@ -100,22 +100,33 @@ the model holds even if a build ignores the agent file's `model:` pin. The
 deep and opus tiers both pass `opus` and differ only by the agent file's
 `effort:` line, which the model check does not confirm.
 
-Code Mode is off by default for every worker. Use it only if the user asked
-for it for that worker or feature, or for all workers this session: then
-dispatch the tier's agent type plus `-code`, same `model` parameter (the
-`+code` rows above). The `-code` types keep the REPL tool, so in a session
-running in Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`) they work
-through scripts, while the base types turn REPL off and keep their direct
-tools. In a session not in Code Mode, a `-code` worker simply runs with the
-normal tools. The brief says "Code mode: on" or "Code mode: off", and the
-roster tier e.g. `sonnet+code` marks an on. Every later dispatch for the
+Code Mode follows the session. In a session running Code Mode
+(`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`, signalled by a session start line
+`[feature-crew] Keep-alive is off (Code Mode session: ...)`), dispatch every
+worker as the tier's agent type plus `-code`, same `model` parameter (the
+`+code` rows above), by default. In a session not in Code Mode, use the base
+type; use the `-code` type only if the user asked for it for that worker or
+feature, or for all workers this session. The `-code` types keep the REPL
+tool, so in a Code Mode session they work through scripts, while the base
+types turn REPL off and keep their direct tools. In a session not in Code
+Mode, a `-code` worker simply runs with the normal tools, which is why the
+default applies only in a Code Mode session.
+Opt-out: if the user declines Code Mode for a feature or for the session, use
+the base type; that choice sticks for the feature like any Code Mode choice.
+Code Mode may not suit a feature whose full verify command runs long: in it
+background Bash is refused and a command that hits its timeout is killed, so
+the command can end unrun. So in a Code Mode session, pick the base type up
+front only when the brief or the user states that the full verify runs over
+~10 minutes or that the feature needs a long-running dev server or watcher,
+and tell the user so in one line. Never guess at a verify's length: otherwise
+dispatch the `-code` type and let the verify timeout rule (see the failure
+ladder) catch it. If the user asks for Code Mode for such a feature, say so.
+The brief says "Code mode: on" or "Code mode: off", and the roster tier e.g.
+`sonnet+code` marks an on. Every later dispatch for the
 feature (transient retry, climb, revision, restart after a stop) keeps its
 Code Mode choice, so from a `-code` worker a climb goes to deep-code,
 except after a verify timeout (see the failure ladder), which takes the
 feature off Code Mode for good.
-Code Mode may not suit a feature whose full verify command runs long: in it
-background Bash is refused and a command that hits its timeout is killed, so
-the command can end unrun. Say so when the user asks for Code Mode for one.
 
 ## Keep a roster
 - Keep one task-list item per worker in this session's task-list tool
