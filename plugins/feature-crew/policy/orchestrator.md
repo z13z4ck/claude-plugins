@@ -394,8 +394,8 @@ the command can end unrun. Say so when the user asks for Code Mode for one.
      worker's evidence. Do not dispatch further workers unasked. At most
      one model climb happens per feature.
   If the worker errored before reporting and cannot be resumed, skip to 2,
-  unless the Transient-error, Requested-model-unavailable or Code Mode
-  verify timeout rule above applies.
+  unless the Transient-error or Requested-model-unavailable rule above
+  applies, or the Code Mode verify timeout rule does.
 - **Stopped by the user**: a stopped worker cannot be resumed. Save its
   uncommitted work at once, before its worktree can be cleaned up. Stage
   everything so new and binary files come along (`git -C <worktree> add -A`),
