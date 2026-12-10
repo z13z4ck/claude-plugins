@@ -1293,8 +1293,8 @@ has "likely stalled" || got="${got}N"
 notify_r aQ toolu_Q "WAITING-ADVISOR k3"
 [ -f "$WQ" ] && wage "$WQ" ts 31
 python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["transcript"] = sys.argv[2]; json.dump(d, open(p, "w"))' "$WQ" "$TMP/no-such-agent.jsonl" 2>/dev/null
-prompt "status?"
-has "advisor verdict k3: likely stalled" && got="${got}m"
+python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["transcript"].endswith("no-such-agent.jsonl")' "$WQ" 2>/dev/null &&
+  prompt "status?" && has "advisor verdict k3: likely stalled" && got="${got}m"
 handback aQ
 if [ "$got" = tndNDm ]; then
   ok "stall warning: a wait whose worker is active again, or older than 2 hours, is dropped with no line; an unreadable transcript still warns"
