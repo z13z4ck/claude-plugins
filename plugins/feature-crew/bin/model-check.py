@@ -363,8 +363,9 @@ def append_ledger(session_id, row, dedupe):
 
 
 WAITING_LINE = ("[feature-crew] worker %s is waiting on its advisor (WAITING-ADVISOR %s): not a worker event "
-                "and not a No report. No resume, ladder, model check, roster table or keep-alive arm; leave "
-                "its roster item unchanged; reply in one line at most, or not at all.")
+                "and not a No report. No resume, ladder, model check or roster table, and it arms no keep-alive "
+                "itself; obey a keep-alive line in the same prompt. Leave its roster item unchanged; reply in "
+                "one line at most, or not at all.")
 
 
 def run(parent_transcript, session_id, refs, ledger=True):

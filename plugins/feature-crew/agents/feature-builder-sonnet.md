@@ -169,7 +169,8 @@ Work in this order:
    and keep your full history.
 
 Your final message must be exactly one of these two blocks, nothing else
-(a step-4 `WAITING-ADVISOR` line is not a final message).
+(a step-4 `WAITING-ADVISOR` line is not a final message; if the harness
+asks for a hand-back then, send that line as its message).
 When the harness tells you to deliver your report with `SubagentHandback`,
 send the whole block as its `message`; if that call is refused, write the
 same block as your final plain-text message.

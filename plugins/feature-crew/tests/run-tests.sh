@@ -776,7 +776,7 @@ for f in "$PLUGIN"/agents/*.md; do
   { has_phrase "$f" "$ASYNC" &&
     has_phrase "$f" "An advisor that ends without a verdict counts as a failed dispatch (\`advisor: not consulted: <why>\`)" &&
     has_phrase "$f" "never end your turn to wait for a command (\`WAITING-ADVISOR\` is for an advisor's verdict only)" &&
-    has_phrase "$f" "Your final message must be exactly one of these two blocks, nothing else (a step-4 \`WAITING-ADVISOR\` line is not a final message)"; } ||
+    has_phrase "$f" "Your final message must be exactly one of these two blocks, nothing else (a step-4 \`WAITING-ADVISOR\` line is not a final message; if the harness asks for a hand-back then, send that line as its message)"; } ||
     bad="$bad $(basename "$f")"
 done
 if [ -z "$bad" ]; then
@@ -794,6 +794,7 @@ fi
 if has_phrase "$O" "not a worker event and not a No report" &&
   has_phrase "$O" "no CLI model check, no roster table and no keep-alive arm; leave its roster item unchanged" &&
   has_phrase "$O" "Reply in one line at most, or not at all" &&
+  has_phrase "$O" "If it is still waiting when the user asks about it, or at the second keep-alive wake since its \`WAITING-ADVISOR\` line, resume it once with SendMessage: \"advisor <id> has not answered; carry on with \`advisor: not consulted: no verdict\`\" (not a ladder step)" &&
   has_phrase "$O" "no DONE or NEEDS-ANSWER block (or \`WAITING-ADVISOR\` line)" &&
   has_phrase "$O" "for an agent this session did not dispatch (never your own fallback-review advisor)" &&
   has_phrase "$O" "to the worker that ended its turn with \`WAITING-ADVISOR <that id>\`" &&
@@ -1175,6 +1176,14 @@ if case "$o1" in *"$WL"*) true ;; *) false ;; esac && case "$o2" in *"$WL"*) tru
   ok "WAITING-ADVISOR completion (notification or hand-back): waiting line, no model check, no ledger row"
 else
   no "WAITING-ADVISOR completion (notification or hand-back): waiting line, no model check, no ledger row" "$o1 | $o2"
+fi
+# A wake batched with a WAITING completion: the waiting line must not cancel
+# the keep-alive line's re-arm.
+if case "$o1" in *"it arms no keep-alive itself; obey a keep-alive line in the same prompt"*) true ;; *) false ;; esac &&
+  has_phrase "$O" "(it arms no keep-alive itself; obey a keep-alive line in the same prompt)"; then
+  ok "the waiting line and the policy defer to a keep-alive line in the same prompt"
+else
+  no "the waiting line and the policy defer to a keep-alive line in the same prompt" "$o1"
 fi
 OUT="$(hook_in "<task-notification>
 <task-id>aV</task-id>

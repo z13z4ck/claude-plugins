@@ -21,8 +21,9 @@ No commands to learn. Install, enable in a project, and talk normally.
   `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` must not be 1 (at 1 workers cannot
   reach the advisor and report `advisor: not consulted`).
 - **fable-advisor (optional)** for the advisor and its enforcement inside
-  workers: 1.11.2 or later for the three base workers, 1.14.0 or later for
-  the `-code` workers and for workers that wait on an async verdict.
+  workers: 1.14.0 or later. Every worker waits on an async verdict, and
+  1.14.0 is the first version that waits with it and enforces the `-code`
+  workers.
 - **Code Mode (optional)**, for [Code Mode per worker](#code-mode-per-worker):
   - `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in the `env` block of your user
     `settings.json` or in the shell that starts `claude` (project settings
@@ -389,7 +390,8 @@ folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=off` t
   versions add them to `FABLE_ADVISOR_SUBAGENTS`. From feature-crew 0.6.2 use
   fable-advisor 1.11.2 or later: older versions tell workers to write their
   review diff and verify log into the git dir, which contradicts the worker
-  prompt. Versions before 1.8.0 don't enforce inside
+  prompt. From feature-crew 0.10.0 use 1.14.0 or later, whose worker policy
+  carries the same `WAITING-ADVISOR` text. Versions before 1.8.0 don't enforce inside
   workers, so there the worker consults on instruction only. Either way the
   main session checks every 4+-file DONE for a verdict.
   Dispatching a brief does not need a consultation first unless the brief
@@ -405,7 +407,9 @@ folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=off` t
   without one counts as not consulted. The main session sees that line as a
   completion: the model-check hook adds a "waiting on its advisor" line
   instead of a model check, and it is not a worker event or a missing
-  report (no resume, no ladder, roster unchanged). fable-advisor 1.14.0 and
+  report (no resume, no ladder, roster unchanged). If the verdict never
+  comes (you ask about the worker, or two keep-alive wakes pass), the main
+  session resumes it once to carry on with `advisor: not consulted`. fable-advisor 1.14.0 and
   later wait for the verdict too, rather than counting the dispatch. Workers
   never set `run_in_background: true` on an Agent call: that completion
   notice goes to the main session, never to the worker, and from
@@ -485,7 +489,8 @@ model check; the worker agents stay available for explicit use.
   needed first, and never report DONE or NEEDS-ANSWER, or act on a
   consultation, before it arrives; an advisor that ends without a verdict
   counts as a failed dispatch. The main session treats a `WAITING-ADVISOR`
-  completion as neither a worker event nor a missing report, the model
+  completion as neither a worker event nor a missing report (and resumes a
+  worker whose verdict never comes once, as not consulted), the model
   check adds a "waiting on its advisor" line for it (no check, no ledger
   row; a report in the same prompt wins), and misrouted notices are
   forwarded only to the worker waiting on that agent id. For a deep-code
