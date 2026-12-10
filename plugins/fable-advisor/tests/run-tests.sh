@@ -1695,11 +1695,11 @@ done
 
 run_hook session-start '"source":"startup"'
 c="$(context_of "$HOOK_OUT")"
-contains "$c" "async_launched" && contains "$c" "task-notification" && contains "$c" "Poll" && contains "$c" "before its verdict arrives" \
+contains "$c" "async_launched" && contains "$c" "task-notification" && contains "$c" "Poll" && contains "$c" "before its verdict arrives" && contains "$c" "even without run_in_background" \
   && ok "session policy explains async_launched and waiting for the verdict" || no "session policy lacks the async rule" "$c"
 worker_hook subagent-start apol "$WK"
 c="$(context_of "$HOOK_OUT")"
-contains "$c" "async_launched" && contains "$c" "Poll" && contains "$c" "before its verdict arrives" \
+contains "$c" "async_launched" && contains "$c" "Poll" && contains "$c" "before its verdict arrives" && contains "$c" "even without run_in_background" \
   && ok "worker policy explains async_launched and waiting for the verdict" || no "worker policy lacks the async rule" "$c"
 ! grep -q "event=hook-error" "$FABLE_ADVISOR_HOME/events.log" && ok "no hook failed open during the suite" || no "a hook errored" "$(grep "event=hook-error" "$FABLE_ADVISOR_HOME/events.log" | head -3)"
 

@@ -15,9 +15,9 @@ description: >-
   implements. If the built-in Claude Code advisor tool is unavailable, use
   THIS agent instead — do not skip advisory consultation just because the
   built-in tool refused. Plugin hooks enforce this policy: ExitPlanMode is
-  denied until the plan was sent here, and a turn that edits 4+ files with
-  no consultation is held at its end for a verification review — consulting
-  early is cheaper than being held later.
+  denied until the plan was sent here and the verdict is back, and a turn
+  that edits 4+ files with no consultation is held at its end for a
+  verification review — consulting early is cheaper than being held later.
 tools: Read, Grep, Glob
 model: fable
 effort: high
