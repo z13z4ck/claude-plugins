@@ -270,6 +270,8 @@ the command can end unrun. Say so when the user asks for Code Mode for one.
   Reply in one line at most, or not at all. Its later DONE or NEEDS-ANSWER
   is handled as usual. A completion from that worker after its DONE (a late
   verdict waking it) is not a worker event either: no report, no resume.
+  Ignore the stall line below for a worker with no roster item or one not
+  still working (running, escalated or under review).
   A `[feature-crew] worker <name> has waited <N> min for advisor verdict
   <id>: likely stalled` line (the hook adds it on any prompt, a keep-alive
   wake included, once a wait passes 30 minutes, at most once per 30 minutes
@@ -277,7 +279,7 @@ the command can end unrun. Say so when the user asks for Code Mode for one.
   with SendMessage: "advisor <id> has not answered; carry on with `advisor:
   not consulted: no verdict`; use the verdict if it arrives before you
   report, ignore it after" (not a ladder step), or stop it; act only on the
-  user's answer; ignore it for a worker the roster shows stopped or gone.
+  user's answer.
   The hook drops a wait silently once the worker's transcript shows it
   woke, and after 2 hours once it has warned about it.
 - **A subagent's result arrives here instead of in its worker**: if a

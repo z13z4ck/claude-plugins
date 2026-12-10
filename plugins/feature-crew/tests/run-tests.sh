@@ -1373,6 +1373,24 @@ if [ "$got" = fnliqwotx ]; then
 else
   no "stall scan: a worker transcript ending in WAITING-ADVISOR is a wait (no notification needed): link to its advisor at once, warning after 30 min, none for non-workers, none once it woke, a 3-hour wait warns once then stays dropped" "got $got (want fnliqwotx) | $OUT"
 fi
+# A row whose text comes in two blocks (a preamble block, then the WAITING
+# line) is a wait too: blocks join as lines.
+if python3 -B - "$PLUGIN" "$TMP/two-blocks.jsonl" <<'PY2'
+import importlib.util, json, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("mc", sys.argv[1] + "/bin/model-check.py")
+mc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mc)
+row = {"type": "assistant", "message": {"role": "assistant", "content": [
+    {"type": "text", "text": "I need the verdict first."}, {"type": "text", "text": "WAITING-ADVISOR m1"}]}}
+open(sys.argv[2], "w").write(json.dumps(row) + "\n")
+assert mc._final_wait(sys.argv[2]) == ("m1", None), mc._final_wait(sys.argv[2])
+PY2
+then
+  ok "stall scan: a WAITING line in its own text block after a preamble block is a wait"
+else
+  no "stall scan: a WAITING line in its own text block after a preamble block is a wait"
+fi
 got=""
 # A sentence before the WAITING line still makes a wait, as on the
 # notification path.

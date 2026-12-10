@@ -386,7 +386,7 @@ WAIT_TAIL_BYTES = 64 * 1024  # a waiting worker's transcript ends in its short W
 SCAN_MAX_FILES = 40  # newest subagent transcripts looked at per prompt
 STALL_LINE = ("[feature-crew] worker %s has waited %d min for advisor verdict %s: likely stalled. Offer the "
               "user: resume it with SendMessage telling it the verdict did not arrive (it reports advisor: "
-              "not consulted), or stop it.")
+              "not consulted), or stop it. Ignore this line unless the roster shows that worker still working.")
 FORWARD_LINE = ("[feature-crew] agent %s is the advisor that worker %s (agent %s) waits on (WAITING-ADVISOR %s): "
                 "forward this completion to that worker with SendMessage at once, verbatim; it is not a worker "
                 "event.")
@@ -466,7 +466,7 @@ def _final_wait(transcript):
             return None
         if any(not isinstance(b, dict) or b.get("type") != "text" for b in content):
             return None
-        advisor = _waiting("".join(str(b.get("text", "")) for b in content))
+        advisor = _waiting("\n".join(str(b.get("text", "")) for b in content))
         return (advisor, row.get("attributionAgent")) if advisor else None
     return None
 
@@ -533,7 +533,8 @@ def stalls(session_id, parent_transcript=None, now=None):
     STALL_SECONDS per wait. A wait whose worker is active again is removed
     with no line; one older than STALL_DROP_SECONDS that was warned about is
     kept as a dropped marker with no line (a never-warned old wait warns
-    once first), so the transcript scan cannot bring it back."""
+    once first), so the scan does not bring it back unless the transcript
+    shows a later wait."""
     now = time.time() if now is None else now
     lines = []
     if not session_id:
