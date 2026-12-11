@@ -1118,7 +1118,8 @@ new_worker w1 aw1
 t_prompt "dispatch a worker"
 in_worker t_prompt "Build the credit API"
 for f in a.py b.py c.py; do in_worker t_edit "$f"; done
-worker_hook post-tool aw1 "$WK" '"tool_name":"Edit","prompt_id":"p-main","tool_input":{"file_path":"d.py"}'
+# Nudge forced on, so only the worker branch can keep it quiet.
+FABLE_ADVISOR_EDIT_WATCH=1 worker_hook post-tool aw1 "$WK" '"tool_name":"Edit","prompt_id":"p-main","tool_input":{"file_path":"d.py"}'
 # 1.10.3: workers keep the tally but get no mid-build four-file nudge.
 [ -z "$HOOK_OUT" ] && ok "enforced worker: no PostToolUse nudge at 4 files (1.10.3)" || no "worker nudged" "$HOOK_OUT"
 grep -q '"a.py"' "$(wstate aw1)" && grep -q '"d.py"' "$(wstate aw1)" && ok "enforced worker: its own transcript is scanned and the tally keeps all 4 files" || no "worker tally incomplete" "$(cat "$(wstate aw1)" 2>/dev/null)"
@@ -1166,7 +1167,7 @@ SW="feature-crew:feature-builder-sonnet"
 new_worker w3s aw3s
 in_worker t_prompt "Build it on sonnet"
 in_worker t_edit a.py; in_worker t_edit b.py; in_worker t_edit c.py
-worker_hook post-tool aw3s "$SW" '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
+FABLE_ADVISOR_EDIT_WATCH=1 worker_hook post-tool aw3s "$SW" '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
 grep -q "event=edit-tally files=4 .*agent=aw3s" "$FABLE_ADVISOR_HOME/events.log" && [ -f "$(wstate aw3s)" ] && [ -z "$HOOK_OUT" ] \
   && ok "feature-crew:feature-builder-sonnet is enforced by default (own tally, no nudge)" || no "sonnet worker not enforced" "$HOOK_OUT"
 worker_hook subagent-start aw3s "$SW"
@@ -1980,7 +1981,7 @@ for n in feature-builder-code feature-builder-sonnet-code feature-builder-deep-c
   new_worker "ac6-$n" "a6$n"
   in_worker t_prompt "Build it"
   in_worker t_edit a.py; in_worker t_edit b.py; in_worker t_edit c.py
-  worker_hook post-tool "a6$n" "feature-crew:$n" '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
+  FABLE_ADVISOR_EDIT_WATCH=1 worker_hook post-tool "a6$n" "feature-crew:$n" '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
   grep -q "event=edit-tally files=4 .*agent=a6$n" "$FABLE_ADVISOR_HOME/events.log" && [ -f "$(wstate "a6$n")" ] && [ -z "$HOOK_OUT" ] \
     && ok "AC6 feature-crew:$n is enforced by default (own tally)" || no "$n not enforced" "$HOOK_OUT"
   worker_hook subagent-start "a6$n" "feature-crew:$n"

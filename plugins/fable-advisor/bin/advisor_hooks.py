@@ -171,7 +171,8 @@ class Config:
             self.threshold = 4
         self.plan_gate = _flag("FABLE_ADVISOR_PLAN_GATE")
         self.stop_audit = _flag("FABLE_ADVISOR_STOP_AUDIT")
-        # The main-session edit nudge: off by default where the stop audit covers it (1.15.0).
+        # The main-session edit nudge: off by default where the stop audit holds the turn (1.15.0).
+        # shortcut: the audit counts one turn; edits spread over turns surface only in the prompt nudge.
         self.edit_watch = _flag("FABLE_ADVISOR_EDIT_WATCH", not (self.mode == "full" and self.stop_audit))
         self.prompt_nudge = _flag("FABLE_ADVISOR_PROMPT_NUDGE")
         self.subagent_stop = _flag("FABLE_ADVISOR_SUBAGENT_STOP")
@@ -1523,7 +1524,7 @@ def prompt(inp):
             prev = human[-2]
         if prev and _RE_STALLED.search(prev):
             parts.append(
-                "[fable-advisor] Second consecutive report of the same problem. Policy: consult NOW, "
+                "[fable-advisor] Second consecutive report of the same problem. Policy: consult now, "
                 "before any further edits — %s with the symptom, every fix already tried, and the exact "
                 "error text; %s before attempting another fix." % (DISPATCH, RELAY)
             )
