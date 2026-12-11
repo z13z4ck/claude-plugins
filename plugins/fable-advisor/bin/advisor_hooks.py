@@ -563,7 +563,8 @@ def _drop_gitignored(files):
     Without --no-index a tracked file that matches a pattern still counts. Any
     failure (no git, not a repo, missing dir, timeout) keeps the files.
     Called only once a raw count reaches a threshold, since it asks git; the
-    whole call stops asking after about 6 s (hook time limits are 15-30 s)."""
+    whole call starts no new git call after 6 s, so it ends within about 9 s
+    (hook time limits are 15-30 s)."""
     by_dir = {}
     for f in files:
         q = _msys_to_win(f)
