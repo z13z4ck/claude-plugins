@@ -1106,6 +1106,7 @@ r="$(jget "$out" reason)"
 new_transcript gi2
 t_prompt "take notes"; for f in 1 2 3 4 5; do t_edit "$GI/.scratch/n$f.md"; done
 [ -z "$(gi_hook stop_audit '"stop_hook_active":false')" ] && ok "a notes-only turn in an ignored dir is not held" || no "notes-only turn held"
+[ -z "$(gi_hook prompt '"prompt":"carry on with the notes"')" ] && ok "next prompt: no pending-edits line for ignored files" || no "pending-edits line counts ignored files" "$(gi_hook prompt '"prompt":"carry on with the notes"')"
 new_transcript gi3
 t_prompt "go"; for f in a.py b.py c.py; do t_edit "$GI/$f"; done
 [ -z "$(FABLE_ADVISOR_EDIT_WATCH=1 gi_hook edit_watch "\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$GI/.scratch/n.md\"}")" ] && ok "edit watch: an ignored 4th file does not nudge" || no "nudged on an ignored file"
@@ -1518,7 +1519,7 @@ new_worker pa6 pa6
 in_worker t_prompt "Build it"
 for f in a.py b.py c.py d.py; do in_worker t_edit "$f"; done
 in_worker t_tool_use Agent '{"subagent_type":"fable-advisor:advisor","model":"fable","prompt":"review my diff","description":"r","run_in_background":true}' toolu_bg6
-printf '{"type":"user","isSidechain":true,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_bg6","is_error":true,"content":"PreToolUse:Agent hook denied: [fable-advisor] A worker must dispatch subagents in the FOREGROUND"}]}}\n' >>"$WT"
+printf '{"type":"user","isSidechain":true,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_bg6","is_error":true,"content":"PreToolUse:Agent hook denied: [fable-advisor] A worker must dispatch subagents in the foreground"}]}}\n' >>"$WT"
 worker_hook subagent-stop pa6 "$WK" '"stop_hook_active":false'
 [ "$(jget "$HOOK_OUT" decision)" = "block" ] && ok "a denied background dispatch does not count as a consultation" || no "denied dispatch counted as a review" "$HOOK_OUT"
 in_worker t_consult

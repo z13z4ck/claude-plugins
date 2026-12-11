@@ -562,14 +562,18 @@ def _drop_gitignored(files):
     (never from the session cwd: the repo may ignore .claude/worktrees/).
     Without --no-index a tracked file that matches a pattern still counts. Any
     failure (no git, not a repo, missing dir, timeout) keeps the files.
-    Called only near a threshold, since it asks git."""
+    Called only once a raw count reaches a threshold, since it asks git; the
+    whole call stops asking after about 6 s (hook time limits are 15-30 s)."""
     by_dir = {}
     for f in files:
         q = _msys_to_win(f)
         if os.path.isabs(q):  # shortcut: relative paths always count; resolve them if they ever matter
             by_dir.setdefault(os.path.dirname(q), []).append((f, os.path.basename(q)))
     ignored = set()
+    deadline = time.time() + 6
     for d, items in by_dir.items():
+        if time.time() > deadline:
+            break  # the rest count, as on any other failure
         try:
             out = subprocess.run(
                 ["git", "-C", d, "check-ignore", "--stdin", "-z"],
@@ -1583,6 +1587,8 @@ def prompt(inp):
         )
     pending = scan.edited_since(scan.last_consult())
     if len(pending) >= CFG.threshold:
+        pending = _drop_gitignored(pending)  # only near the threshold: it asks git
+    if len(pending) >= CFG.threshold:
         parts.append(
             "[fable-advisor] %d distinct files have been edited since the last advisor consultation (%s). "
             "Get that change set reviewed before extending or committing it." % (len(pending), _list_files(pending))
@@ -1828,7 +1834,9 @@ def edit_watch(inp):
     n = len(files)
     bucket = n // CFG.threshold
     if n >= CFG.threshold and bucket > int(ew.get("bucket") or 0):
-        files = _drop_gitignored(files)  # only at a crossing: it asks git
+        # Asks git while the raw count is past the stored bucket; that can be every
+        # edit once ignored files alone reach the threshold. One spawn per directory.
+        files = _drop_gitignored(files)
         n = len(files)
         bucket = n // CFG.threshold
     if os.environ.get("FABLE_ADVISOR_DEBUG"):
