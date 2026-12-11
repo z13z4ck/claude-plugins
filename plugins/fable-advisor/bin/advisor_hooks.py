@@ -559,7 +559,7 @@ def counts_as_edit(fp):
     return True
 
 
-def _drop_gitignored(files, key, state=None):
+def _drop_gitignored(files, key):
     """Files git ignores (scratch notes, .env, build output) are not project
     edits. Asked per parent directory, so a nested worktree answers for itself
     (never from the session cwd: the repo may ignore .claude/worktrees/).
@@ -567,14 +567,14 @@ def _drop_gitignored(files, key, state=None):
     failure (no git, not a repo, missing dir, timeout) keeps the files.
     Called only once a raw count reaches a threshold, since it asks git; the
     whole call starts no new git call after 6 s, so it ends within about 9 s
-    (hook time limits are 15-30 s). Answers are kept in the state of `key`
-    (in `state` when the caller holds it), so git is asked only about files
-    not yet classified in this session."""
-    if state is None:
-        state = load_state(key)
+    (hook time limits are 15-30 s). Answers are kept per scope in a state
+    file of their own (not the main state, which parallel hooks load and save
+    unlocked: a lost race here only costs a re-ask), so git is asked only
+    about files not yet classified in this session."""
+    ckey = key + ".gitignored"
     # shortcut: answers last the session, so a .gitignore change (or a new repo) mid-session
     # counts from the next session; re-ask on a .gitignore edit if that ever matters.
-    known = state.setdefault("gitignored", {})  # path -> ignored
+    known = load_state(ckey)  # path -> ignored
     by_dir = {}
     for f in files:
         q = _msys_to_win(f)
@@ -596,7 +596,7 @@ def _drop_gitignored(files, key, state=None):
         hit = set(out.stdout.split("\0")) if out.returncode == 0 else set()
         known.update((f, b in hit) for f, b in items)
     if len(known) > n:
-        save_state(key, state)
+        save_state(ckey, known)
     return [f for f in files if not known.get(f)]
 
 
@@ -1520,9 +1520,7 @@ def session_start(inp):
     tp = inp.get("transcript_path")
     if source in ("resume", "compact") and tp and os.path.isfile(tp):
         scan = Scan(tp)
-        pending = scan.edited_since(scan.last_consult())
-        if len(pending) >= CFG.threshold:
-            pending = _drop_gitignored(pending, sid)  # only near the threshold: it asks git
+        pending = _drop_gitignored(scan.edited_since(scan.last_consult()), sid)  # as status counts them
         text += (
             "\n\nSession so far: %d advisor consultation(s); %d distinct file(s) edited since the last one."
             % (len(scan.consults), len(pending))
@@ -1850,7 +1848,7 @@ def edit_watch(inp):
     if n >= CFG.threshold and bucket > int(ew.get("bucket") or 0):
         # Runs while the raw count is past the stored bucket, which can be every edit
         # once ignored files alone reach the threshold; git hears only of new files.
-        files = _drop_gitignored(files, sid, state)
+        files = _drop_gitignored(files, sid)
         n = len(files)
         bucket = n // CFG.threshold
     if os.environ.get("FABLE_ADVISOR_DEBUG"):
@@ -1934,7 +1932,7 @@ def stop_audit(inp):
             if fp not in files:
                 files.append(fp)
     if len(files) >= CFG.threshold:
-        files = _drop_gitignored(files, sid, state)  # only near a hold: it asks git
+        files = _drop_gitignored(files, sid)  # only near a hold: it asks git
     if len(files) < CFG.threshold:
         return
     # A launched (async) consultation counts here even before its verdict is
@@ -2094,7 +2092,7 @@ def subagent_stop(inp):
     state = load_state(sc.key)
     files, _, _, _ = pending_edits(scan, state)
     if len(files) >= CFG.threshold:
-        files = _drop_gitignored(files, sc.key, state)  # only near a hold: it asks git
+        files = _drop_gitignored(files, sc.key)  # only near a hold: it asks git
     if len(files) < CFG.threshold:
         return
     # Once per real prompt: a task-notification turn (a verdict arriving) does not re-arm it.
@@ -2183,8 +2181,9 @@ def status(inp):
         len(pending), "" if not pending else " (" + _list_files(pending) + ")",
         "" if len(edited) == len(pending) else "; %d git-ignored, not counted" % (len(edited) - len(pending))))
     if len(pending) >= CFG.threshold:
-        out.append("  -> over the %d-file threshold: the next prompt will be flagged; a turn that edits %d+ "
-                   "unadvised files is held once at its end" % (CFG.threshold, CFG.threshold))
+        out.append("  -> over the %d-file threshold: %sa turn that edits %d+ unadvised files is held once "
+                   "at its end" % (CFG.threshold, "the next prompt will be flagged; " if CFG.prompt_nudge else "",
+                                   CFG.threshold))
     events = []
     try:
         with open(os.path.join(CFG.home, "events.log")) as f:

@@ -1114,6 +1114,13 @@ r="$(jget "$out" reason)"
 [ "$(jget "$out" decision)" = "block" ] && contains "$r" "edited 4 files" && ! contains "$r" "n.md" && ok "4 real files plus 1 ignored: held, listing the 4" || no "ignored file in the hold" "$out"
 s="$(gi_hook status)"
 contains "$s" "since last consultation: 4 (" && ! contains "$s" "n.md" && contains "$s" "1 git-ignored" && ok "status counts the files the hold counts and says how many were ignored" || no "status counts ignored files" "$s"
+contains "$s" "the next prompt will be flagged" && ! contains "$(FABLE_ADVISOR_PROMPT_NUDGE=0 gi_hook status)" "the next prompt will be flagged" \
+  && ok "status promises a flagged prompt only with prompt nudges on" || no "status promises a prompt nudge that is off" "$(FABLE_ADVISOR_PROMPT_NUDGE=0 gi_hook status)"
+new_transcript gi1b
+t_prompt "implement"; for f in a.py b.py .scratch/n.md; do t_edit "$GI/$f"; done
+ctx="$(context_of "$(gi_hook session_start '"source":"compact"')")"; s="$(gi_hook status)"
+contains "$ctx" "2 distinct file(s) edited" && contains "$s" "since last consultation: 2 (" && contains "$s" "1 git-ignored" \
+  && ok "below the threshold the compact tally and status agree (2 counted, 1 ignored)" || no "compact tally and status disagree" "$ctx // $s"
 new_transcript gi2
 t_prompt "take notes"; for f in 1 2 3 4 5; do t_edit "$GI/.scratch/n$f.md"; done
 [ -z "$(gi_hook stop_audit '"stop_hook_active":false')" ] && ok "a notes-only turn in an ignored dir is not held" || no "notes-only turn held"
@@ -1143,6 +1150,21 @@ EOF
   : >"$GITLOG"; out="$(PATH="$SHIM:$PATH" gi_hook prompt '"prompt":"carry on"')"
   [ "$first" -ge 1 ] && [ "$(ci_calls)" = "0" ] && contains "$(context_of "$out")" "4 distinct files" \
     && ok "the same files a second time: no git call, same count (answers kept in the session state)" || no "git re-asked for classified files" "first=$first second=$(ci_calls) $out"
+  mkdir -p "$GI/m1"; t_edit "$GI/m1/e.py"
+  : >"$GITLOG"; out="$(PATH="$SHIM:$PATH" gi_hook prompt '"prompt":"carry on"')"
+  [ "$(ci_calls)" = "1" ] && grep -q "m1 check-ignore" "$GITLOG" && contains "$(context_of "$out")" "5 distinct files" \
+    && ok "one new file among classified ones: git is asked about it alone" || no "git asked about more than the new file" "calls=$(ci_calls) $out"
+  # Paths that hold nothing keep the answers too: a notes-only turn, and the prompt line.
+  new_transcript gi6
+  t_prompt "take notes"; for f in 1 2 3 4 5; do t_edit "$GI/.scratch/m$f.md"; done
+  : >"$GITLOG"; PATH="$SHIM:$PATH" gi_hook stop_audit '"stop_hook_active":false' >/dev/null; first="$(ci_calls)"
+  : >"$GITLOG"; out="$(PATH="$SHIM:$PATH" gi_hook stop_audit '"stop_hook_active":false')"
+  [ "$first" -ge 1 ] && [ "$(ci_calls)" = "0" ] && [ -z "$out" ] && ok "a turn that is not held keeps the answers: no git call the second time" || no "unheld stop audit lost the answers" "first=$first second=$(ci_calls) $out"
+  new_transcript gi7
+  t_prompt "implement"; for f in a.py b.py c.py d.py .scratch/n.md; do t_edit "$GI/$f"; done
+  : >"$GITLOG"; PATH="$SHIM:$PATH" gi_hook prompt '"prompt":"carry on"' >/dev/null; first="$(ci_calls)"
+  : >"$GITLOG"; out="$(PATH="$SHIM:$PATH" gi_hook prompt '"prompt":"carry on"')"
+  [ "$first" -ge 1 ] && [ "$(ci_calls)" = "0" ] && contains "$(context_of "$out")" "4 distinct files" && ok "the prompt line keeps the answers: no git call the second time" || no "prompt hook lost the answers" "first=$first second=$(ci_calls) $out"
   new_transcript gi5
   mkdir -p "$GI/s1" "$GI/s2" "$GI/s3"
   t_prompt "implement"; for f in a.py s1/b.py s2/c.py s3/d.py; do t_edit "$GI/$f"; done
@@ -1151,6 +1173,8 @@ EOF
   dt=$(( $(date +%s) - t0 ))
   [ "$(jget "$out" decision)" = "block" ] && contains "$(jget "$out" reason)" "edited 4 files" && [ "$dt" -le 10 ] && [ "$(ci_calls)" -lt 4 ] \
     && ok "a hanging git: no new call after the 6 s budget, the hook ends (${dt}s) and the files count" || no "git budget not kept" "dt=$dt calls=$(ci_calls) $out"
+  : >"$GITLOG"; PATH="$SHIM:$PATH" gi_hook prompt '"prompt":"carry on"' >/dev/null
+  [ "$(ci_calls)" = "4" ] && ok "timed-out and skipped directories are not remembered: asked again next time" || no "a timeout was remembered" "calls=$(ci_calls)"
 else
   ok "Windows: PATH-shimmed git tests skipped"
 fi
