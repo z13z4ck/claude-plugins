@@ -68,7 +68,9 @@ Configuration (environment variables, e.g. via settings.json "env"):
                                 than a skipped consultation; only off disables it)
   FABLE_ADVISOR_FILE_THRESHOLD  distinct files that trigger edit-watch / stop-audit (4)
   FABLE_ADVISOR_PLAN_GATE       0 disables the ExitPlanMode gate
-  FABLE_ADVISOR_EDIT_WATCH      0 disables the edit-count nudge (and a worker's edit-tally log)
+  FABLE_ADVISOR_EDIT_WATCH      1 forces the main-session edit-count nudge on, 0 off; default
+                                on unless mode is full with the stop audit on (the
+                                edit tally is kept either way)
   FABLE_ADVISOR_STOP_AUDIT      0 disables the end-of-turn hold
   FABLE_ADVISOR_PROMPT_NUDGE    0 disables per-prompt nudges
   FABLE_ADVISOR_SUBAGENTS       comma list of enforced subagent types
@@ -168,8 +170,10 @@ class Config:
         except ValueError:
             self.threshold = 4
         self.plan_gate = _flag("FABLE_ADVISOR_PLAN_GATE")
-        self.edit_watch = _flag("FABLE_ADVISOR_EDIT_WATCH")
         self.stop_audit = _flag("FABLE_ADVISOR_STOP_AUDIT")
+        # The main-session edit nudge: off by default where the stop audit holds the turn (1.15.0).
+        # shortcut: the audit counts one turn; edits spread over turns surface only in the prompt nudge.
+        self.edit_watch = _flag("FABLE_ADVISOR_EDIT_WATCH", not (self.mode == "full" and self.stop_audit))
         self.prompt_nudge = _flag("FABLE_ADVISOR_PROMPT_NUDGE")
         self.subagent_stop = _flag("FABLE_ADVISOR_SUBAGENT_STOP")
         self.claude_md = _flag("FABLE_ADVISOR_CLAUDE_MD")
@@ -550,6 +554,39 @@ def counts_as_edit(fp):
     if _in_session_git_dir(fp):  # last: the only check that may touch the disk
         return False
     return True
+
+
+def _drop_gitignored(files):
+    """Files git ignores (scratch notes, .env, build output) are not project
+    edits. Asked per parent directory, so a nested worktree answers for itself
+    (never from the session cwd: the repo may ignore .claude/worktrees/).
+    Without --no-index a tracked file that matches a pattern still counts. Any
+    failure (no git, not a repo, missing dir, timeout) keeps the files.
+    Called only once a raw count reaches a threshold, since it asks git; the
+    whole call starts no new git call after 6 s, so it ends within about 9 s
+    (hook time limits are 15-30 s)."""
+    by_dir = {}
+    for f in files:
+        q = _msys_to_win(f)
+        if os.path.isabs(q):  # shortcut: relative paths always count; resolve them if they ever matter
+            by_dir.setdefault(os.path.dirname(q), []).append((f, os.path.basename(q)))
+    ignored = set()
+    deadline = time.time() + 6
+    for d, items in by_dir.items():
+        if time.time() > deadline:
+            break  # the rest count, as on any other failure
+        try:
+            out = subprocess.run(
+                ["git", "-C", d, "check-ignore", "--stdin", "-z"],
+                input="".join(b + "\0" for _, b in items), capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=3)
+        except Exception:
+            continue
+        if out.returncode != 0:  # 1: none ignored; 128: not a repo or no such dir
+            continue
+        hit = set(out.stdout.split("\0"))
+        ignored.update(f for f, b in items if b in hit)
+    return [f for f in files if f not in ignored]
 
 
 def _plausible_write_target(t):
@@ -998,14 +1035,14 @@ def policy_text():
     lines = [
         "[fable-advisor] Advisor policy for this session (enforced by plugin hooks, enforcement: %s)." % CFG.describe(),
         "",
-        "1. CONSULT THE ADVISOR — %s — BEFORE: any architectural, data-model, "
+        "1. Consult the advisor — %s — before: any architectural, data-model, "
         "interface or dependency decision; executing any plan that touches more than %d files; "
         "choosing between two viable approaches; committing or opening a PR after a substantive "
-        "change; deleting or rewriting an existing module. AND AFTER: two failed attempts at the "
+        "change; deleting or rewriting an existing module. And after: two failed attempts at the "
         "same bug, or a test failure you cannot explain. Also whenever the user asks for a second "
         "opinion, a review, or says \"ask the advisor\"." % (DISPATCH, CFG.threshold - 1),
         "",
-        "2. HOW: give it the question or plan, the constraints, what was already tried, and the exact "
+        "2. How: give it the question or plan, the constraints, what was already tried, and the exact "
         "file paths and symbols — it reads the files itself, so paths matter more than summaries. It is "
         "read-only and never implements. Relay its reply to the user by quoting its MODEL, VERDICT and RISKS lines word for word in a Markdown "
         "block quote (`> `), labels included, before your own view: never paraphrase, shorten, reorder or "
@@ -1014,14 +1051,15 @@ def policy_text():
         "retry once with model \"opus\" and label it degraded. Never skip a consultation because the "
         "built-in advisor tool is unavailable — this agent is the replacement path. " + ASYNC_RULE,
         "",
-        "3. HOOKS IN FORCE: ExitPlanMode is denied until the plan was sent to the advisor and its verdict "
-        "is back; a nudge fires "
-        "once %d distinct files were edited since the last consultation; a turn that edited %d+ files "
+        "3. Hooks in force: ExitPlanMode is denied until the plan was sent to the advisor and its verdict "
+        "is back; %sa turn that edited %d+ files "
         "with no consultation is held once at its end for a verification review. Consulting early is "
         "cheaper than being held later. /fable-advisor:status shows the tally; "
-        "FABLE_ADVISOR_ENFORCE=nudge|off relaxes the gates." % (CFG.threshold, CFG.threshold),
+        "FABLE_ADVISOR_ENFORCE=nudge|off relaxes the gates." % (
+            ("a nudge fires once %d distinct files were edited since the last consultation; " % CFG.threshold)
+            if CFG.edit_watch else "", CFG.threshold),
         "",
-        "4. SECURITY WORK: if `%s` is among your agent types, send code review about security or "
+        "4. Security work: if `%s` is among your agent types, send code review about security or "
         "defence mechanisms, and system or vulnerability analysis, to that agent instead of this advisor "
         "(dispatch it with no model parameter: its model is pinned). Its review counts as the consultation "
         "for these hooks. If the advisor's reply has a ROUTE line naming it, do the same. No hand-over when a "
@@ -1519,14 +1557,14 @@ def prompt(inp):
             prev = human[-2]
         if prev and _RE_STALLED.search(prev):
             parts.append(
-                "[fable-advisor] Second consecutive report of the same problem. Policy: consult NOW, "
+                "[fable-advisor] Second consecutive report of the same problem. Policy: consult now, "
                 "before any further edits — %s with the symptom, every fix already tried, and the exact "
                 "error text; %s before attempting another fix." % (DISPATCH, RELAY)
             )
         else:
             parts.append(
                 "[fable-advisor] This reads as a stalled fix. Policy: after two failed attempts at the same "
-                "bug, %s with what was tried and the exact errors BEFORE trying a third fix. If this is "
+                "bug, %s with what was tried and the exact errors before trying a third fix. If this is "
                 "already the second attempt, consult now." % DISPATCH
             )
     elif "review" in cats:
@@ -1539,20 +1577,22 @@ def prompt(inp):
         primary = "decision"
         parts.append(
             "[fable-advisor] This prompt asks for a decision between options. Policy: %s with the options, "
-            "the constraints and the file paths involved BEFORE committing to a direction; %s, and say whether you agree." % (DISPATCH, RELAY)
+            "the constraints and the file paths involved before committing to a direction; %s, and say whether you agree." % (DISPATCH, RELAY)
         )
     elif "plan" in cats:
         primary = "plan"
         parts.append(
             "[fable-advisor] This prompt starts design or planning work. Policy: draft the plan (goals, "
-            "ordered steps, files to touch, assumptions), then %s to critique it BEFORE editing any file. "
+            "ordered steps, files to touch, assumptions), then %s to critique it before editing any file. "
             "Fold accepted findings into the plan and %s." % (DISPATCH, RELAY)
         )
     pending = scan.edited_since(scan.last_consult())
     if len(pending) >= CFG.threshold:
+        pending = _drop_gitignored(pending)  # only near the threshold: it asks git
+    if len(pending) >= CFG.threshold:
         parts.append(
             "[fable-advisor] %d distinct files have been edited since the last advisor consultation (%s). "
-            "Get that change set reviewed before extending it." % (len(pending), _list_files(pending))
+            "Get that change set reviewed before extending or committing it." % (len(pending), _list_files(pending))
         )
     if not parts:
         return
@@ -1628,7 +1668,7 @@ def plan_gate(inp):
 
 
 BACKGROUND_DENIAL = (
-    "[fable-advisor] A worker must dispatch subagents in the FOREGROUND: on an earlier Claude Code build "
+    "[fable-advisor] A worker must dispatch subagents in the foreground: on an earlier Claude Code build "
     "a run_in_background subagent's result went to the parent session, never to the worker, which then "
     "waited for good. Re-send this %s call without run_in_background; if it returns async_launched, its "
     "verdict arrives as a task-notification that wakes you."
@@ -1768,7 +1808,7 @@ def post_tool(inp):
 
 
 def edit_watch(inp):
-    if CFG.mode == "off" or not CFG.edit_watch:
+    if CFG.mode == "off":
         return
     sc = Scope(inp)
     if sc.kind == "silent":
@@ -1794,6 +1834,12 @@ def edit_watch(inp):
     files, ew, boundary, from_transcript = pending_edits(scan, state, current)
     n = len(files)
     bucket = n // CFG.threshold
+    if n >= CFG.threshold and bucket > int(ew.get("bucket") or 0):
+        # Asks git while the raw count is past the stored bucket; that can be every
+        # edit once ignored files alone reach the threshold. One spawn per directory.
+        files = _drop_gitignored(files)
+        n = len(files)
+        bucket = n // CFG.threshold
     if os.environ.get("FABLE_ADVISOR_DEBUG"):
         log("edit-watch", sid, files=n, transcript=len(from_transcript), current=",".join(current))
     if n < CFG.threshold or bucket <= int(ew.get("bucket") or 0):
@@ -1810,6 +1856,8 @@ def edit_watch(inp):
         # is a design consultation and one review of the final diff.
         log("edit-tally", sid, files=n, boundary=boundary, agent=sc.agent_id)
         return
+    if not CFG.edit_watch:
+        return  # only the nudge is off: the tally above still feeds the stop audit
     text = (
         "[fable-advisor] %d distinct files have now been edited since the last advisor consultation "
         "(threshold %d): %s. Policy: pause before further edits and %s with the goal, the files changed "
@@ -1872,6 +1920,8 @@ def stop_audit(inp):
         for fp in te.get("files") or []:
             if fp not in files:
                 files.append(fp)
+    if len(files) >= CFG.threshold:
+        files = _drop_gitignored(files)  # only near a hold: it asks git
     if len(files) < CFG.threshold:
         return
     # A launched (async) consultation counts here even before its verdict is
@@ -1904,10 +1954,10 @@ def worker_policy_text():
     return "\n".join([
         "[fable-advisor] Advisor policy for this worker (enforced by fable-advisor hooks: %s)." % CFG.describe(),
         "",
-        "You work in your own tree; the session that started you cannot see your files. CONSULT THE "
-        "ADVISOR yourself — %s. Budget: at most two planned consultations — one on the design, only when "
+        "You work in your own tree; the session that started you cannot see your files. Consult the "
+        "advisor yourself: %s. Budget: at most two planned consultations — one on the design, only when "
         "your brief leaves an architectural, data-model, interface or dependency decision open, and one "
-        "verification review of your final diff. Outside that budget: mid-way consultations, only AFTER "
+        "verification review of your final diff. Outside that budget: mid-way consultations, only after "
         "two failed attempts at the same bug or a test failure you cannot explain, and one fix-diff "
         "re-review after a behaviour-changing fix. Before you finish a change of %d+ files, get that "
         "verification review of the committed diff: write it to a file in the directory your worker "
@@ -1924,7 +1974,7 @@ def worker_policy_text():
         "behaviour-changing fix, or when resumed after a review, gets only the fix diff (`git -C <worktree> diff -U25 "
         "<reviewed-commit>..HEAD > <that dir>/crew-fix.diff`); if you cannot name that commit, send the "
         "full diff. Files inside a "
-        ".git directory do not count as edits. Dispatch the advisor in the FOREGROUND (no "
+        ".git directory do not count as edits. Dispatch the advisor in the foreground (no "
         "run_in_background; the background gate denies it)." % (DISPATCH, CFG.threshold),
         "",
         ASYNC_RULE,
@@ -1940,7 +1990,7 @@ def _worker_hooks_line():
                 "diff)." % CFG.threshold)
     else:
         held = "no hold at the end in this mode, so the review is yours to get."
-    return ("HOOKS IN FORCE: you get no mid-build nudge; %s A decision only the user can make is still a "
+    return ("Hooks in force: you get no mid-build nudge; %s A decision only the user can make is still a "
             "question for the user, not for the advisor." % held)
 
 
@@ -2030,6 +2080,8 @@ def subagent_stop(inp):
         return
     state = load_state(sc.key)
     files, _, _, _ = pending_edits(scan, state)
+    if len(files) >= CFG.threshold:
+        files = _drop_gitignored(files)  # only near a hold: it asks git
     if len(files) < CFG.threshold:
         return
     # Once per real prompt: a task-notification turn (a verdict arriving) does not re-arm it.

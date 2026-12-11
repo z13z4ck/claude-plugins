@@ -2,12 +2,15 @@
 name: advisor
 description: >-
   Senior second-opinion advisor running on the model the user selected for
-  this session (default Opus). MUST BE USED before any architectural
-  decision, before executing any plan that touches more than ~3 files, when
-  two approaches seem equally viable, after two failed fix attempts on the
-  same bug, and before finalizing scope on a substantive code review. Also
-  use when the user asks for a second opinion or says "ask the advisor".
-  DISPATCH RULE: before dispatching, run
+  this session (default Opus). A consultation pays off on decisions that are
+  costly to reverse: it brings a fresh, file-grounded context without the
+  session's assumptions, and a stronger model when the selected one is.
+  Consult it before any architectural decision, before executing any plan
+  that touches more than ~3 files, when two approaches seem equally viable,
+  after two failed fix attempts on the same bug, and before finalizing scope
+  on a substantive code review. Also use it when the user asks for a second
+  opinion or says "ask the advisor".
+  Dispatch rule: before dispatching, run
   `cat "${TMPDIR:-/tmp}/claude-advisor-model-${CLAUDE_CODE_SESSION_ID}"` —
   if the file exists, pass its contents (opus, sonnet, haiku, or fable) as
   the model parameter; if it does not exist, pass model `opus`. Read-only:

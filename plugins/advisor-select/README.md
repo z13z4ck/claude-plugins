@@ -54,8 +54,9 @@ verdict.
 ## Proactive invocation (no command needed)
 
 The agent's `description` frontmatter carries the same explicit trigger
-conditions as fable-advisor ("MUST BE USED before any architectural decision,
-plans touching >3 files, after two failed fix attempts...") plus a dispatch
+conditions as fable-advisor ("Consult it before any architectural decision,
+before executing any plan that touches more than ~3 files, after two failed fix
+attempts...", with why a consultation pays off) plus a dispatch
 rule telling the session to read the selection file before delegating. To
 make consultation near-mandatory, add to your project's `CLAUDE.md`:
 

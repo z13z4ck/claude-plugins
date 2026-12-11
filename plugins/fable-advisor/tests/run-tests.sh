@@ -161,6 +161,14 @@ FABLE_ADVISOR_ENFORCE=off run_hook session-start '"source":"startup"'
 
 FABLE_ADVISOR_FILE_THRESHOLD=6 run_hook session-start '"source":"startup"'
 contains "$(context_of "$HOOK_OUT")" "more than 5 files" && ok "threshold override is reflected in the policy" || no "threshold override ignored"
+run_hook session-start '"source":"resume"'
+ctx="$(context_of "$HOOK_OUT")"
+! contains "$ctx" "nudge fires" && contains "$ctx" "edit watch off" && ok "default full mode: the policy claims no edit nudge" || no "policy claims a nudge that is off" "$ctx"
+FABLE_ADVISOR_ENFORCE=nudge run_hook session-start '"source":"resume"'
+contains "$(context_of "$HOOK_OUT")" "nudge fires" && ok "nudge mode: the policy describes the edit nudge" || no "nudge-mode policy omits the nudge"
+FABLE_ADVISOR_EDIT_WATCH=1 run_hook session-start '"source":"resume"'
+contains "$(context_of "$HOOK_OUT")" "nudge fires" && ok "EDIT_WATCH=1: the policy describes the edit nudge" || no "EDIT_WATCH=1 policy omits the nudge"
+! contains "$ctx" "CONSULT THE ADVISOR" && ! contains "$ctx" "BEFORE:" && ok "policy carries no caps emphasis" || no "caps emphasis left in the policy"
 
 # =============================================================================
 section "user CLAUDE.md block (SessionStart startup + claude-md command)"
@@ -638,7 +646,7 @@ t_tool_use Agent '{"subagent_type":"general-purpose","description":"look around"
 run_hook plan-gate '"tool_name":"ExitPlanMode"'
 [ "$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecision)" = "deny" ] && ok "another subagent still does not count" || no "any subagent counted" "$HOOK_OUT"
 run_hook session-start '"source":"startup"'
-contains "$(context_of "$HOOK_OUT")" "4. SECURITY WORK: if \`security-advisor:reviewer\` is among your agent types" && ok "policy hands security work to the security reviewer" || no "security hand-over missing" "$HOOK_OUT"
+contains "$(context_of "$HOOK_OUT")" "4. Security work: if \`security-advisor:reviewer\` is among your agent types" && ok "policy hands security work to the security reviewer" || no "security hand-over missing" "$HOOK_OUT"
 grep -q 'ROUTE: security-advisor:reviewer' "$BIN/../agents/advisor.md" && ok "advisor prompt has the ROUTE line" || no "ROUTE rule missing"
 
 new_transcript g2
@@ -702,6 +710,9 @@ FABLE_ADVISOR_PLAN_GATE=0 run_hook plan-gate '"tool_name":"ExitPlanMode"'
 
 # =============================================================================
 section "edit watch (PostToolUse)"
+# 1.15.0: in full mode with the stop audit on the main-session nudge is off by
+# default; these cases test the nudge itself, so they opt in.
+export FABLE_ADVISOR_EDIT_WATCH=1
 new_transcript e1
 t_prompt "go"; t_edit a.py; t_edit b.py; t_edit c.py
 run_hook edit-watch '"tool_name":"Edit","tool_input":{"file_path":"c.py"}'
@@ -911,6 +922,34 @@ new_transcript e7
 t_prompt "go"; t_edit a.py; t_edit b.py; t_edit c.py
 FABLE_ADVISOR_EDIT_WATCH=0 run_hook edit-watch '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
 [ -z "$HOOK_OUT" ] && ok "EDIT_WATCH=0 disables the nudge" || no "nudge despite EDIT_WATCH=0"
+unset FABLE_ADVISOR_EDIT_WATCH
+
+# 1.15.0 defaults: the nudge is on only where the stop audit does not cover it.
+new_transcript e8
+t_prompt "go"; t_edit a.py; t_edit b.py; t_edit c.py; t_edit d.py
+run_hook edit-watch '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
+[ -z "$HOOK_OUT" ] && ok "default full mode: no main-session edit nudge" || no "nudged by default in full mode" "$HOOK_OUT"
+run_hook stop-audit '"stop_hook_active":false'
+[ "$(jget "$HOOK_OUT" decision)" = "block" ] && ok "default full mode: the stop audit still holds the 4-file turn with no consult" || no "4-file turn not held with the nudge off" "$HOOK_OUT"
+new_transcript e9
+t_prompt "go"; t_edit a.py; t_edit b.py; t_edit c.py; t_edit d.py
+FABLE_ADVISOR_ENFORCE=nudge run_hook edit-watch '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
+contains "$(context_of "$HOOK_OUT")" "4 distinct files" && ok "nudge mode still nudges by default" || no "no nudge in nudge mode" "$HOOK_OUT"
+new_transcript e10
+t_prompt "go"; t_edit a.py; t_edit b.py; t_edit c.py; t_edit d.py
+FABLE_ADVISOR_STOP_AUDIT=0 run_hook edit-watch '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
+contains "$(context_of "$HOOK_OUT")" "4 distinct files" && ok "stop audit off: the nudge stays on by default" || no "no nudge with the stop audit off" "$HOOK_OUT"
+# The tally (turn edits for the stop audit, 'seen' for a lagging transcript and
+# the worker hold) is kept whatever the nudge setting. Transcript lags: only
+# the hook saw these writes.
+new_transcript e11
+t_prompt "implement"
+for f in a.py b.py c.py d.py; do FABLE_ADVISOR_EDIT_WATCH=0 run_hook edit-watch "\"tool_name\":\"Write\",\"prompt_id\":\"turn-e11\",\"tool_input\":{\"file_path\":\"$f\"}"; done
+[ -z "$HOOK_OUT" ] && ok "EDIT_WATCH=0: no nudge" || no "nudge despite EDIT_WATCH=0" "$HOOK_OUT"
+seen="$(py -c 'import sys; sys.path.insert(0, sys.argv[1]); import advisor_hooks as h; print(len((h.load_state(sys.argv[2]).get("edit_watch") or {}).get("seen") or []))' "$BIN" "$SID")"
+[ "$seen" = "4" ] && ok "EDIT_WATCH=0: the hook still records the files it saw" || no "seen list not kept with the nudge off" "$seen"
+FABLE_ADVISOR_EDIT_WATCH=0 run_hook stop-audit '"stop_hook_active":false,"prompt_id":"turn-e11"'
+[ "$(jget "$HOOK_OUT" decision)" = "block" ] && ok "EDIT_WATCH=0: the stop audit still holds the turn from the recorded tally" || no "tally lost with the nudge off" "$HOOK_OUT"
 
 # =============================================================================
 section "stop audit (Stop)"
@@ -1000,6 +1039,7 @@ run_hook post-tool '"tool_name":"Agent","tool_use_id":"toolu_other","tool_input"
 [ ! -f "$FABLE_ADVISOR_HOME/state/$SID.json" ] && ok "other subagents are not recorded" || no "other agent recorded"
 
 new_transcript r5
+export FABLE_ADVISOR_EDIT_WATCH=1  # r5 tests the nudge
 t_prompt "go"; t_edit a.py; t_edit b.py; t_edit c.py
 run_hook post-tool '"tool_name":"Edit","tool_input":{"file_path":"c.py"}'
 run_hook post-tool '"tool_name":"Agent","tool_use_id":"toolu_adv3","tool_input":{"subagent_type":"fable-advisor:advisor","prompt":"review","description":"r"}'
@@ -1012,6 +1052,7 @@ run_hook post-tool '"tool_name":"Edit","tool_input":{"file_path":"f.py"}'
 t_edit g.py
 run_hook post-tool '"tool_name":"Edit","tool_input":{"file_path":"g.py"}'
 contains "$(context_of "$HOOK_OUT")" "4 distinct files" && ok "edits after the recorded dispatch count (d,e,f,g)" || no "post-consult edits not counted" "$HOOK_OUT"
+unset FABLE_ADVISOR_EDIT_WATCH
 
 new_transcript r6
 t_prompt "implement"
@@ -1037,6 +1078,42 @@ contains "$HOOK_OUT" "health checks (not counted as consultations): 1" && ok "re
 contains "$HOOK_OUT" "user turns: 2, turns with a consultation: 1" && ok "reports turns with a consultation" || no "turn stats wrong" "$HOOK_OUT"
 contains "$HOOK_OUT" "since last consultation: 2 (a.py, b.md)" && ok "counts Edit and Bash writes since the last consultation" || no "pending files wrong" "$HOOK_OUT"
 contains "$HOOK_OUT" "enforcement: full" && ok "reports the enforcement mode" || no "mode missing"
+contains "$HOOK_OUT" "edit watch off" && ok "status: edit watch off by default in full mode" || no "status edit watch wrong" "$HOOK_OUT"
+contains "$(FABLE_ADVISOR_ENFORCE=nudge py "$BIN/advisor_hooks.py" status </dev/null)" "edit watch on at 4 files" && ok "status: edit watch on in nudge mode" || no "status edit watch wrong in nudge mode"
+
+# =============================================================================
+section "git-ignored files do not count (1.15.0)"
+if command -v git >/dev/null 2>&1; then
+GI="$WORK/gi"; mkdir -p "$GI/.scratch/wt" "$WORK/norepo"
+git -C "$GI" init -q
+printf '.scratch/\n*.log\n' >"$GI/.gitignore"
+: >"$GI/keep.log"; git -C "$GI" add -f keep.log
+git -C "$GI/.scratch/wt" init -q
+dg() { py -c 'import sys; sys.path.insert(0, sys.argv[1]); import advisor_hooks as h; print(" ".join(h._drop_gitignored(sys.argv[2:])))' "$BIN" "$@"; }
+[ "$(dg "$GI/a.py" "$GI/.scratch/n.md" "$GI/debug.log")" = "$GI/a.py" ] && ok "ignored files (an ignored dir, a pattern) do not count" || no "ignored files counted" "$(dg "$GI/a.py" "$GI/.scratch/n.md" "$GI/debug.log")"
+[ "$(dg "$GI/keep.log")" = "$GI/keep.log" ] && ok "a tracked file that matches an ignore pattern still counts" || no "tracked ignored-pattern file dropped"
+[ "$(dg "$GI/.scratch/wt/x.py")" = "$GI/.scratch/wt/x.py" ] && ok "a file in a nested worktree under an ignored dir still counts" || no "nested worktree file dropped"
+[ "$(dg "$WORK/norepo/a.py" "$WORK/missing/b.py" c.py)" = "$WORK/norepo/a.py $WORK/missing/b.py c.py" ] && ok "outside a repo, in a missing dir or relative, files count" || no "files dropped without a repo" "$(dg "$WORK/norepo/a.py" "$WORK/missing/b.py" c.py)"
+# The hooks skip temp paths ($WORK is one), so drive them in-process with that skip lifted.
+gi_hook() {
+  printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s"%s}' "$SID" "$T" "$GI" "${2:+,$2}" | py -c 'import sys, json; sys.path.insert(0, sys.argv[1]); import advisor_hooks as h; h._SKIP_WRITE_PREFIXES = ("/dev/",); h.tempfile.gettempdir = lambda: "/nonexistent"; getattr(h, sys.argv[2])(json.load(sys.stdin))' "$BIN" "$1"
+}
+new_transcript gi1
+t_prompt "implement"; for f in a.py b.py c.py d.py .scratch/n.md; do t_edit "$GI/$f"; done
+out="$(gi_hook stop_audit '"stop_hook_active":false')"
+r="$(jget "$out" reason)"
+[ "$(jget "$out" decision)" = "block" ] && contains "$r" "edited 4 files" && ! contains "$r" "n.md" && ok "4 real files plus 1 ignored: held, listing the 4" || no "ignored file in the hold" "$out"
+new_transcript gi2
+t_prompt "take notes"; for f in 1 2 3 4 5; do t_edit "$GI/.scratch/n$f.md"; done
+[ -z "$(gi_hook stop_audit '"stop_hook_active":false')" ] && ok "a notes-only turn in an ignored dir is not held" || no "notes-only turn held"
+[ -z "$(gi_hook prompt '"prompt":"carry on with the notes"')" ] && ok "next prompt: no pending-edits line for ignored files" || no "pending-edits line counts ignored files" "$(gi_hook prompt '"prompt":"carry on with the notes"')"
+new_transcript gi3
+t_prompt "go"; for f in a.py b.py c.py; do t_edit "$GI/$f"; done
+[ -z "$(FABLE_ADVISOR_EDIT_WATCH=1 gi_hook edit_watch "\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$GI/.scratch/n.md\"}")" ] && ok "edit watch: an ignored 4th file does not nudge" || no "nudged on an ignored file"
+contains "$(FABLE_ADVISOR_EDIT_WATCH=1 gi_hook edit_watch "\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$GI/d.py\"}")" "4 distinct files" && ok "edit watch: a real 4th file still nudges" || no "real 4th file did not nudge"
+else
+  ok "git not installed: git-ignore tests skipped"
+fi
 
 # =============================================================================
 section "subagents (live 2.1.308 input: parent transcript_path + agent_id)"
@@ -1075,7 +1152,8 @@ new_worker w1 aw1
 t_prompt "dispatch a worker"
 in_worker t_prompt "Build the credit API"
 for f in a.py b.py c.py; do in_worker t_edit "$f"; done
-worker_hook post-tool aw1 "$WK" '"tool_name":"Edit","prompt_id":"p-main","tool_input":{"file_path":"d.py"}'
+# Nudge forced on, so only the worker branch can keep it quiet.
+FABLE_ADVISOR_EDIT_WATCH=1 worker_hook post-tool aw1 "$WK" '"tool_name":"Edit","prompt_id":"p-main","tool_input":{"file_path":"d.py"}'
 # 1.10.3: workers keep the tally but get no mid-build four-file nudge.
 [ -z "$HOOK_OUT" ] && ok "enforced worker: no PostToolUse nudge at 4 files (1.10.3)" || no "worker nudged" "$HOOK_OUT"
 grep -q '"a.py"' "$(wstate aw1)" && grep -q '"d.py"' "$(wstate aw1)" && ok "enforced worker: its own transcript is scanned and the tally keeps all 4 files" || no "worker tally incomplete" "$(cat "$(wstate aw1)" 2>/dev/null)"
@@ -1123,7 +1201,7 @@ SW="feature-crew:feature-builder-sonnet"
 new_worker w3s aw3s
 in_worker t_prompt "Build it on sonnet"
 in_worker t_edit a.py; in_worker t_edit b.py; in_worker t_edit c.py
-worker_hook post-tool aw3s "$SW" '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
+FABLE_ADVISOR_EDIT_WATCH=1 worker_hook post-tool aw3s "$SW" '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
 grep -q "event=edit-tally files=4 .*agent=aw3s" "$FABLE_ADVISOR_HOME/events.log" && [ -f "$(wstate aw3s)" ] && [ -z "$HOOK_OUT" ] \
   && ok "feature-crew:feature-builder-sonnet is enforced by default (own tally, no nudge)" || no "sonnet worker not enforced" "$HOOK_OUT"
 worker_hook subagent-start aw3s "$SW"
@@ -1368,14 +1446,14 @@ is_deny() { [ "$(jget "$1" hookSpecificOutput.hookEventName)" = "PreToolUse" ] &
 
 new_transcript pa-policy
 worker_hook subagent-start pa0 "$WK"
-contains "$(context_of "$HOOK_OUT")" "FOREGROUND" && contains "$(context_of "$HOOK_OUT")" "run_in_background" \
-  && ok "worker policy says to dispatch the advisor in the FOREGROUND" || no "foreground rule missing from worker policy" "$HOOK_OUT"
+contains "$(context_of "$HOOK_OUT")" "in the foreground" && contains "$(context_of "$HOOK_OUT")" "run_in_background" \
+  && ok "worker policy says to dispatch the advisor in the foreground" || no "foreground rule missing from worker policy" "$HOOK_OUT"
 
 new_worker pa1 pa1
 worker_hook pre-agent pa1 "$WK" "\"tool_name\":\"Agent\",$BG_ADV"
 is_deny "$HOOK_OUT" && ok "(a) enforced worker's background Agent call is denied" || no "background dispatch not denied" "$HOOK_OUT"
 reason="$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecisionReason)"
-contains "$reason" "FOREGROUND" && contains "$reason" "without run_in_background" && contains "$reason" "[fable-advisor]" \
+contains "$reason" "in the foreground" && contains "$reason" "without run_in_background" && contains "$reason" "[fable-advisor]" \
   && ok "(a) denial gives the foreground reason" || no "denial reason unhelpful" "$reason"
 printf '%s' "$HOOK_OUT" | py -c '
 import json, sys
@@ -1441,7 +1519,7 @@ new_worker pa6 pa6
 in_worker t_prompt "Build it"
 for f in a.py b.py c.py d.py; do in_worker t_edit "$f"; done
 in_worker t_tool_use Agent '{"subagent_type":"fable-advisor:advisor","model":"fable","prompt":"review my diff","description":"r","run_in_background":true}' toolu_bg6
-printf '{"type":"user","isSidechain":true,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_bg6","is_error":true,"content":"PreToolUse:Agent hook denied: [fable-advisor] A worker must dispatch subagents in the FOREGROUND"}]}}\n' >>"$WT"
+printf '{"type":"user","isSidechain":true,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_bg6","is_error":true,"content":"PreToolUse:Agent hook denied: [fable-advisor] A worker must dispatch subagents in the foreground"}]}}\n' >>"$WT"
 worker_hook subagent-stop pa6 "$WK" '"stop_hook_active":false'
 [ "$(jget "$HOOK_OUT" decision)" = "block" ] && ok "a denied background dispatch does not count as a consultation" || no "denied dispatch counted as a review" "$HOOK_OUT"
 in_worker t_consult
@@ -1937,7 +2015,7 @@ for n in feature-builder-code feature-builder-sonnet-code feature-builder-deep-c
   new_worker "ac6-$n" "a6$n"
   in_worker t_prompt "Build it"
   in_worker t_edit a.py; in_worker t_edit b.py; in_worker t_edit c.py
-  worker_hook post-tool "a6$n" "feature-crew:$n" '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
+  FABLE_ADVISOR_EDIT_WATCH=1 worker_hook post-tool "a6$n" "feature-crew:$n" '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
   grep -q "event=edit-tally files=4 .*agent=a6$n" "$FABLE_ADVISOR_HOME/events.log" && [ -f "$(wstate "a6$n")" ] && [ -z "$HOOK_OUT" ] \
     && ok "AC6 feature-crew:$n is enforced by default (own tally)" || no "$n not enforced" "$HOOK_OUT"
   worker_hook subagent-start "a6$n" "feature-crew:$n"
