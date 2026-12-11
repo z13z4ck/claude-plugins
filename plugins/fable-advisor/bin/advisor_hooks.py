@@ -69,8 +69,8 @@ Configuration (environment variables, e.g. via settings.json "env"):
   FABLE_ADVISOR_FILE_THRESHOLD  distinct files that trigger edit-watch / stop-audit (4)
   FABLE_ADVISOR_PLAN_GATE       0 disables the ExitPlanMode gate
   FABLE_ADVISOR_EDIT_WATCH      1 forces the main-session edit-count nudge on, 0 off; default
-                                on unless mode is full with the stop audit on (the
-                                edit tally is kept either way)
+                                on unless mode is full with the stop audit and prompt
+                                nudges on (the edit tally is kept either way)
   FABLE_ADVISOR_STOP_AUDIT      0 disables the end-of-turn hold
   FABLE_ADVISOR_PROMPT_NUDGE    0 disables per-prompt nudges
   FABLE_ADVISOR_SUBAGENTS       comma list of enforced subagent types
@@ -171,10 +171,13 @@ class Config:
             self.threshold = 4
         self.plan_gate = _flag("FABLE_ADVISOR_PLAN_GATE")
         self.stop_audit = _flag("FABLE_ADVISOR_STOP_AUDIT")
-        # The main-session edit nudge: off by default where the stop audit holds the turn (1.15.0).
-        # shortcut: the audit counts one turn; edits spread over turns surface only in the prompt nudge.
-        self.edit_watch = _flag("FABLE_ADVISOR_EDIT_WATCH", not (self.mode == "full" and self.stop_audit))
         self.prompt_nudge = _flag("FABLE_ADVISOR_PROMPT_NUDGE")
+        # The main-session edit nudge: off by default where the stop audit holds the turn (1.15.0).
+        # shortcut: the audit counts one turn and edits spread over turns surface only in the next
+        # prompt's pending-edits line, so without prompt nudges the edit nudge stays on; count across
+        # turns in the audit if that line proves too late.
+        self.edit_watch = _flag("FABLE_ADVISOR_EDIT_WATCH",
+                                not (self.mode == "full" and self.stop_audit and self.prompt_nudge))
         self.subagent_stop = _flag("FABLE_ADVISOR_SUBAGENT_STOP")
         self.claude_md = _flag("FABLE_ADVISOR_CLAUDE_MD")
         raw = os.environ.get("FABLE_ADVISOR_SUBAGENTS")
@@ -556,37 +559,46 @@ def counts_as_edit(fp):
     return True
 
 
-def _drop_gitignored(files):
+def _drop_gitignored(files, key):
     """Files git ignores (scratch notes, .env, build output) are not project
     edits. Asked per parent directory, so a nested worktree answers for itself
     (never from the session cwd: the repo may ignore .claude/worktrees/).
     Without --no-index a tracked file that matches a pattern still counts. Any
     failure (no git, not a repo, missing dir, timeout) keeps the files.
-    Called only once a raw count reaches a threshold, since it asks git; the
+    The gates call it only once a raw count reaches a threshold (the resume
+    tally and status at any count), since it asks git; the
     whole call starts no new git call after 6 s, so it ends within about 9 s
-    (hook time limits are 15-30 s)."""
+    (hook time limits are 15-30 s). Answers are kept per scope in a state
+    file of their own (not the main state, which parallel hooks load and save
+    unlocked: a lost race here only costs a re-ask), so git is asked only
+    about files not yet classified in this session."""
+    ckey = (key or "unknown") + ".gitignored"  # as _state_path names a missing sid
+    # shortcut: answers last the session, so a .gitignore change (or a new repo) mid-session
+    # counts from the next session; re-ask on a .gitignore edit if that ever matters.
+    known = load_state(ckey)  # path -> ignored
     by_dir = {}
     for f in files:
         q = _msys_to_win(f)
-        if os.path.isabs(q):  # shortcut: relative paths always count; resolve them if they ever matter
+        if f not in known and os.path.isabs(q):  # shortcut: relative paths always count; resolve them if they ever matter
             by_dir.setdefault(os.path.dirname(q), []).append((f, os.path.basename(q)))
-    ignored = set()
+    n = len(known)
     deadline = time.time() + 6
     for d, items in by_dir.items():
         if time.time() > deadline:
-            break  # the rest count, as on any other failure
+            break  # the rest count, as on any other failure, and are asked again next time
         try:
             out = subprocess.run(
                 ["git", "-C", d, "check-ignore", "--stdin", "-z"],
                 input="".join(b + "\0" for _, b in items), capture_output=True, text=True,
                 encoding="utf-8", errors="replace", timeout=3)
         except Exception:
-            continue
-        if out.returncode != 0:  # 1: none ignored; 128: not a repo or no such dir
-            continue
-        hit = set(out.stdout.split("\0"))
-        ignored.update(f for f, b in items if b in hit)
-    return [f for f in files if f not in ignored]
+            continue  # no git, or a timeout: not remembered, so asked again next time
+        # 0: some ignored; 1: none ignored; 128: not a repo or no such dir, so they count
+        hit = set(out.stdout.split("\0")) if out.returncode == 0 else set()
+        known.update((f, b in hit) for f, b in items)
+    if len(known) > n:
+        save_state(ckey, known)
+    return [f for f in files if not known.get(f)]
 
 
 def _plausible_write_target(t):
@@ -1509,7 +1521,7 @@ def session_start(inp):
     tp = inp.get("transcript_path")
     if source in ("resume", "compact") and tp and os.path.isfile(tp):
         scan = Scan(tp)
-        pending = scan.edited_since(scan.last_consult())
+        pending = _drop_gitignored(scan.edited_since(scan.last_consult()), sid)  # as status counts them
         text += (
             "\n\nSession so far: %d advisor consultation(s); %d distinct file(s) edited since the last one."
             % (len(scan.consults), len(pending))
@@ -1588,7 +1600,7 @@ def prompt(inp):
         )
     pending = scan.edited_since(scan.last_consult())
     if len(pending) >= CFG.threshold:
-        pending = _drop_gitignored(pending)  # only near the threshold: it asks git
+        pending = _drop_gitignored(pending, sid)  # only near the threshold: it asks git
     if len(pending) >= CFG.threshold:
         parts.append(
             "[fable-advisor] %d distinct files have been edited since the last advisor consultation (%s). "
@@ -1835,9 +1847,11 @@ def edit_watch(inp):
     n = len(files)
     bucket = n // CFG.threshold
     if n >= CFG.threshold and bucket > int(ew.get("bucket") or 0):
-        # Asks git while the raw count is past the stored bucket; that can be every
-        # edit once ignored files alone reach the threshold. One spawn per directory.
-        files = _drop_gitignored(files)
+        # Runs while the raw count is past the stored bucket, which can be every edit
+        # once ignored files alone reach the threshold; git hears only of new files.
+        # shortcut: state was loaded before this git call and is saved after it, so a parallel hook's
+        # write (a consult recorded mid-call) can be lost on a first-time answer; reload here if that shows up.
+        files = _drop_gitignored(files, sid)
         n = len(files)
         bucket = n // CFG.threshold
     if os.environ.get("FABLE_ADVISOR_DEBUG"):
@@ -1921,7 +1935,7 @@ def stop_audit(inp):
             if fp not in files:
                 files.append(fp)
     if len(files) >= CFG.threshold:
-        files = _drop_gitignored(files)  # only near a hold: it asks git
+        files = _drop_gitignored(files, sid)  # only near a hold: it asks git
     if len(files) < CFG.threshold:
         return
     # A launched (async) consultation counts here even before its verdict is
@@ -2081,7 +2095,7 @@ def subagent_stop(inp):
     state = load_state(sc.key)
     files, _, _, _ = pending_edits(scan, state)
     if len(files) >= CFG.threshold:
-        files = _drop_gitignored(files)  # only near a hold: it asks git
+        files = _drop_gitignored(files, sc.key)  # only near a hold: it asks git
     if len(files) < CFG.threshold:
         return
     # Once per real prompt: a task-notification turn (a verdict arriving) does not re-arm it.
@@ -2149,7 +2163,8 @@ def status(inp):
         print("\n".join(out))
         return
     scan = Scan(tp)
-    pending = scan.edited_since(scan.last_consult())
+    edited = scan.edited_since(scan.last_consult())
+    pending = _drop_gitignored(edited, sid)  # as the hooks count them
     turns_with = 0
     for i, (line, _) in enumerate(scan.prompts):
         end = scan.prompts[i + 1][0] if i + 1 < len(scan.prompts) else scan.lines + 1
@@ -2165,11 +2180,14 @@ def status(inp):
         out.append("  health checks (not counted as consultations): %d" % len(scan.health_checks))
     out.append("  user turns: %d, turns with a consultation: %d" % (len(scan.prompts), turns_with))
     out.append("  distinct files edited this session: %d" % len(scan.edited_since(-1)))
-    out.append("  distinct files edited since last consultation: %d%s" % (
-        len(pending), "" if not pending else " (" + _list_files(pending) + ")"))
+    out.append("  distinct files edited since last consultation: %d%s%s" % (
+        len(pending), "" if not pending else " (" + _list_files(pending) + ")",
+        "" if len(edited) == len(pending) else "; %d git-ignored, not counted" % (len(edited) - len(pending))))
     if len(pending) >= CFG.threshold:
-        out.append("  -> over the %d-file threshold: the next prompt will be flagged; a turn that edits %d+ "
-                   "unadvised files is held once at its end" % (CFG.threshold, CFG.threshold))
+        then = ["the next prompt will be flagged"] if CFG.prompt_nudge else []
+        if CFG.stop_audit and CFG.mode == "full":
+            then.append("a turn that edits %d+ unadvised files is held once at its end" % CFG.threshold)
+        out.append("  -> over the %d-file threshold%s" % (CFG.threshold, ": " + "; ".join(then) if then else ""))
     events = []
     try:
         with open(os.path.join(CFG.home, "events.log")) as f:
