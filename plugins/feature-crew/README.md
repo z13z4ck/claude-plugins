@@ -541,6 +541,7 @@ model check; the worker agents stay available for explicit use.
 
 ## Changelog
 
+- **0.11.1** — Worker description no longer says "Use PROACTIVELY"; workers report an environment problem (missing tool, broken credential, silent tool failure) instead of working around it.
 - **0.11.0** — Code Mode workers by default in a Code Mode session. After a
   session start that printed the `Keep-alive is off (Code Mode session: ...)`
   line, the orchestrator dispatches each tier's `-code` type (same `model`)

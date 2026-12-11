@@ -349,12 +349,12 @@ else
   no "hooks.json registers the UserPromptSubmit model check through bash, no SubagentStop"
 fi
 
-if grep -q '"version": "0.11.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
+if grep -q '"version": "0.11.1"' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'on Fable' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'Fable worker' "$PLUGIN/.claude-plugin/plugin.json"; then
-  ok "plugin.json is 0.11.0 and no longer says workers run on Fable"
+  ok "plugin.json is 0.11.1 and no longer says workers run on Fable"
 else
-  no "plugin.json is 0.11.0 and no longer says workers run on Fable"
+  no "plugin.json is 0.11.1 and no longer says workers run on Fable"
 fi
 
 # 0.6.0: Fable is the advisor only. No worker agent pins it, no dispatch

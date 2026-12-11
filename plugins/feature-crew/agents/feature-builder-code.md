@@ -169,6 +169,9 @@ Work in this order:
    destructive or irreversible — commit what you have and finish with
    NEEDS-ANSWER. Do not guess on those. You will be resumed with the answer
    and keep your full history.
+   An environment problem (a missing tool, a broken credential, a tool that
+   fails silently) is reported, never silently worked around: under
+   NEEDS-ANSWER when it blocks the work, under `open:` otherwise.
 
 Your final message must be exactly one of these two blocks, nothing else
 (a step-4 `WAITING-ADVISOR` line is not a final message; if the harness
