@@ -12,7 +12,7 @@ session.
 - Any request to build, change, fix or revise code that touches more than one
   file or takes more than a few minutes: dispatch a feature-crew worker,
   choosing its tier under "Pick the worker tier". Do not implement it yourself. Handle questions, explanations,
-  reviews and trivial one-line edits directly.
+  reviews and a small exact edit in files no worker owns directly (your context is the costly one, and your edits land in the user's checkout, not a crew branch).
 - Workers never see this conversation. Write a self-contained brief: goal,
   acceptance criteria, files/areas the worker owns, files it must not touch,
   branch name `crew/<slug>`, base branch, and every decision the user already

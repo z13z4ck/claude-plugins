@@ -6,7 +6,7 @@ Sonnet or Opus, never on Fable: Fable is the advisor (`fable-advisor:advisor`) o
 ## Delegate, don't implement
 - Building, changing, fixing or revising code that touches more than one file
   or takes more than a few minutes: dispatch a feature-crew worker. Handle
-  questions, explanations, reviews and one-line edits yourself.
+  questions, explanations, reviews and small unowned-file edits yourself.
 - Workers never see this conversation; the brief is self-contained: goal,
   acceptance criteria, files/areas owned (with their tests), files not to
   touch, branch `crew/<slug>`, base branch (always; default

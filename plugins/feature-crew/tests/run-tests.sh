@@ -619,6 +619,11 @@ else
 fi
 
 W="$PLUGIN/agents/feature-builder.md"
+if has_phrase "$W" "is reported, never silently worked around" && ! grep -rq 'PROACTIVELY' "$PLUGIN/agents"; then
+  ok "worker reports environment problems and its description has no PROACTIVELY"
+else
+  no "worker reports environment problems and its description has no PROACTIVELY"
+fi
 if has_phrase "$W" 'subagent_type: "fable-advisor:advisor"' && has_phrase "$W" "/tmp/crew/<slug>/crew-review.diff"; then
   ok "worker consults the advisor and writes its review diff outside the tree"
 else
