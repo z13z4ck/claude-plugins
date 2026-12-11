@@ -246,6 +246,14 @@ review as its consultation. Limits and data handling:
   pause-resume's pause and resume need only bash; the resume brief it writes
   when a session is cut off needs Python 3. Both run under Git Bash on
   Windows.
+- Claude Code only. The plugins are built from hooks, agents and scripts in
+  `bin/`, which the claude.ai and desktop chat apps ignore or refuse, so they
+  are not listed in Anthropic's plugin directory. Install them from this
+  marketplace (`/plugin marketplace add z13z4ck/claude-plugins`).
+- Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`) is experimental and is
+  verified on Claude Code 2.1.341. From feature-crew 0.11.0, workers in a
+  Code Mode session use Code Mode by default (see
+  [plugins/feature-crew](plugins/feature-crew/README.md)).
 
 ## Development
 
