@@ -37,7 +37,7 @@ keeps the advisor it already had.
 # fable-advisor — a Fable second opinion the harness makes you use
 
 <p align="center">
-  <img src="assets/fable-advisor.svg" alt="Your session passes through enforcement hooks (policy, plan gate, edit watch, stop audit) to a read-only Fable advisor that returns a MODEL, VERDICT and RISKS card, with a labelled Opus fallback" width="100%">
+  <img src="assets/fable-advisor.svg" alt="Your session passes through enforcement hooks (policy, plan gate, opt-in edit watch, stop audit) to a read-only Fable advisor that returns a MODEL, VERDICT and RISKS card, with a labelled Opus fallback" width="100%">
 </p>
 
 Run your session on any model. Consult a read-only Fable advisor — dispatched
@@ -63,10 +63,12 @@ Consultation is enforced, not just suggested. Hooks put the advisor policy in
 context at every session start and after every compaction, flag prompts that
 call for advice as they arrive (not background-agent or other-session
 notices), deny `ExitPlanMode` until the plan has been
-sent to the advisor, nudge once four distinct files have been edited without
-a consultation (Bash heredocs and `sed -i` count), and hold a turn that
-edited four or more files unadvised once at its end, asking for a
-verification review before it finishes. Background workers — by default
+sent to the advisor, and hold a turn that edited four or more files
+unadvised once at its end, asking for a verification review of the
+finished change before it finishes (Bash heredocs and `sed -i` count;
+git-ignored files such as scratch notes do not). A mid-turn nudge at four
+files is opt-in (`FABLE_ADVISOR_EDIT_WATCH=1`), and on by default only
+where the stop audit is off or in `nudge` mode. Background workers — by default
 feature-crew's six: `feature-builder`, `feature-builder-sonnet` and
 `feature-builder-deep`, and their Code Mode variants
 `feature-builder-code`, `feature-builder-sonnet-code` and
