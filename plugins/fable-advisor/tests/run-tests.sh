@@ -169,6 +169,9 @@ contains "$(context_of "$HOOK_OUT")" "nudge fires" && ok "nudge mode: the policy
 FABLE_ADVISOR_EDIT_WATCH=1 run_hook session-start '"source":"resume"'
 contains "$(context_of "$HOOK_OUT")" "nudge fires" && ok "EDIT_WATCH=1: the policy describes the edit nudge" || no "EDIT_WATCH=1 policy omits the nudge"
 ! contains "$ctx" "CONSULT THE ADVISOR" && ! contains "$ctx" "BEFORE:" && ok "policy carries no caps emphasis" || no "caps emphasis left in the policy"
+FABLE_ADVISOR_PROMPT_NUDGE=0 run_hook session-start '"source":"resume"'
+ctx="$(context_of "$HOOK_OUT")"
+contains "$ctx" "nudge fires" && contains "$ctx" "edit watch on at 4 files" && ok "PROMPT_NUDGE=0: the policy describes the edit nudge, on by default" || no "PROMPT_NUDGE=0 policy omits the edit nudge" "$ctx"
 
 # =============================================================================
 section "user CLAUDE.md block (SessionStart startup + claude-md command)"
@@ -939,6 +942,11 @@ new_transcript e10
 t_prompt "go"; t_edit a.py; t_edit b.py; t_edit c.py; t_edit d.py
 FABLE_ADVISOR_STOP_AUDIT=0 run_hook edit-watch '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
 contains "$(context_of "$HOOK_OUT")" "4 distinct files" && ok "stop audit off: the nudge stays on by default" || no "no nudge with the stop audit off" "$HOOK_OUT"
+# With prompt nudges off nothing else flags edits spread over turns, so the nudge stays on.
+new_transcript e10b
+t_prompt "go"; t_edit a.py; t_edit b.py; t_edit c.py; t_edit d.py
+FABLE_ADVISOR_PROMPT_NUDGE=0 run_hook edit-watch '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
+contains "$(context_of "$HOOK_OUT")" "4 distinct files" && ok "prompt nudges off: the edit nudge stays on by default" || no "no edit nudge with prompt nudges off" "$HOOK_OUT"
 # The tally (turn edits for the stop audit, 'seen' for a lagging transcript and
 # the worker hold) is kept whatever the nudge setting. Transcript lags: only
 # the hook saw these writes.
@@ -1080,6 +1088,7 @@ contains "$HOOK_OUT" "since last consultation: 2 (a.py, b.md)" && ok "counts Edi
 contains "$HOOK_OUT" "enforcement: full" && ok "reports the enforcement mode" || no "mode missing"
 contains "$HOOK_OUT" "edit watch off" && ok "status: edit watch off by default in full mode" || no "status edit watch wrong" "$HOOK_OUT"
 contains "$(FABLE_ADVISOR_ENFORCE=nudge py "$BIN/advisor_hooks.py" status </dev/null)" "edit watch on at 4 files" && ok "status: edit watch on in nudge mode" || no "status edit watch wrong in nudge mode"
+contains "$(FABLE_ADVISOR_PROMPT_NUDGE=0 py "$BIN/advisor_hooks.py" status </dev/null)" "edit watch on at 4 files" && ok "status: edit watch on with prompt nudges off" || no "status edit watch wrong with prompt nudges off"
 
 # =============================================================================
 section "git-ignored files do not count (1.15.0)"
@@ -1089,7 +1098,7 @@ git -C "$GI" init -q
 printf '.scratch/\n*.log\n' >"$GI/.gitignore"
 : >"$GI/keep.log"; git -C "$GI" add -f keep.log
 git -C "$GI/.scratch/wt" init -q
-dg() { py -c 'import sys; sys.path.insert(0, sys.argv[1]); import advisor_hooks as h; print(" ".join(h._drop_gitignored(sys.argv[2:])))' "$BIN" "$@"; }
+dg() { py -c 'import sys; sys.path.insert(0, sys.argv[1]); import advisor_hooks as h; print(" ".join(h._drop_gitignored(sys.argv[2:], "dg")))' "$BIN" "$@"; }
 [ "$(dg "$GI/a.py" "$GI/.scratch/n.md" "$GI/debug.log")" = "$GI/a.py" ] && ok "ignored files (an ignored dir, a pattern) do not count" || no "ignored files counted" "$(dg "$GI/a.py" "$GI/.scratch/n.md" "$GI/debug.log")"
 [ "$(dg "$GI/keep.log")" = "$GI/keep.log" ] && ok "a tracked file that matches an ignore pattern still counts" || no "tracked ignored-pattern file dropped"
 [ "$(dg "$GI/.scratch/wt/x.py")" = "$GI/.scratch/wt/x.py" ] && ok "a file in a nested worktree under an ignored dir still counts" || no "nested worktree file dropped"
@@ -1103,14 +1112,48 @@ t_prompt "implement"; for f in a.py b.py c.py d.py .scratch/n.md; do t_edit "$GI
 out="$(gi_hook stop_audit '"stop_hook_active":false')"
 r="$(jget "$out" reason)"
 [ "$(jget "$out" decision)" = "block" ] && contains "$r" "edited 4 files" && ! contains "$r" "n.md" && ok "4 real files plus 1 ignored: held, listing the 4" || no "ignored file in the hold" "$out"
+s="$(gi_hook status)"
+contains "$s" "since last consultation: 4 (" && ! contains "$s" "n.md" && contains "$s" "1 git-ignored" && ok "status counts the files the hold counts and says how many were ignored" || no "status counts ignored files" "$s"
 new_transcript gi2
 t_prompt "take notes"; for f in 1 2 3 4 5; do t_edit "$GI/.scratch/n$f.md"; done
 [ -z "$(gi_hook stop_audit '"stop_hook_active":false')" ] && ok "a notes-only turn in an ignored dir is not held" || no "notes-only turn held"
 [ -z "$(gi_hook prompt '"prompt":"carry on with the notes"')" ] && ok "next prompt: no pending-edits line for ignored files" || no "pending-edits line counts ignored files" "$(gi_hook prompt '"prompt":"carry on with the notes"')"
+ctx="$(context_of "$(gi_hook session_start '"source":"compact"')")"
+contains "$ctx" "0 distinct file(s) edited" && ! contains "$ctx" "over the threshold" && ok "compact tally: a notes-only stretch advises no consult" || no "compact tally counts ignored files" "$ctx"
 new_transcript gi3
 t_prompt "go"; for f in a.py b.py c.py; do t_edit "$GI/$f"; done
 [ -z "$(FABLE_ADVISOR_EDIT_WATCH=1 gi_hook edit_watch "\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$GI/.scratch/n.md\"}")" ] && ok "edit watch: an ignored 4th file does not nudge" || no "nudged on an ignored file"
 contains "$(FABLE_ADVISOR_EDIT_WATCH=1 gi_hook edit_watch "\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$GI/d.py\"}")" "4 distinct files" && ok "edit watch: a real 4th file still nudges" || no "real 4th file did not nudge"
+# A git on PATH that logs its calls; SLOW_GIT=<s> makes check-ignore hang. Not on
+# Windows, where Python does not run a shell-script git.
+case "$(uname -s)" in MINGW* | MSYS*) SHIM="" ;; *) SHIM="$WORK/gitshim" ;; esac
+if [ -n "$SHIM" ]; then
+  mkdir -p "$SHIM"; GITLOG="$WORK/git-calls.log"
+  cat >"$SHIM/git" <<EOF
+#!/bin/sh
+echo "\$*" >>"$GITLOG"
+case "\$*" in *check-ignore*) [ -n "\${SLOW_GIT:-}" ] && exec sleep "\$SLOW_GIT" ;; esac
+exec "$(command -v git)" "\$@"
+EOF
+  chmod +x "$SHIM/git"
+  ci_calls() { grep -c check-ignore "$GITLOG" 2>/dev/null; }
+  new_transcript gi4
+  t_prompt "implement"; for f in a.py b.py c.py d.py .scratch/n.md; do t_edit "$GI/$f"; done
+  : >"$GITLOG"; PATH="$SHIM:$PATH" gi_hook stop_audit '"stop_hook_active":false' >/dev/null; first="$(ci_calls)"
+  : >"$GITLOG"; out="$(PATH="$SHIM:$PATH" gi_hook prompt '"prompt":"carry on"')"
+  [ "$first" -ge 1 ] && [ "$(ci_calls)" = "0" ] && contains "$(context_of "$out")" "4 distinct files" \
+    && ok "the same files a second time: no git call, same count (answers kept in the session state)" || no "git re-asked for classified files" "first=$first second=$(ci_calls) $out"
+  new_transcript gi5
+  mkdir -p "$GI/s1" "$GI/s2" "$GI/s3"
+  t_prompt "implement"; for f in a.py s1/b.py s2/c.py s3/d.py; do t_edit "$GI/$f"; done
+  : >"$GITLOG"; t0="$(date +%s)"
+  out="$(SLOW_GIT=30 PATH="$SHIM:$PATH" gi_hook stop_audit '"stop_hook_active":false')"
+  dt=$(( $(date +%s) - t0 ))
+  [ "$(jget "$out" decision)" = "block" ] && contains "$(jget "$out" reason)" "edited 4 files" && [ "$dt" -le 10 ] && [ "$(ci_calls)" -lt 4 ] \
+    && ok "a hanging git: no new call after the 6 s budget, the hook ends (${dt}s) and the files count" || no "git budget not kept" "dt=$dt calls=$(ci_calls) $out"
+else
+  ok "Windows: PATH-shimmed git tests skipped"
+fi
 else
   ok "git not installed: git-ignore tests skipped"
 fi
@@ -1176,8 +1219,10 @@ grep -q '"a.py"' "$(wstate agent-aw2)" && ok "agent_id with an agent- prefix fin
 new_worker w3 aw3
 in_worker t_prompt "Build it"
 in_worker t_edit a.py; in_worker t_edit b.py; in_worker t_edit c.py
-worker_hook post-tool aw3 "feature-builder" '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
-[ -f "$(wstate aw3)" ] && [ -z "$HOOK_OUT" ] && ok "bare agent_type 'feature-builder' is enforced too" || no "bare name not matched" "$HOOK_OUT"
+# Nudge forced on, so only the worker branch keeps it quiet and logs the tally.
+FABLE_ADVISOR_EDIT_WATCH=1 worker_hook post-tool aw3 "feature-builder" '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
+[ -f "$(wstate aw3)" ] && [ -z "$HOOK_OUT" ] && grep -q "event=edit-tally files=4 .*agent=aw3$" "$FABLE_ADVISOR_HOME/events.log" \
+  && ok "bare agent_type 'feature-builder' is enforced too" || no "bare name not matched" "$HOOK_OUT"
 
 # 1.10.2: the escalation worker is enforced by default as well, and a
 # feature-builder entry does not also match feature-builder-deep (names are
@@ -1239,6 +1284,24 @@ FABLE_ADVISOR_SUBAGENTS=none worker_hook post-tool aw6 "$WK" '"tool_name":"Edit"
 [ ! -f "$(wstate aw6)" ] && ok "FABLE_ADVISOR_SUBAGENTS=none: no worker enforcement" || no "worker enforced despite none"
 FABLE_ADVISOR_SUBAGENTS="my:agent" worker_hook post-tool aw6 "my:agent" '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
 [ -f "$(wstate aw6)" ] && ok "FABLE_ADVISOR_SUBAGENTS selects other agent types" || no "custom worker list ignored"
+
+# 1.15.0: the worker hold does not count git-ignored files either.
+if [ -d "${GI:-}" ]; then
+  gw_stop() { gi_hook subagent_stop "\"agent_id\":\"$1\",\"agent_type\":\"$WK\",\"stop_hook_active\":false,\"last_assistant_message\":\"DONE\""; }
+  new_worker gw1 agw1
+  in_worker t_prompt "Write the notes"
+  for f in 1 2 3 4 5; do in_worker t_edit "$GI/.scratch/n$f.md"; done
+  out="$(gw_stop agw1)"
+  [ -z "$out" ] && ok "worker hold: a worker whose only edits are ignored files is not held" || no "worker held for ignored files" "$out"
+  new_worker gw2 agw2
+  in_worker t_prompt "Build it"
+  for f in a.py b.py c.py d.py .scratch/n.md; do in_worker t_edit "$GI/$f"; done
+  out="$(gw_stop agw2)"; r="$(jget "$out" reason)"
+  [ "$(jget "$out" decision)" = "block" ] && contains "$r" "edited 4 files" && ! contains "$r" "n.md" \
+    && ok "worker hold: 4 real files plus 1 ignored: held, listing the 4" || no "ignored file in the worker hold" "$out"
+else
+  ok "git not installed: worker-hold git-ignore tests skipped"
+fi
 
 new_transcript ss-w
 worker_hook subagent-start aw7 "$WK"
