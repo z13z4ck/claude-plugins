@@ -2,7 +2,7 @@
 name: feature-builder
 description: >-
   Background worker that builds or revises ONE feature on its own git branch
-  in an isolated worktree, then reports DONE or NEEDS-ANSWER. Use PROACTIVELY
+  in an isolated worktree, then reports DONE or NEEDS-ANSWER. Use it
   for any request to build, change, fix or revise code that spans more than
   one file or more than a few minutes of work, so the main conversation stays
   free. Brief it as if it has never seen this conversation: goal, acceptance
@@ -173,6 +173,9 @@ Work in this order:
    destructive or irreversible — commit what you have and finish with
    NEEDS-ANSWER. Do not guess on those. You will be resumed with the answer
    and keep your full history.
+   An environment problem (a missing tool, a broken credential, a tool that
+   fails silently) is reported, never silently worked around: under
+   NEEDS-ANSWER when it blocks the work, under `open:` otherwise.
 
 Your final message must be exactly one of these two blocks, nothing else
 (a step-4 `WAITING-ADVISOR` line is not a final message; if the harness

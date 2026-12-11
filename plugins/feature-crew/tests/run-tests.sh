@@ -349,12 +349,12 @@ else
   no "hooks.json registers the UserPromptSubmit model check through bash, no SubagentStop"
 fi
 
-if grep -q '"version": "0.11.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
+if grep -q '"version": "0.11.1"' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'on Fable' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'Fable worker' "$PLUGIN/.claude-plugin/plugin.json"; then
-  ok "plugin.json is 0.11.0 and no longer says workers run on Fable"
+  ok "plugin.json is 0.11.1 and no longer says workers run on Fable"
 else
-  no "plugin.json is 0.11.0 and no longer says workers run on Fable"
+  no "plugin.json is 0.11.1 and no longer says workers run on Fable"
 fi
 
 # 0.6.0: Fable is the advisor only. No worker agent pins it, no dispatch
@@ -619,6 +619,11 @@ else
 fi
 
 W="$PLUGIN/agents/feature-builder.md"
+if has_phrase "$W" "is reported, never silently worked around" && ! grep -rq 'PROACTIVELY' "$PLUGIN/agents"; then
+  ok "worker reports environment problems and its description has no PROACTIVELY"
+else
+  no "worker reports environment problems and its description has no PROACTIVELY"
+fi
 if has_phrase "$W" 'subagent_type: "fable-advisor:advisor"' && has_phrase "$W" "/tmp/crew/<slug>/crew-review.diff"; then
   ok "worker consults the advisor and writes its review diff outside the tree"
 else
