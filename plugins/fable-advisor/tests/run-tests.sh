@@ -1082,6 +1082,39 @@ contains "$HOOK_OUT" "edit watch off" && ok "status: edit watch off by default i
 contains "$(FABLE_ADVISOR_ENFORCE=nudge py "$BIN/advisor_hooks.py" status </dev/null)" "edit watch on at 4 files" && ok "status: edit watch on in nudge mode" || no "status edit watch wrong in nudge mode"
 
 # =============================================================================
+section "git-ignored files do not count (1.15.0)"
+if command -v git >/dev/null 2>&1; then
+GI="$WORK/gi"; mkdir -p "$GI/.scratch/wt" "$WORK/norepo"
+git -C "$GI" init -q
+printf '.scratch/\n*.log\n' >"$GI/.gitignore"
+: >"$GI/keep.log"; git -C "$GI" add -f keep.log
+git -C "$GI/.scratch/wt" init -q
+dg() { py -c 'import sys; sys.path.insert(0, sys.argv[1]); import advisor_hooks as h; print(" ".join(h._drop_gitignored(sys.argv[2:])))' "$BIN" "$@"; }
+[ "$(dg "$GI/a.py" "$GI/.scratch/n.md" "$GI/debug.log")" = "$GI/a.py" ] && ok "ignored files (an ignored dir, a pattern) do not count" || no "ignored files counted" "$(dg "$GI/a.py" "$GI/.scratch/n.md" "$GI/debug.log")"
+[ "$(dg "$GI/keep.log")" = "$GI/keep.log" ] && ok "a tracked file that matches an ignore pattern still counts" || no "tracked ignored-pattern file dropped"
+[ "$(dg "$GI/.scratch/wt/x.py")" = "$GI/.scratch/wt/x.py" ] && ok "a file in a nested worktree under an ignored dir still counts" || no "nested worktree file dropped"
+[ "$(dg "$WORK/norepo/a.py" "$WORK/missing/b.py" c.py)" = "$WORK/norepo/a.py $WORK/missing/b.py c.py" ] && ok "outside a repo, in a missing dir or relative, files count" || no "files dropped without a repo" "$(dg "$WORK/norepo/a.py" "$WORK/missing/b.py" c.py)"
+# The hooks skip temp paths ($WORK is one), so drive them in-process with that skip lifted.
+gi_hook() {
+  printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s"%s}' "$SID" "$T" "$GI" "${2:+,$2}" | py -c 'import sys, json; sys.path.insert(0, sys.argv[1]); import advisor_hooks as h; h._SKIP_WRITE_PREFIXES = ("/dev/",); h.tempfile.gettempdir = lambda: "/nonexistent"; getattr(h, sys.argv[2])(json.load(sys.stdin))' "$BIN" "$1"
+}
+new_transcript gi1
+t_prompt "implement"; for f in a.py b.py c.py d.py .scratch/n.md; do t_edit "$GI/$f"; done
+out="$(gi_hook stop_audit '"stop_hook_active":false')"
+r="$(jget "$out" reason)"
+[ "$(jget "$out" decision)" = "block" ] && contains "$r" "edited 4 files" && ! contains "$r" "n.md" && ok "4 real files plus 1 ignored: held, listing the 4" || no "ignored file in the hold" "$out"
+new_transcript gi2
+t_prompt "take notes"; for f in 1 2 3 4 5; do t_edit "$GI/.scratch/n$f.md"; done
+[ -z "$(gi_hook stop_audit '"stop_hook_active":false')" ] && ok "a notes-only turn in an ignored dir is not held" || no "notes-only turn held"
+new_transcript gi3
+t_prompt "go"; for f in a.py b.py c.py; do t_edit "$GI/$f"; done
+[ -z "$(FABLE_ADVISOR_EDIT_WATCH=1 gi_hook edit_watch "\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$GI/.scratch/n.md\"}")" ] && ok "edit watch: an ignored 4th file does not nudge" || no "nudged on an ignored file"
+contains "$(FABLE_ADVISOR_EDIT_WATCH=1 gi_hook edit_watch "\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$GI/d.py\"}")" "4 distinct files" && ok "edit watch: a real 4th file still nudges" || no "real 4th file did not nudge"
+else
+  ok "git not installed: git-ignore tests skipped"
+fi
+
+# =============================================================================
 section "subagents (live 2.1.308 input: parent transcript_path + agent_id)"
 WK="feature-crew:feature-builder"
 # new_worker <name> <agent_id>: MT = parent transcript, WT = the worker's own,
@@ -1419,7 +1452,7 @@ new_worker pa1 pa1
 worker_hook pre-agent pa1 "$WK" "\"tool_name\":\"Agent\",$BG_ADV"
 is_deny "$HOOK_OUT" && ok "(a) enforced worker's background Agent call is denied" || no "background dispatch not denied" "$HOOK_OUT"
 reason="$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecisionReason)"
-contains "$reason" "FOREGROUND" && contains "$reason" "without run_in_background" && contains "$reason" "[fable-advisor]" \
+contains "$reason" "in the foreground" && contains "$reason" "without run_in_background" && contains "$reason" "[fable-advisor]" \
   && ok "(a) denial gives the foreground reason" || no "denial reason unhelpful" "$reason"
 printf '%s' "$HOOK_OUT" | py -c '
 import json, sys

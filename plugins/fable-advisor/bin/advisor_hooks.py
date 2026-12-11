@@ -556,6 +556,34 @@ def counts_as_edit(fp):
     return True
 
 
+def _drop_gitignored(files):
+    """Files git ignores (scratch notes, .env, build output) are not project
+    edits. Asked per parent directory, so a nested worktree answers for itself
+    (never from the session cwd: the repo may ignore .claude/worktrees/).
+    Without --no-index a tracked file that matches a pattern still counts. Any
+    failure (no git, not a repo, missing dir, timeout) keeps the files.
+    Called only near a threshold, since it asks git."""
+    by_dir = {}
+    for f in files:
+        q = _msys_to_win(f)
+        if os.path.isabs(q):  # shortcut: relative paths always count; resolve them if they ever matter
+            by_dir.setdefault(os.path.dirname(q), []).append((f, os.path.basename(q)))
+    ignored = set()
+    for d, items in by_dir.items():
+        try:
+            out = subprocess.run(
+                ["git", "-C", d, "check-ignore", "--stdin", "-z"],
+                input="".join(b + "\0" for _, b in items), capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=3)
+        except Exception:
+            continue
+        if out.returncode != 0:  # 1: none ignored; 128: not a repo or no such dir
+            continue
+        hit = set(out.stdout.split("\0"))
+        ignored.update(f for f, b in items if b in hit)
+    return [f for f in files if f not in ignored]
+
+
 def _plausible_write_target(t):
     if not t or t.startswith(_SKIP_WRITE_PREFIXES) or t.endswith("/"):
         return False
@@ -1633,7 +1661,7 @@ def plan_gate(inp):
 
 
 BACKGROUND_DENIAL = (
-    "[fable-advisor] A worker must dispatch subagents in the FOREGROUND: on an earlier Claude Code build "
+    "[fable-advisor] A worker must dispatch subagents in the foreground: on an earlier Claude Code build "
     "a run_in_background subagent's result went to the parent session, never to the worker, which then "
     "waited for good. Re-send this %s call without run_in_background; if it returns async_launched, its "
     "verdict arrives as a task-notification that wakes you."
@@ -1799,6 +1827,10 @@ def edit_watch(inp):
     files, ew, boundary, from_transcript = pending_edits(scan, state, current)
     n = len(files)
     bucket = n // CFG.threshold
+    if n >= CFG.threshold and bucket > int(ew.get("bucket") or 0):
+        files = _drop_gitignored(files)  # only at a crossing: it asks git
+        n = len(files)
+        bucket = n // CFG.threshold
     if os.environ.get("FABLE_ADVISOR_DEBUG"):
         log("edit-watch", sid, files=n, transcript=len(from_transcript), current=",".join(current))
     if n < CFG.threshold or bucket <= int(ew.get("bucket") or 0):
@@ -1879,6 +1911,8 @@ def stop_audit(inp):
         for fp in te.get("files") or []:
             if fp not in files:
                 files.append(fp)
+    if len(files) >= CFG.threshold:
+        files = _drop_gitignored(files)  # only near a hold: it asks git
     if len(files) < CFG.threshold:
         return
     # A launched (async) consultation counts here even before its verdict is
@@ -2037,6 +2071,8 @@ def subagent_stop(inp):
         return
     state = load_state(sc.key)
     files, _, _, _ = pending_edits(scan, state)
+    if len(files) >= CFG.threshold:
+        files = _drop_gitignored(files)  # only near a hold: it asks git
     if len(files) < CFG.threshold:
         return
     # Once per real prompt: a task-notification turn (a verdict arriving) does not re-arm it.
