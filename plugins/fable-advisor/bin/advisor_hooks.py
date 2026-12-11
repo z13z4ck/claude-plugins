@@ -565,13 +565,14 @@ def _drop_gitignored(files, key):
     (never from the session cwd: the repo may ignore .claude/worktrees/).
     Without --no-index a tracked file that matches a pattern still counts. Any
     failure (no git, not a repo, missing dir, timeout) keeps the files.
-    Called only once a raw count reaches a threshold, since it asks git; the
+    The gates call it only once a raw count reaches a threshold (the resume
+    tally and status at any count), since it asks git; the
     whole call starts no new git call after 6 s, so it ends within about 9 s
     (hook time limits are 15-30 s). Answers are kept per scope in a state
     file of their own (not the main state, which parallel hooks load and save
     unlocked: a lost race here only costs a re-ask), so git is asked only
     about files not yet classified in this session."""
-    ckey = key + ".gitignored"
+    ckey = (key or "unknown") + ".gitignored"  # as _state_path names a missing sid
     # shortcut: answers last the session, so a .gitignore change (or a new repo) mid-session
     # counts from the next session; re-ask on a .gitignore edit if that ever matters.
     known = load_state(ckey)  # path -> ignored
@@ -1848,6 +1849,8 @@ def edit_watch(inp):
     if n >= CFG.threshold and bucket > int(ew.get("bucket") or 0):
         # Runs while the raw count is past the stored bucket, which can be every edit
         # once ignored files alone reach the threshold; git hears only of new files.
+        # shortcut: state was loaded before this git call and is saved after it, so a parallel hook's
+        # write (a consult recorded mid-call) can be lost on a first-time answer; reload here if that shows up.
         files = _drop_gitignored(files, sid)
         n = len(files)
         bucket = n // CFG.threshold
@@ -2181,9 +2184,10 @@ def status(inp):
         len(pending), "" if not pending else " (" + _list_files(pending) + ")",
         "" if len(edited) == len(pending) else "; %d git-ignored, not counted" % (len(edited) - len(pending))))
     if len(pending) >= CFG.threshold:
-        out.append("  -> over the %d-file threshold: %sa turn that edits %d+ unadvised files is held once "
-                   "at its end" % (CFG.threshold, "the next prompt will be flagged; " if CFG.prompt_nudge else "",
-                                   CFG.threshold))
+        then = ["the next prompt will be flagged"] if CFG.prompt_nudge else []
+        if CFG.stop_audit and CFG.mode == "full":
+            then.append("a turn that edits %d+ unadvised files is held once at its end" % CFG.threshold)
+        out.append("  -> over the %d-file threshold%s" % (CFG.threshold, ": " + "; ".join(then) if then else ""))
     events = []
     try:
         with open(os.path.join(CFG.home, "events.log")) as f:

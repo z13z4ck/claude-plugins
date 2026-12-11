@@ -1102,6 +1102,8 @@ dg() { py -c 'import sys; sys.path.insert(0, sys.argv[1]); import advisor_hooks 
 [ "$(dg "$GI/a.py" "$GI/.scratch/n.md" "$GI/debug.log")" = "$GI/a.py" ] && ok "ignored files (an ignored dir, a pattern) do not count" || no "ignored files counted" "$(dg "$GI/a.py" "$GI/.scratch/n.md" "$GI/debug.log")"
 [ "$(dg "$GI/keep.log")" = "$GI/keep.log" ] && ok "a tracked file that matches an ignore pattern still counts" || no "tracked ignored-pattern file dropped"
 [ "$(dg "$GI/.scratch/wt/x.py")" = "$GI/.scratch/wt/x.py" ] && ok "a file in a nested worktree under an ignored dir still counts" || no "nested worktree file dropped"
+nokey="$(py -c 'import sys, os; sys.path.insert(0, sys.argv[1]); import advisor_hooks as h; h._drop_gitignored([sys.argv[2]], ""); print(os.path.exists(h._state_path("unknown.gitignored")))' "$BIN" "$GI/.scratch/k.md")"
+[ "$nokey" = "True" ] && ok "no session id: the answers go to the reaped unknown state, not a hidden file" || no "answers for an empty key went elsewhere" "$nokey"
 [ "$(dg "$WORK/norepo/a.py" "$WORK/missing/b.py" c.py)" = "$WORK/norepo/a.py $WORK/missing/b.py c.py" ] && ok "outside a repo, in a missing dir or relative, files count" || no "files dropped without a repo" "$(dg "$WORK/norepo/a.py" "$WORK/missing/b.py" c.py)"
 # The hooks skip temp paths ($WORK is one), so drive them in-process with that skip lifted.
 gi_hook() {
@@ -1116,6 +1118,8 @@ s="$(gi_hook status)"
 contains "$s" "since last consultation: 4 (" && ! contains "$s" "n.md" && contains "$s" "1 git-ignored" && ok "status counts the files the hold counts and says how many were ignored" || no "status counts ignored files" "$s"
 contains "$s" "the next prompt will be flagged" && ! contains "$(FABLE_ADVISOR_PROMPT_NUDGE=0 gi_hook status)" "the next prompt will be flagged" \
   && ok "status promises a flagged prompt only with prompt nudges on" || no "status promises a prompt nudge that is off" "$(FABLE_ADVISOR_PROMPT_NUDGE=0 gi_hook status)"
+contains "$s" "held once at its end" && ! contains "$(FABLE_ADVISOR_STOP_AUDIT=0 gi_hook status)" "held once at its end" && ! contains "$(FABLE_ADVISOR_ENFORCE=nudge gi_hook status)" "held once at its end" \
+  && ok "status promises a hold only where the stop audit holds" || no "status promises a hold that is off" "$(FABLE_ADVISOR_STOP_AUDIT=0 gi_hook status)"
 new_transcript gi1b
 t_prompt "implement"; for f in a.py b.py .scratch/n.md; do t_edit "$GI/$f"; done
 ctx="$(context_of "$(gi_hook session_start '"source":"compact"')")"; s="$(gi_hook status)"
@@ -1149,7 +1153,7 @@ EOF
   : >"$GITLOG"; PATH="$SHIM:$PATH" gi_hook stop_audit '"stop_hook_active":false' >/dev/null; first="$(ci_calls)"
   : >"$GITLOG"; out="$(PATH="$SHIM:$PATH" gi_hook prompt '"prompt":"carry on"')"
   [ "$first" -ge 1 ] && [ "$(ci_calls)" = "0" ] && contains "$(context_of "$out")" "4 distinct files" \
-    && ok "the same files a second time: no git call, same count (answers kept in the session state)" || no "git re-asked for classified files" "first=$first second=$(ci_calls) $out"
+    && ok "the same files a second time: no git call, same count (answers kept per session)" || no "git re-asked for classified files" "first=$first second=$(ci_calls) $out"
   mkdir -p "$GI/m1"; t_edit "$GI/m1/e.py"
   : >"$GITLOG"; out="$(PATH="$SHIM:$PATH" gi_hook prompt '"prompt":"carry on"')"
   [ "$(ci_calls)" = "1" ] && grep -q "m1 check-ignore" "$GITLOG" && contains "$(context_of "$out")" "5 distinct files" \
