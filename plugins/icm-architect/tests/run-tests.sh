@@ -128,7 +128,7 @@ w "$TMP/prose/a.md" $'# A\n\n[Alice]: hello there\n[12:30]: We keep the folder s
 run links.py "$TMP/prose"
 want "a [Name]: line of prose is not taken for a reference definition" 0 "0 broken"
 
-w "$TMP/unc/a.md" $'# A\n\n[x](//host/share/a.md) [y](%5C%5Chost%5Cshare%5Cb.md)\n\n## Inputs\n- Reference: `//host/share/c.md`\n'
+w "$TMP/unc/a.md" $'---\nconsumes: //host/share/e.md\n---\n# A\n\n[x](//host/share/a.md) [y](%5C%5Chost%5Cshare%5Cb.md) [z](/\\host/share/d.md) [w](<//host/x.md>)\n\n@\\\\host\\x.md\n\n## Inputs\n- Reference: `//host/share/c.md`\n'
 run links.py "$TMP/unc"
 want "//host and \\\\host targets are never looked up (a Windows share lookup can leak credentials)" 0 "0 broken"
 
@@ -407,6 +407,9 @@ const hostile = {
   "https without slashes": "[x](https:evil.example)",
   "remote image": "![i](https://evil.example/p.png?d=secret)",
   "network-path image": "![i](//evil.example/p.png)",
+  "upper-case scheme image": "![i](HTTPS://evil.example/p.png)",
+  "tab before an image scheme": "![i](<\thttps://evil.example/p.png>)",
+  "slash-backslash image": "![i](/\\evil.example/p.png)",
   "quote in title": "[x](a.md 'say \"hi\" onmouseover=alert(1)')",
 };
 // Where a browser on a file:// page would really go: http(s), mailto, or a local file.

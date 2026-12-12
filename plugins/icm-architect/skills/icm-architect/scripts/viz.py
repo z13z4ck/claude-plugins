@@ -170,7 +170,7 @@ function escapeHtml(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
-function unescapeHtml(s) {  // marked has already escaped autolink and reference hrefs; undo that once
+function unescapeHtml(s) {  // marked has already escaped autolink and bare-URL hrefs; undo that once
   return String(s).replace(/&(amp|lt|gt|quot|#39);/g, (m, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e]);
 }
 function isRelative(href) {  // lexical, so https:host (relative to an https base, absolute on this page) is not relative
@@ -587,7 +587,7 @@ window.BUNDLE = __DATA__;
       tagsEl.textContent = "—";
     }
 
-    const body = bundle.bodies[conceptId] || "";
+    const body = typeof bundle.bodies[conceptId] === "string" ? bundle.bodies[conceptId] : "";  // a __proto__ note has none
     const bodyEl = document.getElementById("detail-body");
     if (window.NOTES_SAFE) {
       bodyEl.innerHTML = marked.parse(body, { breaks: false, gfm: true });

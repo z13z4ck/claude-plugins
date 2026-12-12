@@ -1,6 +1,7 @@
 Local fixes to code taken from upstream PRs: links.py takes "[ref]: path" with at most a title, and a target that
-looks like a path, as a reference definition, so "[Sam]: Yes." is prose (#20); field() reads - list items at column 0 (#20); viz.py backlinks show
-the readable id, not the merged-graph ordinal (#42); quotes.py strips marks once per file (#20).
+looks like a path, as a reference definition, so "[Sam]: Yes." is prose (#20); field() reads - list items at
+column 0 (#20); viz.py backlinks show the readable id, not the merged-graph ordinal (#42); quotes.py strips marks
+once per file (#20).
 
 diff --git a/scripts/index.py b/scripts/index.py
 index e8b9e6c..89c5dd5 100644
@@ -66,7 +67,7 @@ index a6576e9..c91bbba 100644
          if f.name.lower() in NOT_NOTES:
              continue
 diff --git a/scripts/viz.py b/scripts/viz.py
-index bcb5705..91e4a88 100644
+index 9f88ec3..f2756ce 100644
 --- a/scripts/viz.py
 +++ b/scripts/viz.py
 @@ -611,7 +611,7 @@ window.BUNDLE = __DATA__;

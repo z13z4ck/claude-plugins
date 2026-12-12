@@ -24,7 +24,7 @@ index f129f26..cec6b9d 100644
          path = (f.parent / urllib.parse.unquote(target.split("#")[0])).resolve()
          if not path.exists():
 diff --git a/scripts/viz.py b/scripts/viz.py
-index 91e4a88..b72a0e1 100644
+index f2756ce..b8c9cce 100644
 --- a/scripts/viz.py
 +++ b/scripts/viz.py
 @@ -115,8 +115,8 @@ def main():
