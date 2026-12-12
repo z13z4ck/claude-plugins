@@ -1,0 +1,71 @@
+Local fixes to code taken from upstream PRs: links.py takes "[ref]: path" with at most a title as a reference
+definition, so "[Name]: some words" is prose (#20); field() reads - list items at column 0 (#20); viz.py backlinks show
+the readable id, not the merged-graph ordinal (#42); quotes.py strips marks once per file (#20).
+
+diff --git a/scripts/index.py b/scripts/index.py
+index e8b9e6c..89c5dd5 100644
+--- a/scripts/index.py
++++ b/scripts/index.py
+@@ -43,8 +43,8 @@ def field(front, name):
+     v = (m.group(1) or "").strip()
+     below = []
+     for line in lines[i + 1:]:
+-        if line.strip() and not line[:1].isspace():
+-            break
++        if line.strip() and not line[:1].isspace() and not (v == "" and line.startswith("- ")):
++            break  # the next key; a - list may also sit at column 0
+         below.append(line.strip())
+     if v in ("", ">", "|", ">-", "|-", ">+", "|+"):
+         items = [x[2:].strip() if x.startswith("- ") else x for x in below if x]
+diff --git a/scripts/links.py b/scripts/links.py
+index 59a9e43..4c01584 100644
+--- a/scripts/links.py
++++ b/scripts/links.py
+@@ -36,7 +36,8 @@ except Exception:
+ 
+ SKIP = {"node_modules", "_archive", "_templates", "raw"}
+ LINK = re.compile(r"""\[[^\]]*\]\((<[^>]+>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)""")
+-REF_DEF = re.compile(r"^\s{0,3}\[([^\]^][^\]]*)\]:\s*(<[^>]+>|\S+)")  # [ref]: path; [^1]: is a footnote
++# [ref]: path, then at most a title; [^1]: is a footnote, and "[Name]: some words" is prose.
++REF_DEF = re.compile(r"""^\s{0,3}\[([^\]^][^\]]*)\]:\s*(<[^>]+>|\S+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$""")
+ CODE_SPAN = re.compile(r"(`+)(.+?)\1")
+ TICK = re.compile(r"`([^`\s]+)`")
+ HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+@@ -64,8 +65,8 @@ def field(front, name):
+     v = (m.group(1) or "").strip()
+     below = []
+     for line in lines[i + 1:]:
+-        if line.strip() and not line[:1].isspace():
+-            break
++        if line.strip() and not line[:1].isspace() and not (v == "" and line.startswith("- ")):
++            break  # the next key; a - list may also sit at column 0
+         below.append(line.strip())
+     if v in ("", ">", "|", ">-", "|-", ">+", "|+"):
+         items = [x[2:].strip() if x.startswith("- ") else x for x in below if x]
+diff --git a/scripts/quotes.py b/scripts/quotes.py
+index a6576e9..c91bbba 100644
+--- a/scripts/quotes.py
++++ b/scripts/quotes.py
+@@ -218,7 +218,8 @@ def main():
+     for f in files:
+         rel = f.relative_to(root).as_posix()
+         text = f.read_text(encoding="utf-8-sig", errors="replace")
+-        if keep_out and any(p.search(strip_marks(text)) for p in keep_out):  # every file, frontmatter included
++        plain = strip_marks(text) if keep_out else text
++        if any(p.search(plain) for p in keep_out):  # every file, frontmatter included
+             problems.append(f"{rel}: contains a phrase from _meta/keep-out.txt")
+         if f.name.lower() in NOT_NOTES:
+             continue
+diff --git a/scripts/viz.py b/scripts/viz.py
+index bcb5705..91e4a88 100644
+--- a/scripts/viz.py
++++ b/scripts/viz.py
+@@ -611,7 +611,7 @@ window.BUNDLE = __DATA__;
+         li.appendChild(a);
+         const muted = document.createElement("span");
+         muted.className = "muted";
+-        muted.textContent = ` (${src})`;
++        muted.textContent = ` (${nodeIndex[src]?.displayId || src})`;
+         li.appendChild(muted);
+         blList.appendChild(li);
+       }

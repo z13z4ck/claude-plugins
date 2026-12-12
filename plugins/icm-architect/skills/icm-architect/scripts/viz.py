@@ -611,7 +611,7 @@ window.BUNDLE = __DATA__;
         li.appendChild(a);
         const muted = document.createElement("span");
         muted.className = "muted";
-        muted.textContent = ` (${src})`;
+        muted.textContent = ` (${nodeIndex[src]?.displayId || src})`;
         li.appendChild(muted);
         blList.appendChild(li);
       }

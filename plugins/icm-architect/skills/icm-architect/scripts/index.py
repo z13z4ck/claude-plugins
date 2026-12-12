@@ -43,8 +43,8 @@ def field(front, name):
     v = (m.group(1) or "").strip()
     below = []
     for line in lines[i + 1:]:
-        if line.strip() and not line[:1].isspace():
-            break
+        if line.strip() and not line[:1].isspace() and not (v == "" and line.startswith("- ")):
+            break  # the next key; a - list may also sit at column 0
         below.append(line.strip())
     if v in ("", ">", "|", ">-", "|-", ">+", "|+"):
         items = [x[2:].strip() if x.startswith("- ") else x for x in below if x]

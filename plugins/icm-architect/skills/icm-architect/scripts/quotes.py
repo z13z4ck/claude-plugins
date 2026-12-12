@@ -218,7 +218,8 @@ def main():
     for f in files:
         rel = f.relative_to(root).as_posix()
         text = f.read_text(encoding="utf-8-sig", errors="replace")
-        if keep_out and any(p.search(strip_marks(text)) for p in keep_out):  # every file, frontmatter included
+        plain = strip_marks(text) if keep_out else text
+        if any(p.search(plain) for p in keep_out):  # every file, frontmatter included
             problems.append(f"{rel}: contains a phrase from _meta/keep-out.txt")
         if f.name.lower() in NOT_NOTES:
             continue

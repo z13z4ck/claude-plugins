@@ -36,7 +36,8 @@ except Exception:
 
 SKIP = {"node_modules", "_archive", "_templates", "raw"}
 LINK = re.compile(r"""\[[^\]]*\]\((<[^>]+>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)""")
-REF_DEF = re.compile(r"^\s{0,3}\[([^\]^][^\]]*)\]:\s*(<[^>]+>|\S+)")  # [ref]: path; [^1]: is a footnote
+# [ref]: path, then at most a title; [^1]: is a footnote, and "[Name]: some words" is prose.
+REF_DEF = re.compile(r"""^\s{0,3}\[([^\]^][^\]]*)\]:\s*(<[^>]+>|\S+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$""")
 CODE_SPAN = re.compile(r"(`+)(.+?)\1")
 TICK = re.compile(r"`([^`\s]+)`")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
@@ -64,8 +65,8 @@ def field(front, name):
     v = (m.group(1) or "").strip()
     below = []
     for line in lines[i + 1:]:
-        if line.strip() and not line[:1].isspace():
-            break
+        if line.strip() and not line[:1].isspace() and not (v == "" and line.startswith("- ")):
+            break  # the next key; a - list may also sit at column 0
         below.append(line.strip())
     if v in ("", ">", "|", ">-", "|-", ">+", "|+"):
         items = [x[2:].strip() if x.startswith("- ") else x for x in below if x]
