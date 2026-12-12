@@ -1,0 +1,39 @@
+From upstream PR #33 by tsetwf-cloud (https://github.com/RinDig/icm-architect/pull/33): quotes.py keeps letters and marks of every script, so an
+invented non-Latin quote no longer passes, and a quote with nothing left to check fails. Local addition: NFC and casefold.
+
+diff --git a/scripts/quotes.py b/scripts/quotes.py
+index 8ab8878..6213ef7 100644
+--- a/scripts/quotes.py
++++ b/scripts/quotes.py
+@@ -20,7 +20,8 @@ Every bullet under an "In their words" heading must be a cited quote, and a cut
+ negation. Keep-out phrases (_meta/keep-out.txt, one per line, whole words, any case) fail anywhere
+ outside sources/raw/ and _meta/, frontmatter included; a Hebrew or Arabic phrase also fails with a
+ prefix attached (ל, ו, ש..., ال, و, ب...); keep-out matching ignores accents and vowel marks.
+---show-cuts lists what every cut drops.
++--show-cuts lists what every cut drops. Quotes match in any script: case, punctuation and Unicode
++composition are ignored, accents and vowel marks are not.
+ """
+ import bisect
+ import re
+@@ -59,8 +60,10 @@ def strip_marks(s):
+ 
+ 
+ def norm(s):
+-    s = s.lower().replace("’", "'").replace("'", "")
+-    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", s)).strip()
++    s = unicodedata.normalize("NFC", s).casefold().replace("’", "'").replace("'", "")
++    # Keep letters/numbers in every script, including their combining marks.
++    s = "".join(c if c.isalnum() or unicodedata.category(c).startswith("M") else " " for c in s)
++    return re.sub(r"\s+", " ", s).strip()
+ 
+ 
+ def secs(t):
+@@ -130,6 +133,8 @@ def load_sources(root):
+ def check_quote(text, key, position, sources):
+     """Return (error or None, warning or None, cut gaps)."""
+     pieces = [norm(p) for p in re.split(r"\.\.\.|…", text) if norm(p)]
++    if not pieces:
++        return "the quote has no text to verify after normalization", None, []
+     if len(pieces) > 1 and any(len(p.split()) < 2 for p in pieces):
+         return "a piece of a cut quote is too short to verify", None, []
+     kind, data = sources[key]

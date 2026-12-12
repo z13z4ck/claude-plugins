@@ -4,13 +4,16 @@
     python -I _tools/viz.py graph.jsonl [more.jsonl ...] [-o viz.html]
 
 Writes viz.html beside the first graph file unless -o names another path. Standard library only.
-The page loads cytoscape and marked from jsDelivr, so viewing it needs the internet.
+The page loads cytoscape and marked from jsDelivr, so viewing it needs the internet. Notes are
+treated as untrusted: raw HTML in a note shows as text, and only http(s), mailto and relative links
+stay links. The page holds every note body, so share it only where the notes may go.
 - A node is a .md file; catalogs and logs (AGENTS.md and its pointers, index.md, _index.md,
   log.md) are left out because they link to everything.
 - Colors follow the frontmatter type, most common type first. The first node shown is the
   most-linked one.
 - Draw several graph files together and the links between them become edges.
 """
+import argparse
 import json
 import os
 import re
@@ -26,7 +29,12 @@ except Exception:
 PALETTE = ["#1d4ed8", "#15803d", "#c2410c", "#7e22ce", "#b45309", "#0e7490",
            "#b91c1c", "#0f766e", "#ea580c", "#475569", "#be185d", "#4d7c0f"]
 CATALOGS = {"agents.md", "claude.md", "gemini.md", "index.md", "_index.md", "log.md"}
-LINK = re.compile(r"\[([^\]]*)\]\((<[^>]+>|[^)\s]+)\)")
+LINK = re.compile(r"""\[([^\]]*)\]\((<[^>]+>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)""")
+
+
+def script_safe(value):
+    """JSON that can sit inside a <script> block: no '<' can open or close a tag."""
+    return json.dumps(value, ensure_ascii=False).replace("<", "\\u003c")
 
 
 def load(path):
@@ -60,33 +68,41 @@ def heading_of(path):
     return ""
 
 
+def rel_href(target, base, quote=False):
+    try:
+        rel = Path(os.path.relpath(target, base)).as_posix()
+        return urllib.parse.quote(rel) if quote else rel
+    except ValueError:  # another drive on Windows
+        return target.resolve().as_uri()
+
+
 def main():
-    args = sys.argv[1:]
-    out = None
-    if "-o" in args:
-        i = args.index("-o")
-        out = Path(args[i + 1]).resolve()
-        del args[i:i + 2]
-    if not args:
-        sys.exit(__doc__)
-    graphs = [load(Path(a)) for a in args]
-    out = out or Path(args[0]).resolve().parent / "viz.html"
+    parser = argparse.ArgumentParser()
+    parser.add_argument("graphs", metavar="GRAPH", nargs="+", type=Path)
+    parser.add_argument("-o", metavar="FILE", type=Path)
+    args = parser.parse_intermixed_args()
+    graphs = [load(path) for path in args.graphs]
+    out = args.o.resolve() if args.o else args.graphs[0].resolve().parent / "viz.html"
     many = len(graphs) > 1
 
     folders = [root.name for root, _, _ in graphs]
     ids, nodes, names = {}, [], []
-    for root, items, _ in graphs:
+    for graph_index, (root, items, _) in enumerate(graphs, 1):
         names.append(heading_of(root / "AGENTS.md") or heading_of(root / "CLAUDE.md") or heading_of(root / "index.md") or root.name)
         prefix = root.name if folders.count(root.name) == 1 else f"{root.parent.name}/{root.name}"
         for n in items:
             if Path(n["node"]).name.lower() in CATALOGS:
                 continue
-            nid = (f"{prefix}/" if many else "") + n["node"][:-3]
-            ids[(root / n["node"]).resolve()] = nid
+            path = (root / n["node"]).resolve()
+            if path in ids:  # The same note can appear in overlapping graph inputs.
+                continue
+            display_id = (f"{prefix}/" if many else "") + n["node"][:-3]
+            nid = f"{graph_index}/{display_id}" if many else display_id
+            ids[path] = nid
             tags = [t.strip() for t in (n.get("tags") or "").strip("[]").split(",") if t.strip()]
-            nodes.append({"data": {"id": nid, "label": n["title"], "type": n["type"] or "untyped",
+            nodes.append({"data": {"id": nid, "displayId": display_id, "label": n["title"], "type": n["type"] or "untyped",
                                    "description": n["description"], "tags": tags, "size": 30,
-                                   "resource": Path(os.path.relpath(root / n["node"], out.parent)).as_posix()}})
+                                   "resource": rel_href(root / n["node"], out.parent)}})
 
     edges = set()
     for root, _, items in graphs:
@@ -99,13 +115,17 @@ def main():
         def fix(m):
             label, target = m.group(1), m.group(2)
             raw = target[1:-1] if target.startswith("<") else target
-            if re.match(r"^[a-z]+:", raw) or raw.startswith("#"):
-                return m.group(0)
-            path = (file.parent / urllib.parse.unquote(raw.split("#")[0])).resolve()
+            if re.match(r"^[a-z]+:", raw) or raw.startswith("#") or re.match(r"^[\\/]{2}", urllib.parse.unquote(raw)):
+                return m.group(0)  # web link, anchor, or a //host share (never looked up: Windows would authenticate)
+            target_path, separator, fragment = raw.partition("#")
+            path = (file.parent / urllib.parse.unquote(target_path)).resolve()
             if path in ids:
                 return f"[{label}](/{ids[path]}.md)"
             if path.exists():
-                return f"[{label}]({urllib.parse.quote(Path(os.path.relpath(path, out.parent)).as_posix())})"
+                url = rel_href(path, out.parent, quote=True) + separator + fragment
+                if target.startswith("<"):
+                    url = f"<{url}>"
+                return f"[{label}]({url})"
             return m.group(0)
         return LINK.sub(fix, body_of(file))
 
@@ -129,9 +149,10 @@ def main():
     bundle = {"nodes": nodes, "bodies": bodies, "types": types, "palette": palette,
               "edges": [{"data": {"id": f"{s}__{t}", "source": s, "target": t}} for s, t in sorted(edges)],
               "root": max(degree, key=degree.get) if degree else (nodes[0]["data"]["id"] if nodes else "")}
-    data = json.dumps(bundle, ensure_ascii=False).replace("</", "<\\/")
-    html = SHELL.replace("__NAME__", json.dumps(" + ".join(names))).replace("__DATA__", data)
-    out.write_text(html, encoding="utf-8", newline="\n")
+    values = {"__NAME__": script_safe(" + ".join(names)), "__DATA__": script_safe(bundle)}
+    html = re.sub(r"__NAME__|__DATA__", lambda m: values[m.group(0)], SHELL)  # one pass: a value can't hold a token
+    with out.open("w", encoding="utf-8", newline="\n") as f:  # Python 3.9 has no write_text(newline=)
+        f.write(html)
     print(f"wrote {out.name}: {len(nodes)} nodes, {len(edges)} edges")
 
 
@@ -142,6 +163,53 @@ SHELL = r"""<!DOCTYPE html>
 <title>OKF Bundle Viewer</title>
 <script src="https://cdn.jsdelivr.net/npm/cytoscape@3.28.1/dist/cytoscape.min.js" integrity="sha384-J7Q85oZE4GJ/e7+n2aOQsLXfDwwfnA8S2nZAL5BpFsfpCF84zQD7LroZ/dMnLgex" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.0/marked.min.js" integrity="sha384-NNQgBjjuhtXzPmmy4gurS5X7P4uTt1DThyevz4Ua0IVK5+kazYQI1W27JHjbbxQz" crossorigin="anonymous"></script>
+<script id="note-safety">
+// Notes are untrusted: raw HTML in them shows as text, and links keep only http(s), mailto and
+// relative targets. Written for marked 12, whose renderers take positional arguments.
+function escapeHtml(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function unescapeHtml(s) {  // marked has already escaped autolink and bare-URL hrefs; undo that once
+  return String(s).replace(/&(amp|lt|gt|quot|#39);/g, (m, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e]);
+}
+function isRelative(href) {  // lexical, so https:host (relative to an https base, absolute on this page) is not relative
+  return !/^[\x00-\x20]*([a-z][a-z0-9+.-]*:|[\\/]{2})/i.test(String(href).replace(/[\t\n\r]/g, ""));
+}
+function safeHref(href) {
+  const h = String(href).replace(/[\t\n\r]/g, "");  // the URL parser drops these anywhere
+  if (/^[\x00-\x20]*[\\/]{2}/.test(h)) return false;  // //host or \\host is a network path, not a relative link
+  try {
+    return ["http:", "https:", "mailto:"].includes(new URL(h, "https://relative.invalid/").protocol);
+  } catch (e) {
+    return false;
+  }
+}
+marked.use({
+  tokenizer: {
+    // An inline tag becomes text, so marked never enters its raw state, where text is not escaped.
+    tag(src) {
+      const cap = this.rules.inline.tag.exec(src);
+      return cap ? { type: "text", raw: cap[0], text: escapeHtml(cap[0]) } : undefined;
+    },
+  },
+  renderer: {
+    html: (html) => escapeHtml(html),
+    // Build the tags here: marked's own leave entities in href, which the browser then decodes.
+    link(href, title, text) {
+      href = unescapeHtml(href);
+      return safeHref(href) ? `<a href="${escapeHtml(href)}"${title ? ` title="${title}"` : ""}>${text}</a>` : text;
+    },
+    // Only a relative image loads; a remote one would be fetched the moment the note opens.
+    image(href, title, text) {
+      href = unescapeHtml(href);
+      if (isRelative(href)) return `<img src="${escapeHtml(href)}" alt="${text}"${title ? ` title="${title}"` : ""}>`;
+      return safeHref(href) ? `<a href="${escapeHtml(href)}">${text || escapeHtml(href)}</a>` : text;
+    },
+  },
+});
+window.NOTES_SAFE = true;
+</script>
 <style>
 * { box-sizing: border-box; }
 body {
@@ -352,14 +420,14 @@ window.BUNDLE = __DATA__;
   }
 
   // Build reverse-link index for backlinks
-  const backlinks = {};
+  const backlinks = Object.create(null);
   for (const edge of bundle.edges) {
     const { source, target } = edge.data;
     (backlinks[target] ||= []).push(source);
   }
 
   // Look up node label/type by id
-  const nodeIndex = {};
+  const nodeIndex = Object.create(null);
   for (const n of bundle.nodes) nodeIndex[n.data.id] = n.data;
 
   const cy = cytoscape({
@@ -489,21 +557,21 @@ window.BUNDLE = __DATA__;
     chip.style.background = data.color;
 
     document.getElementById("detail-title").textContent = data.label;
-    document.getElementById("detail-id").textContent = conceptId;
+    document.getElementById("detail-id").textContent = data.displayId;
     document.getElementById("detail-description").textContent = data.description || "—";
 
     const resourceEl = document.getElementById("detail-resource");
     resourceEl.innerHTML = "";
-    if (data.resource) {
+    if (data.resource && safeHref(data.resource)) {
       const a = document.createElement("a");
       a.href = data.resource;
       a.textContent = data.resource;
       a.target = "_blank";
-      a.rel = "noopener";
+      a.rel = "noopener noreferrer";
       a.className = "external";
       resourceEl.appendChild(a);
     } else {
-      resourceEl.textContent = "—";
+      resourceEl.textContent = data.resource || "—";
     }
 
     const tagsEl = document.getElementById("detail-tags");
@@ -519,11 +587,14 @@ window.BUNDLE = __DATA__;
       tagsEl.textContent = "—";
     }
 
-    const body = bundle.bodies[conceptId] || "";
-    const html = marked.parse(body, { breaks: false, gfm: true });
+    const body = typeof bundle.bodies[conceptId] === "string" ? bundle.bodies[conceptId] : "";  // a __proto__ note has none
     const bodyEl = document.getElementById("detail-body");
-    bodyEl.innerHTML = html;
-    rewriteInternalLinks(bodyEl);
+    if (window.NOTES_SAFE) {
+      bodyEl.innerHTML = marked.parse(body, { breaks: false, gfm: true });
+      rewriteInternalLinks(bodyEl);
+    } else {
+      bodyEl.textContent = body;  // the note-safety block did not run: never render unchecked HTML
+    }
 
     const bl = backlinks[conceptId] || [];
     const blSection = document.getElementById("detail-backlinks");
@@ -540,7 +611,7 @@ window.BUNDLE = __DATA__;
         li.appendChild(a);
         const muted = document.createElement("span");
         muted.className = "muted";
-        muted.textContent = ` (${src})`;
+        muted.textContent = ` (${nodeIndex[src]?.displayId || src})`;
         li.appendChild(muted);
         blList.appendChild(li);
       }
@@ -555,6 +626,10 @@ window.BUNDLE = __DATA__;
     root.querySelectorAll("a[href]").forEach((a) => {
       const href = a.getAttribute("href");
       if (!href) return;
+      if (!safeHref(href)) {
+        a.removeAttribute("href");
+        return;
+      }
       if (href.startsWith("/") && href.endsWith(".md")) {
         const target = href.slice(1, -3);
         if (nodeIndex[target]) {
@@ -569,7 +644,7 @@ window.BUNDLE = __DATA__;
       }
       a.className = "external";
       a.setAttribute("target", "_blank");
-      a.setAttribute("rel", "noopener");
+      a.setAttribute("rel", "noopener noreferrer");
     });
   }
 

@@ -1,0 +1,40 @@
+Local fix: links.py and viz.py never look up a //host or \\host target (also percent-encoded); on Windows the
+lookup would contact that host and could send the user's credentials. Such links are left unchecked, like web links.
+
+diff --git a/scripts/links.py b/scripts/links.py
+index f129f26..cec6b9d 100644
+--- a/scripts/links.py
++++ b/scripts/links.py
+@@ -96,7 +96,7 @@ def lines_outside_fences(body):
+ 
+ 
+ def looks_like_path(s):
+-    if any(c in s for c in "{}<>*?|") or re.match(r"^[a-z]+:", s):
++    if any(c in s for c in "{}<>*?|") or re.match(r"^[a-z]+:", s) or re.match(r"^[\\/]{2}", s):  # or a network share
+         return False
+     return "/" in s or bool(re.search(r"\.\w{1,5}$", s))
+ 
+@@ -126,6 +126,8 @@ def main():
+         nonlocal checked
+         if re.match(r"^[a-z]+:", target) or target.startswith("#") or "{" in target:
+             return  # web link, anchor, or a template's {placeholder}
++        if re.match(r"^[\\/]{2}", urllib.parse.unquote(target)):
++            return  # //host or \\host is a network share: looking it up on Windows can send credentials there
+         checked += 1
+         path = (f.parent / urllib.parse.unquote(target.split("#")[0])).resolve()
+         if not path.exists():
+diff --git a/scripts/viz.py b/scripts/viz.py
+index f2756ce..b8c9cce 100644
+--- a/scripts/viz.py
++++ b/scripts/viz.py
+@@ -115,8 +115,8 @@ def main():
+         def fix(m):
+             label, target = m.group(1), m.group(2)
+             raw = target[1:-1] if target.startswith("<") else target
+-            if re.match(r"^[a-z]+:", raw) or raw.startswith("#"):
+-                return m.group(0)
++            if re.match(r"^[a-z]+:", raw) or raw.startswith("#") or re.match(r"^[\\/]{2}", urllib.parse.unquote(raw)):
++                return m.group(0)  # web link, anchor, or a //host share (never looked up: Windows would authenticate)
+             target_path, separator, fragment = raw.partition("#")
+             path = (file.parent / urllib.parse.unquote(target_path)).resolve()
+             if path in ids:

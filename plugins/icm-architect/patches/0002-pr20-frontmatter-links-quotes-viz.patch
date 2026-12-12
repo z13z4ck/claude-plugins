@@ -1,0 +1,274 @@
+From upstream PR #20 by kutzki (https://github.com/RinDig/icm-architect/pull/20), in part: frontmatter field() reads empty values, >/| blocks
+and - lists; links.py checks titled links and [ref]: definitions, skips code spans, reads every consumes:/produces:
+item; quotes.py joins transcript text below its timestamp, keep-out catches Hebrew/Arabic prefixes and ignores marks;
+Python 3.9 file writes; viz.py escapes < in the page data and fills it in one pass. Not taken: its Unicode norm (see
+0003), access_tier body withholding, DOMPurify, the title rename.
+
+diff --git a/assets/templates/keep-out.txt b/assets/templates/keep-out.txt
+index 03ba0ec..15c8900 100644
+--- a/assets/templates/keep-out.txt
++++ b/assets/templates/keep-out.txt
+@@ -1,5 +1,6 @@
+ # One phrase per line. Plain text, case-insensitive, whole words.
+ # Matching is whole-word, so list each form of a word: budget and budgets, layoff and layoffs.
++# Hebrew and Arabic phrases also match with a prefix attached (לדני, ודני; لسمير), and vowel marks are ignored.
+ # _tools/quotes.py fails on a hit anywhere in the bundle outside sources/raw/ and _meta/,
+ # frontmatter, indexes and entry files included. It cannot catch synonyms.
+ # Put names here, and anything the speaker asked to keep out of every artifact.
+diff --git a/scripts/index.py b/scripts/index.py
+index ac77eb9..e8b9e6c 100644
+--- a/scripts/index.py
++++ b/scripts/index.py
+@@ -32,10 +32,23 @@ def split(text):
+ 
+ 
+ def field(front, name):
+-    m = re.search(rf"^{name}:\s*(.+)$", front, re.M)
+-    if not m:
++    """One frontmatter value as one line: plain or quoted, a > or | block, or a - list joined by ', '."""
++    lines = front.splitlines()
++    for i, line in enumerate(lines):
++        m = re.match(rf"{name}:(?:[ \t]+(.*))?$", line)
++        if m:
++            break
++    else:
+         return ""
+-    v = m.group(1).strip()
++    v = (m.group(1) or "").strip()
++    below = []
++    for line in lines[i + 1:]:
++        if line.strip() and not line[:1].isspace():
++            break
++        below.append(line.strip())
++    if v in ("", ">", "|", ">-", "|-", ">+", "|+"):
++        items = [x[2:].strip() if x.startswith("- ") else x for x in below if x]
++        return (", " if v == "" and below and below[0].startswith("- ") else " ").join(items)
+     if v[:1] not in "\"'":
+         v = re.split(r"\s+#", v, maxsplit=1)[0]  # drop a YAML comment
+     if len(v) > 1 and v[0] == v[-1] == '"':
+@@ -68,7 +81,8 @@ def main():
+             if field(front, "status"):
+                 line += f" ({field(front, 'status')})"
+             lines.append(line)
+-        (folder / "_index.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
++        with (folder / "_index.md").open("w", encoding="utf-8", newline="\n") as out:  # Python 3.9 has no write_text(newline=)
++            out.write("\n".join(lines) + "\n")
+         print(f"wrote {folder.as_posix()}/_index.md: {len(lines) - 3} notes")
+ 
+ 
+diff --git a/scripts/links.py b/scripts/links.py
+index 2f363ae..7fe464c 100644
+--- a/scripts/links.py
++++ b/scripts/links.py
+@@ -7,9 +7,10 @@ ROOT defaults to the folder that holds _tools/. Standard library only.
+ 
+ Checks every .md file outside dot-folders, node_modules/, _archive/, _templates/, raw/ and any
+ folder named with --skip:
+-  - markdown links [text](path), .md paths in consumes: / produces: frontmatter, and import
+-    lines such as @AGENTS.md (the one-line pointers CLAUDE.md and GEMINI.md hold).
+-    Web links, #anchors, {placeholders} and [[wikilinks]] are not checked.
++  - markdown links [text](path "title"), reference definitions [ref]: path, .md paths in
++    consumes: / produces: frontmatter (inline or as a - list), and import lines such as
++    @AGENTS.md (the one-line pointers CLAUDE.md and GEMINI.md hold).
++    Web links, #anchors, {placeholders}, [[wikilinks]] and links shown in `inline code` are not checked.
+   - backticked paths in list items under an Inputs heading, relative to the file or to ROOT.
+     A reference (every-run) input must exist; any other input passes if its folder exists,
+     since this run's output may not be made yet.
+@@ -32,10 +33,11 @@ except Exception:
+     pass
+ 
+ SKIP = {"node_modules", "_archive", "_templates", "raw"}
+-LINK = re.compile(r"\[[^\]]*\]\((<[^>]+>|[^)\s]+)\)")
++LINK = re.compile(r"""\[[^\]]*\]\((<[^>]+>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)""")
++REF_DEF = re.compile(r"^\s{0,3}\[([^\]^][^\]]*)\]:\s*(<[^>]+>|\S+)")  # [ref]: path; [^1]: is a footnote
++CODE_SPAN = re.compile(r"(`+)(.+?)\1")
+ TICK = re.compile(r"`([^`\s]+)`")
+ HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+-LINK_KEYS = re.compile(r"^(?:consumes|produces):\s*(.+)$", re.M)
+ IMPORT = re.compile(r"^@(\S+\.md)\s*$")
+ 
+ 
+@@ -48,10 +50,23 @@ def front_matter(text):
+ 
+ 
+ def field(front, name):
+-    m = re.search(rf"^{name}:\s*(.+)$", front, re.M)
+-    if not m:
++    """One frontmatter value as one line: plain or quoted, a > or | block, or a - list joined by ', '."""
++    lines = front.splitlines()
++    for i, line in enumerate(lines):
++        m = re.match(rf"{name}:(?:[ \t]+(.*))?$", line)
++        if m:
++            break
++    else:
+         return ""
+-    v = m.group(1).strip()
++    v = (m.group(1) or "").strip()
++    below = []
++    for line in lines[i + 1:]:
++        if line.strip() and not line[:1].isspace():
++            break
++        below.append(line.strip())
++    if v in ("", ">", "|", ">-", "|-", ">+", "|+"):
++        items = [x[2:].strip() if x.startswith("- ") else x for x in below if x]
++        return (", " if v == "" and below and below[0].startswith("- ") else " ").join(items)
+     if v[:1] not in "\"'":
+         v = re.split(r"\s+#", v, maxsplit=1)[0]  # drop a YAML comment
+     if len(v) > 1 and v[0] == v[-1] == '"':
+@@ -113,8 +128,8 @@ def main():
+     for f in files:
+         rel = f.relative_to(root).as_posix()
+         front, body = front_matter(f.read_text(encoding="utf-8-sig", errors="replace"))
+-        for m in LINK_KEYS.finditer(front):
+-            for target in re.findall(r"[^\s\[\],\"']+\.md\b", m.group(1)):
++        for key in ("consumes", "produces"):
++            for target in re.findall(r"[^\s\[\],\"']+\.md\b", field(front, key)):
+                 link(f, rel, target)
+         title = field(front, "title")
+         in_inputs = False
+@@ -127,8 +142,13 @@ def main():
+             imp = IMPORT.match(line.strip())
+             if imp and not re.match(r"^(~|/|[A-Za-z]:)", imp.group(1)):  # home or absolute paths aren't the tree's
+                 link(f, rel, imp.group(1))
+-            for m in LINK.finditer(line):
+-                link(f, rel, m.group(1)[1:-1] if m.group(1).startswith("<") else m.group(1))
++            prose = CODE_SPAN.sub("", line)  # a link shown in `code` is an example, not a link
++            targets = [m.group(1) for m in LINK.finditer(prose)]
++            ref = REF_DEF.match(prose)
++            if ref:
++                targets.append(ref.group(2))
++            for target in targets:
++                link(f, rel, target[1:-1] if target.startswith("<") else target)
+             if in_inputs and re.match(r"\s*[-*]\s", line):
+                 strict = "reference" in line.lower()  # every-run inputs must already exist
+                 for m in TICK.finditer(line):
+diff --git a/scripts/quotes.py b/scripts/quotes.py
+index 8bf2a4a..8ab8878 100644
+--- a/scripts/quotes.py
++++ b/scripts/quotes.py
+@@ -11,17 +11,21 @@ A quote is  "verbatim line" (key position)  where
+             declared in _meta/sources.txt as  key = filename)
+   position  a timestamp or range for transcripts (12:30, 1:02:15, 12:30-13:05), or a page or
+             page range for documents (page 2, p2, pp 4-5)
+-Transcripts are timed when their lines start with **[12:30]** or [12:30]. A document is paged when
++Transcripts are timed when their lines start with **[12:30]** or [12:30]; a paragraph's text may sit
++on the same line or on the lines below, up to the next timestamp. A document is paged when
+ it has lines that read  Page 1, Page 2 ... ; any other source is matched anywhere and its position
+ is not checked. A cut inside a quote is written ... and each piece is checked in order.
+ A timed quote is accepted within one paragraph of its cited position, since a line can straddle two.
+ Every bullet under an "In their words" heading must be a cited quote, and a cut must not drop a
+ negation. Keep-out phrases (_meta/keep-out.txt, one per line, whole words, any case) fail anywhere
+-outside sources/raw/ and _meta/, frontmatter included. --show-cuts lists what every cut drops.
++outside sources/raw/ and _meta/, frontmatter included; a Hebrew or Arabic phrase also fails with a
++prefix attached (ל, ו, ש..., ال, و, ب...); keep-out matching ignores accents and vowel marks.
++--show-cuts lists what every cut drops.
+ """
+ import bisect
+ import re
+ import sys
++import unicodedata
+ from pathlib import Path
+ 
+ try:
+@@ -42,9 +46,18 @@ WORDS_HEADING = re.compile(r"#{1,6}\s*in\s+(their|his|her|the speaker'?s?)\s+wor
+ NEGATION = re.compile(r"\b(never|not|no|none|nothing|nobody|without|cannot|neither|nor|hardly|"
+                       r"cant|dont|doesnt|didnt|isnt|arent|wasnt|werent|wont|wouldnt|shouldnt|couldnt)\b")
+ 
++TIMESTAMP_LINE = re.compile(rf"\s*(?:\*\*)?\[({TIME})\](?:\*\*)?\s*(.*)")
++# Letters that attach to the front of a word: Hebrew ו ה ב כ ל מ ש, Arabic و ف ب ك ل س and ال.
++PREFIXES = {"hebrew": "(?:[ובכלמשה]{1,3})?", "arabic": "(?:[وفبكلس]{0,2}(?:ال)?)?"}
++
+ problems, warnings, cuts = [], [], []
+ 
+ 
++def strip_marks(s):
++    """Drop accents and vowel marks (niqqud, harakat), so marked and unmarked text match."""
++    return "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c))
++
++
+ def norm(s):
+     s = s.lower().replace("’", "'").replace("'", "")
+     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", s)).strip()
+@@ -91,11 +104,13 @@ def load_sources(root):
+         text = path.read_text(encoding="utf-8-sig", errors="replace")
+         paras = []
+         for line in text.splitlines():
+-            m = re.match(rf"\s*(?:\*\*)?\[({TIME})\](?:\*\*)?\s*(.*)", line)
++            m = TIMESTAMP_LINE.match(line)
+             if m:
+-                paras.append((secs(m.group(1)), norm(m.group(2))))
++                paras.append([secs(m.group(1)), m.group(2)])
++            elif paras:  # text below its timestamp belongs to that paragraph
++                paras[-1][1] += " " + line
+         if paras:
+-            sources[key] = ("timed", paras)
++            sources[key] = ("timed", [(t, norm(words)) for t, words in paras])
+             continue
+         pages, current = {}, None
+         for line in text.splitlines():
+@@ -155,10 +170,22 @@ def body_of(text):
+     return text
+ 
+ 
++def script_of(phrase):
++    for c in phrase:
++        name = unicodedata.name(c, "")
++        if name.startswith(("HEBREW", "ARABIC")):
++            return name.split()[0].lower()
++        if c.isalpha():
++            return None
++    return None
++
++
+ def keep_out_patterns(root):
++    """Whole-word patterns, matched against text with its marks stripped."""
+     path = root / "_meta" / "keep-out.txt"
+-    lines = (x.strip() for x in path.read_text(encoding="utf-8-sig").splitlines()) if path.exists() else ()
+-    return [re.compile(r"(?<!\w)" + re.escape(p) + r"(?!\w)", re.I) for p in lines if p and not p.startswith("#")]
++    lines = (strip_marks(x.strip()) for x in path.read_text(encoding="utf-8-sig").splitlines()) if path.exists() else ()
++    return [re.compile(r"(?<!\w)" + PREFIXES.get(script_of(p), "") + re.escape(p) + r"(?!\w)", re.I)
++            for p in lines if p and not p.startswith("#")]
+ 
+ 
+ def check_words_sections(rel, body, sources):
+@@ -184,7 +211,7 @@ def main():
+     for f in files:
+         rel = f.relative_to(root).as_posix()
+         text = f.read_text(encoding="utf-8-sig", errors="replace")
+-        if any(p.search(text) for p in keep_out):  # every file, frontmatter included
++        if keep_out and any(p.search(strip_marks(text)) for p in keep_out):  # every file, frontmatter included
+             problems.append(f"{rel}: contains a phrase from _meta/keep-out.txt")
+         if f.name.lower() in NOT_NOTES:
+             continue
+diff --git a/scripts/viz.py b/scripts/viz.py
+index b79b3f5..98d25fe 100644
+--- a/scripts/viz.py
++++ b/scripts/viz.py
+@@ -26,7 +26,12 @@ except Exception:
+ PALETTE = ["#1d4ed8", "#15803d", "#c2410c", "#7e22ce", "#b45309", "#0e7490",
+            "#b91c1c", "#0f766e", "#ea580c", "#475569", "#be185d", "#4d7c0f"]
+ CATALOGS = {"agents.md", "claude.md", "gemini.md", "index.md", "_index.md", "log.md"}
+-LINK = re.compile(r"\[([^\]]*)\]\((<[^>]+>|[^)\s]+)\)")
++LINK = re.compile(r"""\[([^\]]*)\]\((<[^>]+>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)""")
++
++
++def script_safe(value):
++    """JSON that can sit inside a <script> block: no '<' can open or close a tag."""
++    return json.dumps(value, ensure_ascii=False).replace("<", "\\u003c")
+ 
+ 
+ def load(path):
+@@ -129,9 +134,10 @@ def main():
+     bundle = {"nodes": nodes, "bodies": bodies, "types": types, "palette": palette,
+               "edges": [{"data": {"id": f"{s}__{t}", "source": s, "target": t}} for s, t in sorted(edges)],
+               "root": max(degree, key=degree.get) if degree else (nodes[0]["data"]["id"] if nodes else "")}
+-    data = json.dumps(bundle, ensure_ascii=False).replace("</", "<\\/")
+-    html = SHELL.replace("__NAME__", json.dumps(" + ".join(names))).replace("__DATA__", data)
+-    out.write_text(html, encoding="utf-8", newline="\n")
++    values = {"__NAME__": script_safe(" + ".join(names)), "__DATA__": script_safe(bundle)}
++    html = re.sub(r"__NAME__|__DATA__", lambda m: values[m.group(0)], SHELL)  # one pass: a value can't hold a token
++    with out.open("w", encoding="utf-8", newline="\n") as f:  # Python 3.9 has no write_text(newline=)
++        f.write(html)
+     print(f"wrote {out.name}: {len(nodes)} nodes, {len(edges)} edges")
+ 
+ 
