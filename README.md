@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="z13z4ck-plugins: Claude Code plugins for second opinions, background feature work, pausing agents mid-task, and security review on Mythos" width="100%">
+  <img src="assets/banner.svg" alt="z13z4ck-plugins: Claude Code plugins for second opinions, background feature work, pausing agents mid-task, security review on Mythos, and ICM workspaces" width="100%">
 </p>
 
 # z13z4ck-plugins — Claude Code plugin marketplace
@@ -8,8 +8,9 @@ Six plugins for running Claude Code on bigger work: a second-opinion advisor
 that the harness actually makes the model use, a crew of background workers
 that build features on their own branches while you keep talking, a model
 picker for the advisor, a way to freeze an agent mid-task and pick it up
-later, and a security reviewer on Mythos for code review and vulnerability
-analysis, plus the vendored icm-architect skill for ICM workspaces.
+later, a security reviewer on Mythos for code review and vulnerability
+analysis, and the icm-architect skill for building folder-structured ICM
+workspaces that any agent can walk.
 
 ```
 /plugin marketplace add z13z4ck/claude-plugins
@@ -33,7 +34,9 @@ want to choose the advisor model per session instead of always using Fable.
 pause-resume works with any of them. security-advisor sits beside
 fable-advisor: security code review and vulnerability analysis go to its
 Mythos reviewer (on accounts with CVP access to Mythos), and everything else
-keeps the advisor it already had.
+keeps the advisor it already had. icm-architect is a plain skill with no
+hooks: use it on its own to map a large repo or structure a repeating
+pipeline, and a feature-crew brief can point workers at the map it builds.
 
 # fable-advisor — a Fable second opinion the harness makes you use
 
@@ -263,6 +266,9 @@ Best fits: mapping a large repo you don't hold in your head, and repeating non-c
   pause-resume's pause and resume need only bash; the resume brief it writes
   when a session is cut off needs Python 3. Both run under Git Bash on
   Windows.
+- icm-architect's optional scripts (`links.py`, `index.py`, `quotes.py`,
+  `viz.py`) need Python 3; the skill works without them. The graph page
+  `viz.py` writes loads cytoscape and marked from jsDelivr, pinned by SRI hash.
 - Claude Code only. The plugins are built from hooks, agents and scripts in
   `bin/`, which the claude.ai and desktop chat apps ignore or refuse, so they
   are not listed in Anthropic's plugin directory. Install them from this
@@ -275,7 +281,7 @@ Best fits: mapping a large repo you don't hold in your head, and repeating non-c
 ## Development
 
 Each plugin with hooks has a self-contained test suite that never touches
-real session state:
+real session state (icm-architect has no hooks and no suite):
 
 ```bash
 bash plugins/fable-advisor/tests/run-tests.sh
@@ -288,4 +294,5 @@ bash plugins/pause-resume/tests/run-tests.sh
 
 ## License
 
-[MIT](LICENSE) © Aziz (z13z4ck)
+[MIT](LICENSE) © Aziz (z13z4ck). The vendored icm-architect skill keeps its own
+[MIT licence](plugins/icm-architect/skills/icm-architect/LICENSE) © Jake Van Clief.
