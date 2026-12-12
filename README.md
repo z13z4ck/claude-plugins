@@ -296,5 +296,6 @@ bash plugins/pause-resume/tests/run-tests.sh
 
 [MIT](LICENSE) © Aziz (z13z4ck). The vendored icm-architect skill keeps its own
 [MIT licence](plugins/icm-architect/skills/icm-architect/LICENSE) © Jake Van Clief. The README artwork in
-`assets/` embeds the Inter font, © The Inter Project Authors, under the
-[SIL Open Font License 1.1](assets/Inter-OFL.txt).
+`assets/` embeds the Inter font, © The Inter Project Authors, and JetBrains Mono,
+© The JetBrains Mono Project Authors, both under the SIL Open Font License 1.1
+([Inter](assets/Inter-OFL.txt), [JetBrains Mono](assets/JetBrainsMono-OFL.txt)).
