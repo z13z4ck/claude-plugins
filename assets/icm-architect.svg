@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="500" viewBox="0 0 1200 500" role="img" aria-labelledby="title desc">
+  <title id="title">icm-architect</title>
+  <desc id="desc">You ask for it ("ICM this", "map this repo", "audit this folder"). The icm-architect skill builds a workspace from a described process or restructures an existing folder, repo or vault, using three primitives: a sequence of numbered steps, a shelf of same-shaped files, and a catalog that points down. The result is plain folders and markdown: an AGENTS.md entry file, a CONTEXT.md contract per step, a shared factory folder, numbered stages that each end at a check, and an optional repo map. It passes when an agent with no memory can orient from the files alone.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f1419"/>
+      <stop offset="1" stop-color="#161b22"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#8b949e"/>
+    </marker>
+    <marker id="arrowAccent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#a371f7"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="1198" height="498" rx="18" fill="url(#bg)" stroke="#30363d" stroke-width="1.5"/>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <!-- header -->
+    <text x="40" y="54" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="22" font-weight="700" fill="#a371f7">icm-architect</text>
+    <text x="40" y="82" font-size="16" fill="#8b949e">Folder structure as agent architecture. A skill with no hooks: Claude loads it when a request matches.</text>
+
+    <!-- connectors -->
+    <g fill="none" stroke-width="2">
+      <path d="M232 270 H268" stroke="#8b949e" marker-end="url(#arrow)"/>
+      <path d="M612 270 H648" stroke="#a371f7" marker-end="url(#arrowAccent)"/>
+    </g>
+
+    <!-- A: your request -->
+    <rect x="40" y="196" width="192" height="148" rx="14" fill="#1c2128" stroke="#30363d" stroke-width="1.5"/>
+    <text x="136" y="232" text-anchor="middle" font-size="17" font-weight="600" fill="#e6edf3">You ask</text>
+    <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#8b949e" text-anchor="middle">
+      <text x="136" y="264">"ICM this"</text>
+      <text x="136" y="288">"map this repo"</text>
+      <text x="136" y="312">"audit this folder"</text>
+    </g>
+
+    <!-- B: the skill -->
+    <rect x="270" y="116" width="342" height="308" rx="14" fill="#1c2128" stroke="#30363d" stroke-width="1.5"/>
+    <text x="290" y="148" font-size="16" font-weight="600" fill="#e6edf3">The skill</text>
+    <g font-size="15">
+      <rect x="286" y="162" width="152" height="62" rx="10" fill="#0d1117" fill-opacity="0.6" stroke="#30363d"/>
+      <text x="300" y="186" font-weight="600" fill="#e6edf3">Build</text>
+      <text x="300" y="208" font-size="13" fill="#8b949e">a described process</text>
+      <rect x="446" y="162" width="150" height="62" rx="10" fill="#0d1117" fill-opacity="0.6" stroke="#30363d"/>
+      <text x="460" y="186" font-weight="600" fill="#e6edf3">Restructure</text>
+      <text x="460" y="208" font-size="13" fill="#8b949e">a folder, repo or vault</text>
+    </g>
+    <text x="290" y="256" font-size="13" fill="#8b949e" letter-spacing="0.5">THREE PRIMITIVES</text>
+    <g font-size="14">
+      <rect x="286" y="266" width="98" height="56" rx="10" fill="none" stroke="#a371f7" stroke-opacity="0.7"/>
+      <text x="335" y="290" text-anchor="middle" font-weight="600" fill="#e6edf3">sequence</text>
+      <text x="335" y="310" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#8b949e">01_ → 02_</text>
+      <rect x="392" y="266" width="98" height="56" rx="10" fill="none" stroke="#a371f7" stroke-opacity="0.7"/>
+      <text x="441" y="290" text-anchor="middle" font-weight="600" fill="#e6edf3">shelf</text>
+      <text x="441" y="310" text-anchor="middle" font-size="12" fill="#8b949e">same shape</text>
+      <rect x="498" y="266" width="98" height="56" rx="10" fill="none" stroke="#a371f7" stroke-opacity="0.7"/>
+      <text x="547" y="290" text-anchor="middle" font-weight="600" fill="#e6edf3">catalog</text>
+      <text x="547" y="310" text-anchor="middle" font-size="12" fill="#8b949e">points down</text>
+    </g>
+    <rect x="286" y="338" width="310" height="70" rx="10" fill="#0d1117" fill-opacity="0.6" stroke="#30363d"/>
+    <text x="300" y="364" font-size="15" font-weight="600" fill="#e6edf3">Every step ends at a check</text>
+    <text x="300" y="388" font-size="13" fill="#8b949e">a person, a script or a small model</text>
+
+    <!-- C: the workspace -->
+    <rect x="650" y="116" width="510" height="308" rx="14" fill="#1c2128" stroke="#a371f7" stroke-opacity="0.55" stroke-width="1.5"/>
+    <text x="670" y="148" font-size="16" font-weight="600" fill="#e6edf3">Your workspace: plain folders and markdown</text>
+    <g>
+      <text x="676" y="184" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="600" fill="#e6edf3">AGENTS.md</text>
+      <text x="836" y="184" font-size="14" fill="#8b949e">entry: routes, holds no content</text>
+      <text x="676" y="218" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="600" fill="#e6edf3">CONTEXT.md</text>
+      <text x="836" y="218" font-size="14" fill="#8b949e">the pipeline, one line per step</text>
+      <text x="676" y="252" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="600" fill="#8b949e">_shared/</text>
+      <text x="836" y="252" font-size="14" fill="#8b949e">factory: rules, voice, schema</text>
+      <text x="676" y="286" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="600" fill="#a371f7">01_ingest/</text>
+      <text x="836" y="286" font-size="14" fill="#8b949e">CONTEXT.md · output/</text>
+      <text x="676" y="320" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="600" fill="#a371f7">02_findings/</text>
+      <text x="836" y="320" font-size="14" fill="#8b949e">reads 01 output · check.md</text>
+      <text x="676" y="354" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="600" fill="#a371f7">03_report/</text>
+      <text x="836" y="354" font-size="14" fill="#8b949e">the deliverable · check.md</text>
+      <text x="676" y="388" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="600" fill="#8b949e">map/</text>
+      <text x="836" y="388" font-size="14" fill="#8b949e">repo map: objects · effects</text>
+    </g>
+    <path d="M664 272 V360" stroke="#a371f7" stroke-opacity="0.5" stroke-width="2" fill="none"/>
+
+    <!-- footer -->
+    <text x="40" y="466" font-size="15" fill="#8b949e"><tspan font-weight="600" fill="#e6edf3">Walk test:</tspan> an agent with no memory orients, acts and reports status from the files alone.</text>
+  </g>
+</svg>
