@@ -32,7 +32,7 @@ fi
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-git clone -q --no-checkout "$UPSTREAM" "$TMP/src" || die "cannot clone $UPSTREAM"
+git clone -q --no-checkout --config core.autocrlf=false "$UPSTREAM" "$TMP/src" || die "cannot clone $UPSTREAM"
 git -C "$TMP/src" -c advice.detachedHead=false checkout -q "$SHA" 2>/dev/null || die "upstream has no commit $SHA"
 for p in "${PATHS[@]}"; do
   [ -e "$TMP/src/$p" ] || die "upstream $SHA has no $p; the vendored layout changed"
@@ -63,9 +63,12 @@ fi
   echo "commit $SHA"
   git -C "$TMP/src" ls-tree -r "$SHA" -- "${PATHS[@]}"
 } >"$TMP/UPSTREAM"
-rm -rf "$SKILL"
-mkdir -p "$SKILL"
-cp -R "$TMP/build/." "$SKILL/"
+# Copy beside the skill first, so the swap itself is two renames.
+rm -rf "$SKILL.new" "$SKILL.old"
+cp -R "$TMP/build" "$SKILL.new"
+if [ -d "$SKILL" ]; then mv "$SKILL" "$SKILL.old"; fi
+mv "$SKILL.new" "$SKILL"
+rm -rf "$SKILL.old"
 mv "$TMP/UPSTREAM" "$PLUGIN/patches/UPSTREAM"
 echo "updated skills/icm-architect to upstream $SHA plus $count patches; tests pass"
 echo "next: put $SHA in README.md (Provenance) and bump version in .claude-plugin/plugin.json"
