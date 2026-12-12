@@ -4,7 +4,9 @@
     python -I _tools/viz.py graph.jsonl [more.jsonl ...] [-o viz.html]
 
 Writes viz.html beside the first graph file unless -o names another path. Standard library only.
-The page loads cytoscape and marked from jsDelivr, so viewing it needs the internet.
+The page loads cytoscape and marked from jsDelivr, so viewing it needs the internet. Notes are
+treated as untrusted: raw HTML in a note shows as text, and only http(s), mailto and relative links
+stay links. The page holds every note body, so share it only where the notes may go.
 - A node is a .md file; catalogs and logs (AGENTS.md and its pointers, index.md, _index.md,
   log.md) are left out because they link to everything.
 - Colors follow the frontmatter type, most common type first. The first node shown is the
@@ -161,6 +163,41 @@ SHELL = r"""<!DOCTYPE html>
 <title>OKF Bundle Viewer</title>
 <script src="https://cdn.jsdelivr.net/npm/cytoscape@3.28.1/dist/cytoscape.min.js" integrity="sha384-J7Q85oZE4GJ/e7+n2aOQsLXfDwwfnA8S2nZAL5BpFsfpCF84zQD7LroZ/dMnLgex" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.0/marked.min.js" integrity="sha384-NNQgBjjuhtXzPmmy4gurS5X7P4uTt1DThyevz4Ua0IVK5+kazYQI1W27JHjbbxQz" crossorigin="anonymous"></script>
+<script id="note-safety">
+// Notes are untrusted: raw HTML in them shows as text, and links keep only http(s), mailto and
+// relative targets. Written for marked 12, whose renderers take positional arguments.
+function escapeHtml(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function safeHref(href) {
+  const h = String(href).replace(/[\t\n\r]/g, "");  // the URL parser drops these anywhere
+  if (/^[\x00-\x20]*[\\/]{2}/.test(h)) return false;  // //host or \\host is a network path, not a relative link
+  try {
+    return ["http:", "https:", "mailto:"].includes(new URL(h, "https://relative.invalid/").protocol);
+  } catch (e) {
+    return false;
+  }
+}
+marked.use({
+  tokenizer: {
+    // An inline tag becomes text, so marked never enters its raw state, where text is not escaped.
+    tag(src) {
+      const cap = this.rules.inline.tag.exec(src);
+      return cap ? { type: "text", raw: cap[0], text: escapeHtml(cap[0]) } : undefined;
+    },
+  },
+  renderer: {
+    html: (html) => escapeHtml(html),
+    // Build the tags here: marked's own leave entities in href, which the browser then decodes.
+    link: (href, title, text) => safeHref(href)
+      ? `<a href="${escapeHtml(href)}"${title ? ` title="${title}"` : ""}>${text}</a>` : text,
+    image: (href, title, text) => safeHref(href)
+      ? `<img src="${escapeHtml(href)}" alt="${text}"${title ? ` title="${title}"` : ""}>` : text,
+  },
+});
+window.NOTES_SAFE = true;
+</script>
 <style>
 * { box-sizing: border-box; }
 body {
@@ -513,7 +550,7 @@ window.BUNDLE = __DATA__;
 
     const resourceEl = document.getElementById("detail-resource");
     resourceEl.innerHTML = "";
-    if (data.resource) {
+    if (data.resource && safeHref(data.resource)) {
       const a = document.createElement("a");
       a.href = data.resource;
       a.textContent = data.resource;
@@ -522,7 +559,7 @@ window.BUNDLE = __DATA__;
       a.className = "external";
       resourceEl.appendChild(a);
     } else {
-      resourceEl.textContent = "—";
+      resourceEl.textContent = data.resource || "—";
     }
 
     const tagsEl = document.getElementById("detail-tags");
@@ -539,10 +576,13 @@ window.BUNDLE = __DATA__;
     }
 
     const body = bundle.bodies[conceptId] || "";
-    const html = marked.parse(body, { breaks: false, gfm: true });
     const bodyEl = document.getElementById("detail-body");
-    bodyEl.innerHTML = html;
-    rewriteInternalLinks(bodyEl);
+    if (window.NOTES_SAFE) {
+      bodyEl.innerHTML = marked.parse(body, { breaks: false, gfm: true });
+      rewriteInternalLinks(bodyEl);
+    } else {
+      bodyEl.textContent = body;  // the note-safety block did not run: never render unchecked HTML
+    }
 
     const bl = backlinks[conceptId] || [];
     const blSection = document.getElementById("detail-backlinks");
@@ -574,6 +614,10 @@ window.BUNDLE = __DATA__;
     root.querySelectorAll("a[href]").forEach((a) => {
       const href = a.getAttribute("href");
       if (!href) return;
+      if (!safeHref(href)) {
+        a.removeAttribute("href");
+        return;
+      }
       if (href.startsWith("/") && href.endsWith(".md")) {
         const target = href.slice(1, -3);
         if (nodeIndex[target]) {
