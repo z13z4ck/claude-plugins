@@ -124,10 +124,23 @@ w "$TMP/codespan/a.md" $'# A\n\nWrite links as `[text](path.md)` in notes.\n'
 run links.py "$TMP/codespan"
 want "a link shown in inline code is not checked (#20)" 0 "0 broken"
 
+w "$TMP/prose/a.md" $'# A\n\n[Alice]: hello there\n[12:30]: We keep the folder small.\n'
+run links.py "$TMP/prose"
+want "a [Name]: line of prose is not taken for a reference definition" 0 "0 broken"
+
+w "$TMP/unc/a.md" $'# A\n\n[x](//host/share/a.md) [y](%5C%5Chost%5Cshare%5Cb.md)\n\n## Inputs\n- Reference: `//host/share/c.md`\n'
+run links.py "$TMP/unc"
+want "//host and \\\\host targets are never looked up (a Windows share lookup can leak credentials)" 0 "0 broken"
+
 w "$TMP/consumes/data/one.md" $'# One\n'
 w "$TMP/consumes/p.md" $'---\ntype: process\nconsumes:\n  - data/one.md\n  - data/two.md\n---\n# P\n'
 run links.py "$TMP/consumes"
 want "every item of a consumes: list is checked (#20)" 1 "p.md: data/two.md"
+
+w "$TMP/consumes0/data/one.md" $'# One\n'
+w "$TMP/consumes0/p.md" $'---\nconsumes:\n- data/one.md\n- data/two.md\nproduces:\n  - out/report.md\n---\n# P\n'
+run links.py "$TMP/consumes0"
+want "column-0 list items and produces: items are checked too" 1 "p.md: data/two.md" "p.md: out/report.md"
 
 w "$TMP/skips/ok.md" $'# Ok\n'
 for d in node_modules _archive _templates raw .hidden custom; do
@@ -208,10 +221,28 @@ qb $'we should not remove this rule\n' $'"we should ... remove this rule" (talk)
 want "a cut that drops a negation fails" 1 "a cut drops a negation"
 qb $'[00:10] hi\n' $'נתתי את זה לדני אתמול.\n' $'דני\n'
 want "a Hebrew keep-out name is caught with a prefix attached (#20)" 1 "keep-out.txt"
+qb $'[00:10] hi\n' $'قال لسمير ذلك.\n' $'سمير\n'
+want "an Arabic keep-out name is caught with a prefix attached (#20)" 1 "keep-out.txt"
+qb $'[00:10] hi\n' $'נתתי את זה לְדָנִי אתמול.\n' $'דני\n'
+want "a keep-out name is caught through vowel marks in the text (#20)" 1 "keep-out.txt"
 qb $'[00:10] hi\n' $'Alice wrote this.\n' $'Al\n'
 want "an English keep-out phrase stays whole-word" 0 "ok: every quote matches"
 run quotes.py "$TMP/no-such-folder"
 want "a missing ROOT fails, not a silent pass (#47)" 1 "directory not found"
+
+echo "method docs"
+
+if grep -q 'That first line is the verdict and nothing else' "$SKILL/references/core.md"; then
+  ok "core.md: the first line of check.md is the verdict alone (#24)"
+else
+  no "core.md: the first line of check.md is the verdict alone (#24)"
+fi
+if grep -q 'If there is neither, stop and ask the owner to make one.' "$SKILL/SKILL.md" &&
+  grep -q 'Check that the backup named at step 1 still exists.' "$SKILL/SKILL.md"; then
+  ok "SKILL.md: Restructure stops at step 1 without a backup (#31)"
+else
+  no "SKILL.md: Restructure stops at step 1 without a backup (#31)"
+fi
 
 echo "viz.py"
 
@@ -249,9 +280,22 @@ if [ "$(printf '%s\n' "$SRCS" | grep -c 'integrity="sha384-[A-Za-z0-9+/=]*" cros
 else
   no "only two CDN scripts, cytoscape 3.28.1 and marked 12.0.0, each pinned with SRI" "$SRCS"
 fi
+# The page reaches the network only for the two pinned scripts; the scripts import nothing that could.
+URLS="$(printf '%s' "${HTML%%window.BUNDLE = *}" | grep -oE 'https?://[^"'"'"' )]+' | sort -u | tr '\n' ' ')"
+if [ "$URLS" = "https://cdn.jsdelivr.net/npm/cytoscape@3.28.1/dist/cytoscape.min.js https://cdn.jsdelivr.net/npm/marked@12.0.0/marked.min.js https://relative.invalid/ " ]; then
+  ok "the page names no URL but the two pinned scripts (and the safety check's dummy base)"
+else
+  no "the page names no URL but the two pinned scripts (and the safety check's dummy base)" "$URLS"
+fi
+if grep -nE 'urllib\.request|http\.client|socket|subprocess|ftplib|smtplib|webbrowser' "$SCRIPTS"/*.py >/dev/null; then
+  no "the scripts import no network or process modules" "$(grep -nE 'urllib\.request|http\.client|socket|subprocess|ftplib|smtplib|webbrowser' "$SCRIPTS"/*.py | head -n 3)"
+else
+  ok "the scripts import no network or process modules"
+fi
 missing=""
 for t in '<script id="note-safety">' 'tag(src) {' 'html: (html) => escapeHtml(html)' 'window.NOTES_SAFE = true;' \
-  'if (window.NOTES_SAFE) {' 'bodyEl.textContent = body;' 'data.resource && safeHref(data.resource)' 'if (!safeHref(href)) {'; do
+  'if (window.NOTES_SAFE) {' 'bodyEl.textContent = body;' 'data.resource && safeHref(data.resource)' 'if (!safeHref(href)) {' \
+  'const backlinks = Object.create(null);' 'const nodeIndex = Object.create(null);' 'noopener noreferrer'; do
   case "$HTML" in *"$t"*) ;; *) missing="$missing [$t]" ;; esac
 done
 if [ -z "$missing" ]; then
@@ -274,6 +318,11 @@ assert len(b["nodes"]) == 2 and ids["team-a"] != ids["team-b"], b["nodes"]
 assert "# team-b" in b["bodies"][ids["team-b"]], b["bodies"]
 assert [(e["data"]["source"], e["data"]["target"]) for e in b["edges"]] == [(ids["team-a"], ids["team-b"])], b["edges"]'
 want "same-named workspaces drawn together keep both notes and the link between them (#42)" 0
+if grep -qF '(${nodeIndex[src]?.displayId || src})' "$TMP/merge/viz.html"; then
+  ok "backlinks show the readable id, not the merged-graph ordinal"
+else
+  no "backlinks show the readable id, not the merged-graph ordinal"
+fi
 
 echo "network checks"
 
@@ -287,8 +336,13 @@ else
     url="${pair%%|*}"
     sri="${pair#*|}"
     name="$(basename "$url")"
-    if ! curl -fsSL --max-time 20 -o "$CDN/$name" "$url" 2>/dev/null; then
-      skip "$name matches its pinned SRI hash (offline: could not fetch $url)"
+    curl -fsSL --max-time 20 -o "$CDN/$name" "$url" 2>/dev/null
+    rc=$?
+    if [ "$rc" -eq 22 ]; then
+      no "$name is still on the CDN" "HTTP error fetching $url"
+      continue
+    elif [ "$rc" -ne 0 ]; then
+      skip "$name matches its pinned SRI hash (offline: curl exit $rc for $url)"
       continue
     fi
     got="sha384-$(openssl dgst -sha384 -binary "$CDN/$name" | openssl base64 -A)"
@@ -324,10 +378,10 @@ const decode = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|colon|tab|new
   if (e[0] !== "#") return named[e.toLowerCase()];
   return String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10));
 });
-const allowed = (u) => {
-  const h = u.replace(/[\t\n\r]/g, "");
-  if (/^[\x00-\x20]*[\\/]{2}/.test(h)) return false;
-  try { return ["http:", "https:", "mailto:"].includes(new URL(h, "https://relative.invalid/").protocol); } catch (e) { return false; }
+// A blocklist oracle, unlike the page's allowlist, so a shared mistake cannot pass both.
+const unsafe = (u) => {
+  const s = decode(u).replace(/[\x00-\x20]/g, "").toLowerCase();
+  return /^(javascript|vbscript|data|file):/.test(s) || /^[\\/]{2}/.test(s);
 };
 const hostile = {
   "raw script": "<script>alert(1)</script>",
@@ -347,12 +401,30 @@ const hostile = {
   "reference link": "[x][r]\n\n[r]: javascript&colon;alert(1)",
   "image": "![i](javascript:alert(1))",
   "entity image": "![i](&#106;avascript:alert(1))",
+  "slash-backslash network path": "[x](/\\evil.example/x)",
+  "https without slashes": "[x](https:evil.example)",
+  "remote image": "![i](https://evil.example/p.png?d=secret)",
+  "network-path image": "![i](//evil.example/p.png)",
+  "quote in title": "[x](a.md 'say \"hi\" onmouseover=alert(1)')",
+};
+// Where a browser on a file:// page would really go: http(s), mailto, or a local file.
+const resolvesSafely = (u) => {
+  try {
+    const x = new URL(decode(u), "file:///C:/ws/out/viz.html");
+    return ["http:", "https:", "mailto:"].includes(x.protocol) || (x.protocol === "file:" && x.host === "");
+  } catch (e) {
+    return true;
+  }
 };
 for (const [name, md] of Object.entries(hostile)) {
   const out = marked.parse(md, { breaks: false, gfm: true });
   if (/<(script|img src=x|div)/i.test(out)) fails.push(`${name}: raw tag survived: ${out}`);
+  if (/<[a-z][^>]*\son[a-z]+\s*=/i.test(out.replace(/"[^"]*"/g, '""'))) fails.push(`${name}: event handler: ${out}`);
+  for (const m of out.matchAll(/<img[^>]*\ssrc="([^"]*)"/g)) {
+    if (/^([a-z][a-z0-9+.-]*:|[\\/]{2})/i.test(decode(m[1]).replace(/[\x00-\x20]/g, ""))) fails.push(`${name}: remote image: ${out}`);
+  }
   for (const m of out.matchAll(/\s(?:href|src)="([^"]*)"/g)) {
-    if (!allowed(decode(m[1]))) fails.push(`${name}: unsafe target ${m[1]}`);
+    if (unsafe(m[1]) || !resolvesSafely(m[1])) fails.push(`${name}: unsafe target ${m[1]}`);
   }
 }
 const kept = {
@@ -361,6 +433,9 @@ const kept = {
   "relative link": ["[x](notes/a.md#part)", 'href="notes/a.md#part"'],
   "internal link": ["[x](/team/note.md)", 'href="/team/note.md"'],
   "relative image": ["![a chart](img/chart.png)", 'src="img/chart.png" alt="a chart"'],
+  "remote image as a link": ["![a chart](https://example.com/c.png)", '<a href="https://example.com/c.png">a chart</a>'],
+  "autolink with &": ["<https://a.example/?a=1&b=2>", 'href="https://a.example/?a=1&amp;b=2"'],
+  "title with a quote": ["[x](a.md 'say \"hi\"')", 'title="say &quot;hi&quot;"'],
   "code span": ["`<b>`", "<code>&lt;b&gt;</code>"],
   "fenced code": ["```\n<b>x</b>\n```", "&lt;b&gt;x&lt;/b&gt;"],
   "emphasis": ["**bold** and *it*", "<strong>bold</strong> and <em>it</em>"],
@@ -393,7 +468,7 @@ echo "update.sh"
 runcmd bash "$PLUGIN/update.sh"
 want "update.sh with no commit prints usage and exits 2" 2 "usage:"
 
-git_quiet() { git -c init.defaultBranch=main -c user.email=t@t -c user.name=t "$@" >/dev/null 2>&1; }
+git_quiet() { git -c init.defaultBranch=main -c user.email=t@t -c user.name=t -c commit.gpgsign=false -c core.autocrlf=false "$@" >/dev/null 2>&1; }
 
 # Undo every patch, newest first, on a copy of the skill: what is left must be upstream, file for
 # file, as patches/UPSTREAM records it (so no hand edit can hide outside the patches).
@@ -401,7 +476,9 @@ RV="$TMP/reverse"
 cp -R "$SKILL" "$RV"
 git_quiet init "$RV"
 reversed=1
-for p in $(ls "$PLUGIN"/patches/[0-9][0-9][0-9][0-9]-*.patch 2>/dev/null | sort -r); do
+patches=("$PLUGIN"/patches/[0-9][0-9][0-9][0-9]-*.patch)
+for ((i = ${#patches[@]} - 1; i >= 0; i--)); do
+  p="${patches[$i]}"
   if ! git -C "$RV" apply -R "$p" 2>"$TMP/apply-err"; then
     reversed=0
     no "patches undo cleanly, newest first" "$(basename "$p"): $(cat "$TMP/apply-err")"
@@ -410,7 +487,7 @@ for p in $(ls "$PLUGIN"/patches/[0-9][0-9][0-9][0-9]-*.patch 2>/dev/null | sort 
 done
 if [ "$reversed" -eq 1 ]; then
   want_list="$(tail -n +2 "$PLUGIN/patches/UPSTREAM" 2>/dev/null | awk -F'\t' '{split($1, a, " "); print a[3] " " $2}' | sort)"
-  got_list="$(cd "$RV" && find . -type f ! -path './.git/*' | sed 's|^\./||' | sort | while IFS= read -r f; do printf '%s %s\n' "$(git hash-object "$f")" "$f"; done | sort)"
+  got_list="$(cd "$RV" && find . -type f ! -path './.git/*' ! -name .DS_Store | sed 's|^\./||' | sort | while IFS= read -r f; do printf '%s %s\n' "$(git hash-object --no-filters "$f")" "$f"; done | sort)"
   if [ -n "$want_list" ] && [ "$want_list" = "$got_list" ]; then
     ok "undoing every patch gives back upstream exactly, as patches/UPSTREAM records it"
   else
@@ -421,7 +498,7 @@ fi
 # A local stand-in for upstream at that tree, and a copy of the plugin to update.
 FU="$TMP/fake-upstream"
 mkdir -p "$FU"
-(cd "$RV" && tar cf - --exclude .git .) | (cd "$FU" && tar xf -)
+(cd "$RV" && tar cf - --exclude .git --exclude .DS_Store .) | (cd "$FU" && tar xf -)
 git_quiet -C "$FU" init
 git_quiet -C "$FU" add -A
 git_quiet -C "$FU" commit -m upstream
@@ -435,12 +512,12 @@ rm -f "$PC/skills/icm-architect/SKILL.md"
 w "$PC/skills/icm-architect/stray.txt" "left over"
 ICM_UPSTREAM="$FU" runcmd bash "$PC/update.sh" "$FSHA"
 want "update.sh rebuilds the skill from upstream plus the patches and tests it" 0 "$FSHA"
-if diff -r "$PC/skills/icm-architect" "$SKILL" >/dev/null 2>&1 &&
+if diff -r -x .DS_Store "$PC/skills/icm-architect" "$SKILL" >/dev/null 2>&1 &&
   [ "$(tail -n +2 "$PC/patches/UPSTREAM" 2>/dev/null)" = "$(tail -n +2 "$PLUGIN/patches/UPSTREAM" 2>/dev/null)" ] &&
   [ "$(head -n 1 "$PC/patches/UPSTREAM" 2>/dev/null)" = "commit $FSHA" ]; then
   ok "the rebuilt skill is byte-identical to the vendored one, and UPSTREAM names the new commit"
 else
-  no "the rebuilt skill is byte-identical to the vendored one, and UPSTREAM names the new commit" "$(diff -rq "$PC/skills/icm-architect" "$SKILL" 2>&1 | head -n 3 | tr '\n' ' ')"
+  no "the rebuilt skill is byte-identical to the vendored one, and UPSTREAM names the new commit" "$(diff -rq -x .DS_Store "$PC/skills/icm-architect" "$SKILL" 2>&1 | head -n 3 | tr '\n' ' ')"
 fi
 
 # Upstream changes a line the first patch touches: update.sh must stop and change nothing.
@@ -448,11 +525,24 @@ sed -i.bak 's/cytoscape@3\.28\.1/cytoscape@3.29.0/' "$FU/scripts/viz.py" && rm -
 git_quiet -C "$FU" commit -am "move cytoscape"
 FSHA2="$(git -C "$FU" rev-parse HEAD)"
 ICM_UPSTREAM="$FU" runcmd bash "$PC/update.sh" "$FSHA2"
-if [ "$RC" -ne 0 ] && has "0001-" && has "no longer applies" && diff -r "$PC/skills/icm-architect" "$SKILL" >/dev/null 2>&1 &&
+if [ "$RC" -ne 0 ] && has "0001-" && has "no longer applies" && diff -r -x .DS_Store "$PC/skills/icm-architect" "$SKILL" >/dev/null 2>&1 &&
   [ "$(head -n 1 "$PC/patches/UPSTREAM" 2>/dev/null)" = "commit $FSHA" ]; then
   ok "a patch that no longer applies stops update.sh loudly, naming it, with nothing changed"
 else
   no "a patch that no longer applies stops update.sh loudly, naming it, with nothing changed" "rc=$RC $(tail4)"
+fi
+
+# Upstream breaks a script but every patch still applies: the tests on the build stop update.sh.
+git_quiet -C "$FU" checkout "$FSHA"
+printf 'raise SystemExit(3)\n' >>"$FU/scripts/index.py"
+git_quiet -C "$FU" commit -am "break index.py"
+FSHA3="$(git -C "$FU" rev-parse HEAD)"
+ICM_UPSTREAM="$FU" runcmd bash "$PC/update.sh" "$FSHA3"
+if [ "$RC" -eq 1 ] && has "tests fail" && diff -r -x .DS_Store "$PC/skills/icm-architect" "$SKILL" >/dev/null 2>&1 &&
+  [ "$(head -n 1 "$PC/patches/UPSTREAM" 2>/dev/null)" = "commit $FSHA" ]; then
+  ok "a build that fails the tests stops update.sh with nothing changed"
+else
+  no "a build that fails the tests stops update.sh with nothing changed" "rc=$RC $(tail4)"
 fi
 
 # Inside a git checkout, update.sh will not overwrite uncommitted edits to the skill.
