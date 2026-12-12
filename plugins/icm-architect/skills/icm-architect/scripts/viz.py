@@ -115,8 +115,8 @@ def main():
         def fix(m):
             label, target = m.group(1), m.group(2)
             raw = target[1:-1] if target.startswith("<") else target
-            if re.match(r"^[a-z]+:", raw) or raw.startswith("#"):
-                return m.group(0)
+            if re.match(r"^[a-z]+:", raw) or raw.startswith("#") or re.match(r"^[\\/]{2}", urllib.parse.unquote(raw)):
+                return m.group(0)  # web link, anchor, or a //host share (never looked up: Windows would authenticate)
             target_path, separator, fragment = raw.partition("#")
             path = (file.parent / urllib.parse.unquote(target_path)).resolve()
             if path in ids:

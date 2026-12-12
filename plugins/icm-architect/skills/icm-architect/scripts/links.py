@@ -96,7 +96,7 @@ def lines_outside_fences(body):
 
 
 def looks_like_path(s):
-    if any(c in s for c in "{}<>*?|") or re.match(r"^[a-z]+:", s):
+    if any(c in s for c in "{}<>*?|") or re.match(r"^[a-z]+:", s) or re.match(r"^[\\/]{2}", s):  # or a network share
         return False
     return "/" in s or bool(re.search(r"\.\w{1,5}$", s))
 
@@ -126,6 +126,8 @@ def main():
         nonlocal checked
         if re.match(r"^[a-z]+:", target) or target.startswith("#") or "{" in target:
             return  # web link, anchor, or a template's {placeholder}
+        if re.match(r"^[\\/]{2}", urllib.parse.unquote(target)):
+            return  # //host or \\host is a network share: looking it up on Windows can send credentials there
         checked += 1
         path = (f.parent / urllib.parse.unquote(target.split("#")[0])).resolve()
         if not path.exists():
