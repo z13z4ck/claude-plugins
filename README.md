@@ -236,6 +236,20 @@ later, the Fable advisor hands security questions over and counts the Mythos
 review as its consultation. Limits and data handling:
 [plugins/security-advisor](plugins/security-advisor/README.md).
 
+# icm-architect — folder structure as agent architecture
+
+<p align="center">
+  <img src="assets/icm-architect.svg" alt="You ask (ICM this, map this repo, audit this folder); the icm-architect skill builds or restructures a workspace from three primitives (sequence, shelf, catalog), with a check at every step, producing plain folders and markdown: AGENTS.md, CONTEXT.md, a shared factory, numbered stages and an optional repo map, which pass when an agent with no memory can orient from the files alone" width="100%">
+</p>
+
+The [icm-architect](https://github.com/RinDig/icm-architect) skill (MIT, copyright Jake Van Clief), vendored at a pinned commit. It designs a process, idea or body of knowledge into an ICM workspace, or restructures an existing folder, repo or vault into one: numbered folders carry the order, a `CONTEXT.md` per step carries its contract, and every step ends at a check. No hooks; Claude loads it when a request matches.
+
+```
+/plugin install icm-architect@z13z4ck-plugins
+```
+
+Best fits: mapping a large repo you don't hold in your head, and repeating non-code pipelines. It is not a feature-crew default. Details and the local patch: [plugins/icm-architect](plugins/icm-architect/README.md).
+
 ## Requirements
 
 - Claude Code 2.1.321 or later for Fable 5.2 through the `fable` alias

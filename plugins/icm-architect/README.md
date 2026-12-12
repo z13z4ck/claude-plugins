@@ -1,5 +1,9 @@
 # icm-architect
 
+<p align="center">
+  <img src="../../assets/icm-architect.svg" alt="You ask (ICM this, map this repo, audit this folder); the icm-architect skill builds or restructures a workspace from three primitives (sequence, shelf, catalog), with a check at every step, producing plain folders and markdown: AGENTS.md, CONTEXT.md, a shared factory, numbered stages and an optional repo map, which pass when an agent with no memory can orient from the files alone" width="100%">
+</p>
+
 The [icm-architect](https://github.com/RinDig/icm-architect) skill by RinDig (copyright Jake Van Clief, see the licence), vendored unchanged except for one patch, so every machine that installs from this marketplace gets it. MIT licensed; the upstream licence is kept in `skills/icm-architect/LICENSE`.
 
 ```
