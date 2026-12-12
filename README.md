@@ -251,7 +251,7 @@ The [icm-architect](https://github.com/RinDig/icm-architect) skill (MIT, copyrig
 /plugin install icm-architect@z13z4ck-plugins
 ```
 
-Best fits: mapping a large repo you don't hold in your head, and repeating non-code pipelines. It is not a feature-crew default. Details and the local patch: [plugins/icm-architect](plugins/icm-architect/README.md).
+Best fits: mapping a large repo you don't hold in your head, and repeating non-code pipelines. It is not a feature-crew default. Details, the adopted upstream fixes and the local patches: [plugins/icm-architect](plugins/icm-architect/README.md).
 
 ## Requirements
 
@@ -281,12 +281,14 @@ Best fits: mapping a large repo you don't hold in your head, and repeating non-c
 ## Development
 
 Each plugin with hooks has a self-contained test suite that never touches
-real session state (icm-architect has no hooks and no suite):
+real session state, and icm-architect has one for its vendored scripts and
+`update.sh`:
 
 ```bash
 bash plugins/fable-advisor/tests/run-tests.sh
 bash plugins/feature-crew/tests/run-tests.sh
 bash plugins/pause-resume/tests/run-tests.sh
+bash plugins/icm-architect/tests/run-tests.sh
 ```
 
 `claude plugin validate .` checks the marketplace manifest, and
