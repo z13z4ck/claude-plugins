@@ -1,12 +1,12 @@
 # icm-architect
 
-The [icm-architect](https://github.com/RinDig/icm-architect) skill by RinDig, vendored unchanged except for one patch (copyright Jake Van Clief, see the licence), so every machine that installs from this marketplace gets it. MIT licensed; the upstream licence is kept in `skills/icm-architect/LICENSE`.
+The [icm-architect](https://github.com/RinDig/icm-architect) skill by RinDig (copyright Jake Van Clief, see the licence), vendored unchanged except for one patch, so every machine that installs from this marketplace gets it. MIT licensed; the upstream licence is kept in `skills/icm-architect/LICENSE`.
 
 ```
 /plugin install icm-architect@z13z4ck-plugins
 ```
 
-Then ask for it: "ICM this", "build me a workspace for X", "map this repo". No hooks; Claude loads it when a request matches the skill description ("map this repo", "audit this folder" and similar), so it can also be picked up on its own once installed.
+Then ask for it: "ICM this", "build me a workspace for X", "map this repo". No hooks; Claude loads it when a request matches the skill description ("audit this folder", "what would a change hit" and similar), so it can also be picked up on its own once installed.
 
 ## Provenance
 
