@@ -15,12 +15,12 @@ Then ask for it: "ICM this", "build me a workspace for X", "map this repo". No h
 ## Provenance
 
 - Upstream commit: `8bc2f5610d3843b3ffa31a142effe6b6337fef3c` (unchanged upstream since 2026-10-24). `patches/UPSTREAM` records it with the blob id of every vendored file.
-- `skills/icm-architect/` is that commit's `SKILL.md`, `LICENSE`, `references/`, `assets/` and `scripts/` with `patches/0001`...`0013` applied in order. Every change to the skill lives in one of those patches; the test suite checks that undoing them gives back upstream file for file.
+- `skills/icm-architect/` is that commit's `SKILL.md`, `LICENSE`, `references/`, `assets/` and `scripts/` with `patches/0001`...`0015` applied in order. Every change to the skill lives in one of those patches; the test suite checks that undoing them gives back upstream file for file.
 - Nothing has been sent upstream: the open pull requests below were read there and applied here.
 
 ### Adopted upstream pull requests
 
-Each one was read in full before anything was applied; the parts taken make no network calls, run no other programs and write nothing outside the workspace. Each has a check in `tests/run-tests.sh`.
+Each one was read in full before anything was applied; the parts taken make no network calls, run no other programs and write nothing outside the workspace. Each has a check in `tests/run-tests.sh`, except #47's other-drive fallback, which needs Windows; #41's check only shows that skipped folders stay skipped (its gain is speed).
 
 | PR | Title | Author | What we took | Patch |
 |---|---|---|---|---|
@@ -52,7 +52,9 @@ Each one was read in full before anything was applied; the parts taken make no n
 ### Local fixes
 
 - `0001-local-sri-cdn-scripts.patch`: SRI hashes (`integrity`, `crossorigin`) on the two jsDelivr scripts the generated `viz.html` loads (cytoscape 3.28.1, marked 12.0.0), so a changed CDN file cannot run beside the map data.
-- `0013-local-viz-safe-notes.patch`: `viz.html` treats every note as untrusted, since notes can hold text from transcripts or web research. Raw HTML in a note shows as text (inline tags are lexed as text, so marked 12 never enters its raw state, where text goes out unescaped); links and images keep only `http(s)`, `mailto` and relative targets, checked on the exact string the browser will read; the Resource link gets the same check (a file named `javascript:alert(1).md` next to `viz.html` used to run on click); and if the safety block did not run (marked failed to load), bodies show as plain text. The generator makes no network calls; viewing the page fetches the two pinned scripts.
+- `0013-local-viz-safe-notes.patch`: `viz.html` treats every note as untrusted, since notes can hold text from transcripts or web research. Raw HTML in a note shows as text (inline tags are lexed as text, so marked 12 never enters its raw state, where text goes out unescaped); links keep only `http(s)`, `mailto` and relative targets, checked on the exact string the browser will read; only relative images load, and a remote one becomes a link, so opening a note sends nothing to a host the note names; the Resource link gets the same check (a file named `javascript:alert(1).md` next to `viz.html` used to run on click); if the safety block did not run (marked failed to load), bodies show as plain text; note ids cannot collide with `Object.prototype` names; external links open with `noopener noreferrer`.
+- `0014-local-fixes-to-adopted-code.patch`: gaps in code taken from the PRs. `links.py` reads `[ref]: path` with at most a title as a reference definition, so a line like `[Name]: some words` stays prose; the frontmatter reader takes `-` list items at column 0; backlinks in `viz.html` show the readable id; `quotes.py` strips marks once per file.
+- `0015-local-skip-network-paths.patch`: `links.py` and `viz.py` never look up a `//host` or `\\host` target (percent-encoded too), since on Windows the lookup contacts that host and can send the user's credentials. Such links are left unchecked, like web links. With this, generating `viz.html` makes no network calls; viewing it fetches only the two pinned scripts.
 
 `viz.html` holds every note body, `access_tier` or not: share it only where the notes themselves may go.
 
@@ -62,7 +64,7 @@ Each one was read in full before anything was applied; the parts taken make no n
 bash plugins/icm-architect/tests/run-tests.sh
 ```
 
-Builds small workspaces in a temp dir and checks `links.py`, `index.py`, `quotes.py` and `viz.py`, one check per adopted fix, plus the escaping and link rules in the generated `viz.html`, and `update.sh` against a local stand-in for upstream. Needs bash, git and Python 3.9 or later. With curl and openssl it also checks that the CDN files still match the pinned SRI hashes, and with node it renders hostile notes through the hash-checked marked; offline, or without those tools, those checks print SKIP.
+Builds small workspaces in a temp dir and checks `links.py`, `index.py`, `quotes.py` and `viz.py`, one check per adopted fix, plus the escaping and link rules in the generated `viz.html`, and `update.sh` against a local stand-in for upstream (a clean rebuild, a patch that no longer applies, a build that fails the tests, uncommitted edits). Needs bash, git and Python 3.9 or later. With curl and openssl it also checks that the CDN files still match the pinned SRI hashes, and with node it renders hostile notes through the hash-checked marked; offline, or without those tools, those checks print SKIP.
 
 ## Update
 
@@ -70,4 +72,4 @@ Builds small workspaces in a temp dir and checks `links.py`, `index.py`, `quotes
 bash plugins/icm-architect/update.sh <40-character upstream commit>
 ```
 
-Clones upstream, checks out the commit, applies `patches/NNNN-*.patch` in order, runs the test suite on the result, and only then replaces `skills/icm-architect/` and rewrites `patches/UPSTREAM`. A patch that no longer applies stops it, naming the patch, with nothing changed; so does a failing test, or uncommitted edits in `skills/icm-architect/`. To refresh a patch, apply the ones before it to a clone of the new upstream, redo its change, and write `git diff > patches/NNNN-....patch` (keep its header lines). Then set the commit above and bump `version` in `.claude-plugin/plugin.json`. If upstream moves cytoscape or marked to a new version, recompute the SRI hashes in 0001; 0013 is written for marked 12's renderer API and needs a look on a new major.
+Clones upstream, checks out the commit, applies `patches/NNNN-*.patch` in order, runs the test suite on the result, and only then replaces `skills/icm-architect/` and rewrites `patches/UPSTREAM`. A patch that no longer applies stops it, naming the patch, with nothing changed; so does a failing test, or uncommitted edits in `skills/icm-architect/`. To refresh a patch, apply the ones before it to a clone of the new upstream and `git add -A`, redo its change, and write `git diff > patches/NNNN-....patch` (keep its header lines). Then set the commit above and bump `version` in `.claude-plugin/plugin.json`. If upstream moves cytoscape or marked to a new version, recompute the SRI hashes in 0001; 0013 is written for marked 12's renderer API and needs a look on a new major.
