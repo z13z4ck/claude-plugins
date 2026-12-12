@@ -170,6 +170,12 @@ function escapeHtml(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
+function unescapeHtml(s) {  // marked has already escaped autolink and reference hrefs; undo that once
+  return String(s).replace(/&(amp|lt|gt|quot|#39);/g, (m, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e]);
+}
+function isRelative(href) {  // lexical, so https:host (relative to an https base, absolute on this page) is not relative
+  return !/^[\x00-\x20]*([a-z][a-z0-9+.-]*:|[\\/]{2})/i.test(String(href).replace(/[\t\n\r]/g, ""));
+}
 function safeHref(href) {
   const h = String(href).replace(/[\t\n\r]/g, "");  // the URL parser drops these anywhere
   if (/^[\x00-\x20]*[\\/]{2}/.test(h)) return false;  // //host or \\host is a network path, not a relative link
@@ -190,10 +196,16 @@ marked.use({
   renderer: {
     html: (html) => escapeHtml(html),
     // Build the tags here: marked's own leave entities in href, which the browser then decodes.
-    link: (href, title, text) => safeHref(href)
-      ? `<a href="${escapeHtml(href)}"${title ? ` title="${title}"` : ""}>${text}</a>` : text,
-    image: (href, title, text) => safeHref(href)
-      ? `<img src="${escapeHtml(href)}" alt="${text}"${title ? ` title="${title}"` : ""}>` : text,
+    link(href, title, text) {
+      href = unescapeHtml(href);
+      return safeHref(href) ? `<a href="${escapeHtml(href)}"${title ? ` title="${title}"` : ""}>${text}</a>` : text;
+    },
+    // Only a relative image loads; a remote one would be fetched the moment the note opens.
+    image(href, title, text) {
+      href = unescapeHtml(href);
+      if (isRelative(href)) return `<img src="${escapeHtml(href)}" alt="${text}"${title ? ` title="${title}"` : ""}>`;
+      return safeHref(href) ? `<a href="${escapeHtml(href)}">${text || escapeHtml(href)}</a>` : text;
+    },
   },
 });
 window.NOTES_SAFE = true;
@@ -408,14 +420,14 @@ window.BUNDLE = __DATA__;
   }
 
   // Build reverse-link index for backlinks
-  const backlinks = {};
+  const backlinks = Object.create(null);
   for (const edge of bundle.edges) {
     const { source, target } = edge.data;
     (backlinks[target] ||= []).push(source);
   }
 
   // Look up node label/type by id
-  const nodeIndex = {};
+  const nodeIndex = Object.create(null);
   for (const n of bundle.nodes) nodeIndex[n.data.id] = n.data;
 
   const cy = cytoscape({
@@ -555,7 +567,7 @@ window.BUNDLE = __DATA__;
       a.href = data.resource;
       a.textContent = data.resource;
       a.target = "_blank";
-      a.rel = "noopener";
+      a.rel = "noopener noreferrer";
       a.className = "external";
       resourceEl.appendChild(a);
     } else {
@@ -632,7 +644,7 @@ window.BUNDLE = __DATA__;
       }
       a.className = "external";
       a.setAttribute("target", "_blank");
-      a.setAttribute("rel", "noopener");
+      a.setAttribute("rel", "noopener noreferrer");
     });
   }
 
