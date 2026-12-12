@@ -1,0 +1,54 @@
+From upstream PR #47 by ccbonillo (https://github.com/RinDig/icm-architect/pull/47), in part: quotes.py exits when ROOT is not a folder; viz.py
+falls back to a file:// URI when -o is on another Windows drive. Not taken: the offline viewer, .gitignore filtering,
+Spanish negations, templates/ skipping, the SKILL.md step 6 change.
+
+diff --git a/scripts/quotes.py b/scripts/quotes.py
+index 6213ef7..a6576e9 100644
+--- a/scripts/quotes.py
++++ b/scripts/quotes.py
+@@ -208,6 +208,8 @@ def check_words_sections(rel, body, sources):
+ def main():
+     args = [a for a in sys.argv[1:] if a != "--show-cuts"]
+     root = Path(args[0]).resolve() if args else Path(__file__).resolve().parent.parent
++    if not root.is_dir():
++        sys.exit(f"error: directory not found: {root}")
+     sources = load_sources(root)
+     keep_out = keep_out_patterns(root)
+ 
+diff --git a/scripts/viz.py b/scripts/viz.py
+index 1eec95a..3a7cec2 100644
+--- a/scripts/viz.py
++++ b/scripts/viz.py
+@@ -66,6 +66,14 @@ def heading_of(path):
+     return ""
+ 
+ 
++def rel_href(target, base, quote=False):
++    try:
++        rel = Path(os.path.relpath(target, base)).as_posix()
++        return urllib.parse.quote(rel) if quote else rel
++    except ValueError:  # another drive on Windows
++        return target.resolve().as_uri()
++
++
+ def main():
+     parser = argparse.ArgumentParser()
+     parser.add_argument("graphs", metavar="GRAPH", nargs="+", type=Path)
+@@ -88,7 +96,7 @@ def main():
+             tags = [t.strip() for t in (n.get("tags") or "").strip("[]").split(",") if t.strip()]
+             nodes.append({"data": {"id": nid, "label": n["title"], "type": n["type"] or "untyped",
+                                    "description": n["description"], "tags": tags, "size": 30,
+-                                   "resource": Path(os.path.relpath(root / n["node"], out.parent)).as_posix()}})
++                                   "resource": rel_href(root / n["node"], out.parent)}})
+ 
+     edges = set()
+     for root, _, items in graphs:
+@@ -107,7 +115,7 @@ def main():
+             if path in ids:
+                 return f"[{label}](/{ids[path]}.md)"
+             if path.exists():
+-                return f"[{label}]({urllib.parse.quote(Path(os.path.relpath(path, out.parent)).as_posix())})"
++                return f"[{label}]({rel_href(path, out.parent, quote=True)})"
+             return m.group(0)
+         return LINK.sub(fix, body_of(file))
+ 

@@ -1,0 +1,30 @@
+From upstream PR #41 by 18515350435 (https://github.com/RinDig/icm-architect/pull/41): links.py prunes dot, built-in and --skip folders while it walks
+instead of listing them first.
+
+diff --git a/scripts/links.py b/scripts/links.py
+index c78c94a..59a9e43 100644
+--- a/scripts/links.py
++++ b/scripts/links.py
+@@ -21,6 +21,7 @@ to FILE), then each file (path, type, title, description, tags) and each link be
+ viz.py draws it.
+ """
+ import argparse
++import fnmatch
+ import json
+ import os
+ import re
+@@ -112,8 +113,12 @@ def main():
+     skip = SKIP.union(args.skip)
+     graph_out = args.graph.resolve() if args.graph else None
+ 
+-    files = sorted(f for f in root.rglob("*.md")
+-                   if not any(p.startswith(".") or p in skip for p in f.relative_to(root).parts[:-1]))
++    files = []
++    for folder, dirs, names in os.walk(root):
++        # Prune ignored subtrees before os.walk lists their contents.
++        dirs[:] = [name for name in dirs if not name.startswith(".") and name not in skip]
++        files.extend(Path(folder) / name for name in fnmatch.filter(names, "*.md"))
++    files.sort()
+     broken, nodes, edges, checked = [], [], [], 0
+ 
+     def link(f, rel, target):
