@@ -32,7 +32,7 @@ fi
 
 TMP="$(mktemp -d)"
 # Never leave a second copy of the skill beside it, nor no skill if the swap was cut short.
-trap 'rm -rf "$TMP" "$SKILL.new"; if [ ! -d "$SKILL" ] && [ -d "$SKILL.old" ]; then mv "$SKILL.old" "$SKILL"; fi' EXIT
+trap 'rm -rf "$TMP" "$SKILL.new"; if [ -d "$SKILL" ]; then rm -rf "$SKILL.old"; elif [ -d "$SKILL.old" ]; then mv "$SKILL.old" "$SKILL"; fi' EXIT
 git clone -q --no-checkout --config core.autocrlf=false "$UPSTREAM" "$TMP/src" || die "cannot clone $UPSTREAM"
 git -C "$TMP/src" -c advice.detachedHead=false checkout -q "$SHA" 2>/dev/null || die "upstream has no commit $SHA"
 for p in "${PATHS[@]}"; do

@@ -1,7 +1,8 @@
 Local fix: viz.html treats notes as untrusted. Raw HTML shows as text (inline tags never reach marked's raw state);
 links keep only http(s), mailto and relative targets, checked on the string the browser reads; only relative images
 load (a remote one becomes a link); the Resource link is checked too; bodies show as plain text if the safety block
-did not run; note ids cannot hit Object.prototype; external links get noopener noreferrer.
+did not run; lookups by note id cannot reach Object.prototype (a note named __proto__ shows an empty body);
+external links get noopener noreferrer.
 
 diff --git a/scripts/viz.py b/scripts/viz.py
 index 090b6db..9f88ec3 100644

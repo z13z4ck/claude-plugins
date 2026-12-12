@@ -287,9 +287,10 @@ if [ "$URLS" = "https://cdn.jsdelivr.net/npm/cytoscape@3.28.1/dist/cytoscape.min
 else
   no "the page names no URL but the two pinned scripts (and the safety check's dummy base)" "$URLS"
 fi
-IMPORTS="$(sed -nE 's/^[[:space:]]*(import|from)[[:space:]]+([A-Za-z0-9_.]+).*/\2/p' "$SCRIPTS"/*.py | sort -u | tr '\n' ' ')"
-if [ "$IMPORTS" = "argparse bisect fnmatch json os pathlib re sys unicodedata urllib.parse " ] &&
-  ! grep -nE '__import__|importlib|ctypes|os\.(system|popen|exec|spawn|startfile)' "$SCRIPTS"/*.py >/dev/null; then
+# Whole import lines, so "import os, socket" or "from os import system" cannot slip through.
+IMPORTS="$(grep -hE '^[[:space:]]*(import|from)[[:space:]]' "$SCRIPTS"/*.py | sed 's/[[:space:]]*$//' | sort -u | tr '\n' '|')"
+if [ "$IMPORTS" = "from pathlib import Path|import argparse|import bisect|import fnmatch|import json|import os|import re|import sys|import unicodedata|import urllib.parse|" ] &&
+  ! grep -nE '__import__|importlib|ctypes|os\.(system|popen|exec|spawn|posix_spawn|fork|startfile)' "$SCRIPTS"/*.py >/dev/null; then
   ok "the scripts import only the standard modules they need, and start no programs"
 else
   no "the scripts import only the standard modules they need, and start no programs" "$IMPORTS"
@@ -297,7 +298,8 @@ fi
 missing=""
 for t in '<script id="note-safety">' 'tag(src) {' 'html: (html) => escapeHtml(html)' 'window.NOTES_SAFE = true;' \
   'if (window.NOTES_SAFE) {' 'bodyEl.textContent = body;' 'data.resource && safeHref(data.resource)' 'if (!safeHref(href)) {' \
-  'const backlinks = Object.create(null);' 'const nodeIndex = Object.create(null);' 'noopener noreferrer'; do
+  'const backlinks = Object.create(null);' 'const nodeIndex = Object.create(null);' 'noopener noreferrer' \
+  'typeof bundle.bodies[conceptId] === "string"'; do
   case "$HTML" in *"$t"*) ;; *) missing="$missing [$t]" ;; esac
 done
 if [ -z "$missing" ]; then
