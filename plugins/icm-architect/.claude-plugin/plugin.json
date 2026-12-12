@@ -1,0 +1,17 @@
+{
+  "name": "icm-architect",
+  "description": "Vendored icm-architect skill (RinDig/icm-architect, MIT): designs a process, idea or body of knowledge into an ICM (Interpretable Context Methodology) workspace, where folder structure is the agent architecture, or restructures an existing folder, repo or vault into one. Opt-in only: it runs when you ask for it and adds no hooks.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Aziz"
+  },
+  "keywords": [
+    "icm",
+    "workspace",
+    "context",
+    "agents-md",
+    "skill",
+    "structure"
+  ],
+  "license": "MIT"
+}
