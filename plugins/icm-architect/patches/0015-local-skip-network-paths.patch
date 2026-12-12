@@ -2,7 +2,7 @@ Local fix: links.py and viz.py never look up a //host or \\host target (also per
 lookup would contact that host and could send the user's credentials. Such links are left unchecked, like web links.
 
 diff --git a/scripts/links.py b/scripts/links.py
-index 4c01584..e513b92 100644
+index f129f26..cec6b9d 100644
 --- a/scripts/links.py
 +++ b/scripts/links.py
 @@ -96,7 +96,7 @@ def lines_outside_fences(body):

@@ -157,7 +157,7 @@ def main():
             prose = CODE_SPAN.sub("", line)  # a link shown in `code` is an example, not a link
             targets = [m.group(1) for m in LINK.finditer(prose)]
             ref = REF_DEF.match(prose)
-            if ref:
+            if ref and looks_like_path(ref.group(2).strip("<>")):  # "[Sam]: Yes." is prose, not a definition
                 targets.append(ref.group(2))
             for target in targets:
                 link(f, rel, target[1:-1] if target.startswith("<") else target)

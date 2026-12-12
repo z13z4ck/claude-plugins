@@ -124,7 +124,7 @@ w "$TMP/codespan/a.md" $'# A\n\nWrite links as `[text](path.md)` in notes.\n'
 run links.py "$TMP/codespan"
 want "a link shown in inline code is not checked (#20)" 0 "0 broken"
 
-w "$TMP/prose/a.md" $'# A\n\n[Alice]: hello there\n[12:30]: We keep the folder small.\n'
+w "$TMP/prose/a.md" $'# A\n\n[Alice]: hello there\n[12:30]: We keep the folder small.\n[Sam]: Yes.\n[Jo]: (laughs)\n'
 run links.py "$TMP/prose"
 want "a [Name]: line of prose is not taken for a reference definition" 0 "0 broken"
 
@@ -281,16 +281,18 @@ else
   no "only two CDN scripts, cytoscape 3.28.1 and marked 12.0.0, each pinned with SRI" "$SRCS"
 fi
 # The page reaches the network only for the two pinned scripts; the scripts import nothing that could.
-URLS="$(printf '%s' "${HTML%%window.BUNDLE = *}" | grep -oE 'https?://[^"'"'"' )]+' | sort -u | tr '\n' ' ')"
+URLS="$(printf '%s\n' "$HTML" | grep -v '^window\.BUNDLE' | grep -oE 'https?://[^"'"'"' )]+' | sort -u | tr '\n' ' ')"
 if [ "$URLS" = "https://cdn.jsdelivr.net/npm/cytoscape@3.28.1/dist/cytoscape.min.js https://cdn.jsdelivr.net/npm/marked@12.0.0/marked.min.js https://relative.invalid/ " ]; then
   ok "the page names no URL but the two pinned scripts (and the safety check's dummy base)"
 else
   no "the page names no URL but the two pinned scripts (and the safety check's dummy base)" "$URLS"
 fi
-if grep -nE 'urllib\.request|http\.client|socket|subprocess|ftplib|smtplib|webbrowser' "$SCRIPTS"/*.py >/dev/null; then
-  no "the scripts import no network or process modules" "$(grep -nE 'urllib\.request|http\.client|socket|subprocess|ftplib|smtplib|webbrowser' "$SCRIPTS"/*.py | head -n 3)"
+IMPORTS="$(sed -nE 's/^[[:space:]]*(import|from)[[:space:]]+([A-Za-z0-9_.]+).*/\2/p' "$SCRIPTS"/*.py | sort -u | tr '\n' ' ')"
+if [ "$IMPORTS" = "argparse bisect fnmatch json os pathlib re sys unicodedata urllib.parse " ] &&
+  ! grep -nE '__import__|importlib|ctypes|os\.(system|popen|exec|spawn|startfile)' "$SCRIPTS"/*.py >/dev/null; then
+  ok "the scripts import only the standard modules they need, and start no programs"
 else
-  ok "the scripts import no network or process modules"
+  no "the scripts import only the standard modules they need, and start no programs" "$IMPORTS"
 fi
 missing=""
 for t in '<script id="note-safety">' 'tag(src) {' 'html: (html) => escapeHtml(html)' 'window.NOTES_SAFE = true;' \

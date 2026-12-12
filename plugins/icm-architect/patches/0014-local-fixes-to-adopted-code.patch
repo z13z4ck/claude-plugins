@@ -1,5 +1,5 @@
-Local fixes to code taken from upstream PRs: links.py takes "[ref]: path" with at most a title as a reference
-definition, so "[Name]: some words" is prose (#20); field() reads - list items at column 0 (#20); viz.py backlinks show
+Local fixes to code taken from upstream PRs: links.py takes "[ref]: path" with at most a title, and a target that
+looks like a path, as a reference definition, so "[Sam]: Yes." is prose (#20); field() reads - list items at column 0 (#20); viz.py backlinks show
 the readable id, not the merged-graph ordinal (#42); quotes.py strips marks once per file (#20).
 
 diff --git a/scripts/index.py b/scripts/index.py
@@ -18,7 +18,7 @@ index e8b9e6c..89c5dd5 100644
      if v in ("", ">", "|", ">-", "|-", ">+", "|+"):
          items = [x[2:].strip() if x.startswith("- ") else x for x in below if x]
 diff --git a/scripts/links.py b/scripts/links.py
-index 59a9e43..4c01584 100644
+index 59a9e43..f129f26 100644
 --- a/scripts/links.py
 +++ b/scripts/links.py
 @@ -36,7 +36,8 @@ except Exception:
@@ -42,6 +42,15 @@ index 59a9e43..4c01584 100644
          below.append(line.strip())
      if v in ("", ">", "|", ">-", "|-", ">+", "|+"):
          items = [x[2:].strip() if x.startswith("- ") else x for x in below if x]
+@@ -154,7 +155,7 @@ def main():
+             prose = CODE_SPAN.sub("", line)  # a link shown in `code` is an example, not a link
+             targets = [m.group(1) for m in LINK.finditer(prose)]
+             ref = REF_DEF.match(prose)
+-            if ref:
++            if ref and looks_like_path(ref.group(2).strip("<>")):  # "[Sam]: Yes." is prose, not a definition
+                 targets.append(ref.group(2))
+             for target in targets:
+                 link(f, rel, target[1:-1] if target.startswith("<") else target)
 diff --git a/scripts/quotes.py b/scripts/quotes.py
 index a6576e9..c91bbba 100644
 --- a/scripts/quotes.py
