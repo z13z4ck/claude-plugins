@@ -81,7 +81,7 @@
     {
       "name": "icm-architect",
       "source": "./plugins/icm-architect",
-      "description": "Vendored icm-architect skill (RinDig/icm-architect, MIT): designs a process, idea or body of knowledge into an ICM (Interpretable Context Methodology) workspace, where folder structure is the agent architecture, or restructures an existing folder, repo or vault into one. Opt-in only: it runs when you ask for it and adds no hooks.",
+      "description": "Vendored icm-architect skill (RinDig/icm-architect, MIT): designs a process, idea or body of knowledge into an ICM (Interpretable Context Methodology) workspace, where folder structure is the agent architecture, or restructures an existing folder, repo or vault into one. No hooks; Claude loads it when a request matches the skill description.",
       "category": "productivity",
       "keywords": [
         "icm",
