@@ -2179,7 +2179,7 @@ MODEL: I am Fable 5.2, model ID unknown but a very long prose answer follows her
 {
   printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Reading files first"}]}}\n'
   printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":%s}]}}\n' "$(json_str "grep hit: VERDICT: Stop")"
-  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$(json_str "VERDICT: Revise step 2
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$(json_str "VERDICT: Change: step 2
 MODEL: Fable 5.2")"
 } >"$WORK/vd-adv.jsonl"
 vd_stop vT - "$WORK/vd-adv.jsonl"
