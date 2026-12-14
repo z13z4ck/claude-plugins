@@ -2126,7 +2126,7 @@ contains "$c" "$ASYNC_TEXT" && ! contains "$c" "Poll" && ! contains "$c" "never 
 section "consult-done carries verdict= and model= (1.16.0)"
 new_transcript vd1
 vd_stop() { # <agentId> <last_assistant_message text | -> [transcript]
-  local extra="\"agent_id\":\"$1\",\"agent_type\":\"fable-advisor:advisor\",\"stop_hook_active\":false"
+  local extra="\"agent_id\":\"$1\",\"agent_type\":\"${VD_TYPE:-fable-advisor:advisor}\",\"stop_hook_active\":false"
   [ "$2" != "-" ] && extra="$extra,\"last_assistant_message\":$(json_str "$2")"
   [ -n "${3:-}" ] && extra="$extra,\"agent_transcript_path\":\"$3\""
   run_hook subagent-stop "$extra"
@@ -2139,26 +2139,24 @@ vd_stop vP "VERDICT: Proceed, the plan is sound.
 MODEL: Fable 5.2 (claude-fable-5-2)"
 vd_check vP "type=fable-advisor:advisor verdict=proceed model=claude-fable-5-2" "VD proceed, claude id preferred, type logged"
 ! vd_line vP | grep -q "plan is sound" && ok "VD the verdict sentence never reaches the log" || no "free text logged"
-vd_case() { # <id> <expected verdict> <verdict line text>
-  vd_stop "$1" "VERDICT: $3
+vd_case() { # <id> <expected verdict> <verdict line text> [agent type]
+  VD_TYPE="${4:-fable-advisor:advisor}" vd_stop "$1" "VERDICT: $3
 MODEL: Fable 5.2"
-  vd_check "$1" "type=fable-advisor:advisor verdict=$2 model=fable-5.2" "VD '$3' -> $2"
+  vd_check "$1" "type=${4:-fable-advisor:advisor} verdict=$2 model=fable-5.2" "VD '$3' -> $2"
 }
-vd_case vC1 change "Change the plan: step 0 goes first but ..."
-vd_case vC2 change "Changes needed - step 0 first"
-vd_case vC3 change "Needs changes"
-vd_case vC4 change "Not merge-ready"
-vd_case vC5 change "Proceed, with one fix"
-vd_case vC6 change "Proceed with changes"
-vd_case vC7 change "Proceed after fixing X"
-vd_case vS1 stop "stop, wrong direction"
-vd_case vS2 stop "Do not proceed"
-vd_case vS3 stop "Don't merge"
-vd_case vS4 stop "Unsafe as it stands"
-vd_case vO1 other "Looks fine to me"
-vd_case vP1 proceed "no blocking weakness found"
-vd_case vP2 proceed "No changes needed"
-vd_case vP3 proceed "Merge-ready"
+vd_case vP1 proceed "Proceed — all four requested fixes are in at c310d84 and correct; two low-severity residuals remain"
+vd_case vP2 proceed "Proceed. The fix diff is sound and every new test has a red run behind it"
+vd_case vP3 proceed "Proceed; the fix is already in"
+vd_case vP4 proceed "Proceed — nothing to change"
+vd_case vC1 change "Change: drop X before merging"
+vd_case vC2 change "Changes needed — one more narrow round"
+vd_case vS1 stop "Stop: wrong direction"
+vd_case vR1 proceed "No blocking weakness found in the diff" security-advisor:reviewer
+vd_case vR2 change "Fix before shipping: the token check" security-advisor:reviewer
+vd_case vR3 stop "Unsafe as it stands" security-advisor:reviewer
+vd_case vR4 other "Cannot judge without the config" security-advisor:reviewer
+vd_case vO1 other "Merge-ready"
+vd_case vO2 other "Looks fine to me"
 vd_stop vN "Some findings with no labelled lines"
 vd_check vN "type=fable-advisor:advisor verdict=none model=none" "VD no VERDICT/MODEL lines give none"
 vd_label() { # <id> <label text for verdict> <label text for model>

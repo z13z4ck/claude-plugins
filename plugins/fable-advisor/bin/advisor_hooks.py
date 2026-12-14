@@ -2024,10 +2024,11 @@ _RE_DONE = re.compile(r"^\s*`*\s*DONE\b", re.M)
 
 _RE_VERDICT = re.compile(r"^[ \t>*#-]*VERDICT\**\s*:[ \t*]*(.*)$", re.M | re.I)
 _RE_MODEL = re.compile(r"^[ \t>*#-]*MODEL\**\s*:[ \t*]*(.*)$", re.M | re.I)
-_RE_VSTOP = re.compile(r"(stop|abandon|reject|unsafe|do not|don't)")
-_RE_VNEG = re.compile(r"\b(no|without)\s+(further\s+|more\s+)?(chang|fix|revis|modif|adjust|rework)\w*")
-_RE_VCHANGE = re.compile(r"chang|fix|revis|modif|adjust|rework|not (merge-)?ready")
-_RE_VOK = re.compile(r"(proceed|approve|merge-ready|go\b|yes|no (blocking|chang|fix|revis|issue))")
+# The advisor prompt makes the VERDICT sentence start with Proceed, Change or Stop; the
+# security reviewer's prescribed phrases (security-advisor agents/reviewer.md) are prefixes.
+_VERDICT_WORDS = {"proceed": "proceed", "change": "change", "changes": "change", "stop": "stop"}
+_VERDICT_PHRASES = (("no blocking weakness", "proceed"), ("fix before shipping", "change"),
+                    ("unsafe as it stands", "stop"), ("cannot judge", "other"))
 
 
 def _ascii_token(text, cap=40):
@@ -2035,12 +2036,12 @@ def _ascii_token(text, cap=40):
 
 
 def _classify_verdict(line):
-    low = line.strip().lower()
-    if _RE_VSTOP.match(low):
-        return "stop"
-    if _RE_VCHANGE.search(_RE_VNEG.sub("", low)):
-        return "change"
-    return "proceed" if _RE_VOK.match(low) else "other"
+    low = re.sub(r"^[^a-z0-9]+", "", line.lower())
+    for phrase, verdict in _VERDICT_PHRASES:
+        if low.startswith(phrase):
+            return verdict
+    m = re.match(r"[a-z]+", low)
+    return _VERDICT_WORDS.get(m.group(0), "other") if m else "other"
 
 
 def advisor_outcome(inp):
