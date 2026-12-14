@@ -1,0 +1,268 @@
+diff --git a/plugins/fable-advisor/.claude-plugin/plugin.json b/plugins/fable-advisor/.claude-plugin/plugin.json
+index a0da6cc..cb1c0f6 100644
+--- a/plugins/fable-advisor/.claude-plugin/plugin.json
++++ b/plugins/fable-advisor/.claude-plugin/plugin.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "fable-advisor",
+   "description": "A read-only Fable advisor subagent your session consults for architectural decisions, plan reviews, stalled debugging and change-set verification — dispatched through the fable alias, so it tracks the newest Fable release (Fable 5.2 today), with automatic Opus fallback when Fable is unavailable. Ships enforcement hooks: the advisor policy is injected every session (and after every compaction), ExitPlanMode is gated on a consultation, and a turn that edits 4+ files unadvised is held for a verification review (an edit-count nudge stands in where that hold is off). Replaces reliance on the built-in advisor tool.",
+-  "version": "1.17.0",
++  "version": "1.18.0",
+   "author": {
+     "name": "Aziz"
+   },
+diff --git a/plugins/fable-advisor/README.md b/plugins/fable-advisor/README.md
+index ba47625..f932e14 100644
+--- a/plugins/fable-advisor/README.md
++++ b/plugins/fable-advisor/README.md
+@@ -95,10 +95,10 @@ harness applies:
+ |---|---|---|
+ | Policy injection | `SessionStart` (startup, resume, clear, **compact**) | Puts the advisor policy — when to consult, how to dispatch, how to handle a degraded verdict — into context. Re-injected after every compaction, with a tally of consultations so far and files edited since the last one. On `startup` only, also writes the [user CLAUDE.md block](#the-four-layers-in-increasing-reliability) once per device. |
+ | Prompt nudge | `UserPromptSubmit` | Recognises decision prompts ("should we", "which is better", "trade-offs"), planning prompts ("refactor", "migrate", "design"), stalled fixes ("still failing", "same error" — escalates on the second in a row) and review requests, and states that the policy applies to this turn. Also surfaces any unreviewed edits over the threshold. Silent on trivial prompts, slash commands, and harness messages such as a background agent's `<task-notification>` (which mentions "review" often enough to be mistaken for a request). Since 1.11.1 that includes notices wrapped in a leading `<system-reminder>` (`[SYSTEM NOTIFICATION …`, side-session reports) and messages from other sessions (`Another Claude session sent a message …`, which also carries subagent hand-backs, and `<cross-session-message>`); "stuck" counts as a stalled fix only as "still stuck" or "stuck on the bug/error/…", and "audit" only as "audit this/the/my/our/it/that" ("audit this module", not "add audit logging"). Since 1.10.1 "end to end" no longer counts as planning, and "schema" and "extract" count only with change or refactor phrasing ("change the users schema", "extract the retry logic into its own module"), so "Verify X end to end" or "extract the zip" gets no nudge. |
+-| Plan gate | `PreToolUse` on `ExitPlanMode` | **Denies** exiting plan mode until the advisor was dispatched during this planning episode (an `EnterPlanMode` call or a switch into plan mode starts one; a successful `ExitPlanMode` or a switch out of plan mode ends it — a denied attempt does not). Health checks don't count. Headless (`-p`) sessions have no `ExitPlanMode` tool, so this gate only ever fires interactively. Since 1.14.0 a dispatch that returned `async_launched` counts only once its verdict is back (see [Async consultations](#async-consultations)); until then the denial says to end the turn with `WAITING-ADVISOR <agentId>` and wait for the task-notification, and a cancelled or expired consultation does not count at all. After two denials with no verdict pending it stops denying and only adds context, so a session where the Agent tool is unavailable cannot wedge; the normal plan-approval prompt still runs, so the user keeps their veto. |
++| Plan gate | `PreToolUse` on `ExitPlanMode` | **Denies** exiting plan mode until the advisor was dispatched during this planning episode (an `EnterPlanMode` call or a switch into plan mode starts one; a successful `ExitPlanMode` or a switch out of plan mode ends it — a denied attempt does not). Health checks don't count. Since 1.18.0 it is skipped on a Fable or Mythos session (same-tier review) unless `FABLE_ADVISOR_PLAN_GATE` is set explicitly. Headless (`-p`) sessions have no `ExitPlanMode` tool, so this gate only ever fires interactively. Since 1.14.0 a dispatch that returned `async_launched` counts only once its verdict is back (see [Async consultations](#async-consultations)); until then the denial says to end the turn with `WAITING-ADVISOR <agentId>` and wait for the task-notification, and a cancelled or expired consultation does not count at all. After two denials with no verdict pending it stops denying and only adds context, so a session where the Agent tool is unavailable cannot wedge; the normal plan-approval prompt still runs, so the user keeps their veto. |
+ | Background gate | `PreToolUse` on `Agent`, `Task` | For enforced worker types only: **denies** an `Agent` (or `Task`) call with `run_in_background: true`, with a reason that says to re-send it in the foreground. On an earlier Claude Code build a background subagent's completion notice went to the top-level session, never to the worker that started it, so a worker that backgrounded its advisor and ended its turn waiting never woke up (seen live: 68 minutes idle, with an explicit `run_in_background: true`). On 2.1.341 a dispatch without `run_in_background` can still return at once, and its result does reach the worker as a task-notification (see [Async consultations](#async-consultations)); whether an explicit background launch now does too was not re-checked, so the gate stays. Applies to every subagent type, not only the advisor. Background `Bash` and `Monitor` do wake the worker and are not touched; the main session and other subagents are never denied. A denied dispatch does not count as a consultation. It prevents a hang rather than a skipped consultation, so it stays on in `nudge` mode; only `off` disables it. |
+ | Edit watch | `PostToolUse` on `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Bash` | Counts distinct files edited since the last consultation and, where the nudge is on, nudges at every multiple of the threshold (4, 8, 12 …). Since 1.15.0 that main-session nudge is off by default in `full` mode with the stop audit and prompt nudges on: the stop audit holds a turn that edited the threshold of files unadvised, and the next prompt's pending-edits line flags edits spread over turns. It stays on in `nudge` mode, with the stop audit off or with `FABLE_ADVISOR_PROMPT_NUDGE=0`, and `FABLE_ADVISOR_EDIT_WATCH` forces it either way. The count itself is always kept: the stop audit and the worker hold read it. Since 1.15.0 git-ignored files (scratch notes, `.env`, build output) no longer count toward the edit nudge, the next prompt's pending-edits line, the stop audit, the worker hold, the resume/compact tally (and its "over the threshold, consult" line) or `/fable-advisor:status`, which also says how many files it left out: once a count reaches the threshold (the tally and status at any count), each file's directory is asked `git check-ignore` (3 s per directory; no new call after 6 s, so at most about 9 s per hook call). The answers are kept in a state file per session (a worker has its own), so git is asked about each file once per session: a `.gitignore` change mid-session takes effect in the next session, and a directory that timed out is asked again. Each directory is asked on its own, so a nested worktree answers for itself and a tracked file that matches an ignore pattern still counts; without git, outside a repo or on any git error the files count as before. The stop audit counts only the ending turn's edits, so with the nudge off, edits spread over several turns below the threshold each surface only in the next user prompt's pending-edits line; that is why `FABLE_ADVISOR_PROMPT_NUDGE=0` turns the nudge back on by default. Since 1.10.3 an enforced worker keeps the count (its hold reads it) but gets no nudge: workers ignored it mid-build, and the nudge right after a final review set off a second full review. Bash writes count too — heredocs, `>`/`>>` redirects, `tee`, `sed -i` — because sessions in bypass-permissions mode are steered to edit through Bash, which the Edit/Write tools never see. Temp and device paths, anything inside a `.git` directory or the session repository's own git dir (asked of `git rev-parse --show-toplevel --absolute-git-dir --git-common-dir` once per hook call, so `repo.git/worktrees/<id>` and `--separate-git-dir` layouts are covered too; a git dir that contains the work tree, as in a bare clone with worktrees checked out inside it, is never excluded, and at a bare root or without git only the `.git` rule applies) — git internals, and the verify logs and review diffs feature-crew workers kept in their git dir before 0.6.2; `.gitignore` and `.github/` still count, Claude's own plan files and memory notes are ignored. A `cd` is followed: relative writes after `cd /some/dir` are resolved against it (so a scratch dir under `/tmp` drops out), and relative writes after a `cd` it cannot resolve (`cd $DIR`, `cd -`) are skipped rather than guessed into the project; a `cd` inside `( … )` ends with the subshell. Relative Bash writes are resolved against the session's directory, so a file written by `Write` and later by `sed -i` counts once — and a project that itself lives under the temp dir is not enforced, through Bash or the Edit tools. The same hook records advisor dispatches, so a consultation counts the moment it is made even before the transcript has caught up; since 1.14.0 the plan gate and the worker hold also wait for an async dispatch's verdict. |
+-| Stop audit | `Stop` | If the turn that is ending edited at least the threshold of distinct files and the advisor was not consulted during that turn, **holds the turn once** with an instruction to get a verification review of the change set. It is a hold, not a lock: after the model has acted on it (or explained why it could not), the next stop goes through. Honours `stop_hook_active`, never holds the same turn twice, and never fires inside a subagent. |
++| Stop audit | `Stop` | If the turn that is ending edited at least the threshold of distinct files and the advisor was not consulted during that turn, **holds the turn once** with an instruction to get a verification review of the change set. It is a hold, not a lock: after the model has acted on it (or explained why it could not), the next stop goes through. Honours `stop_hook_active`, never holds the same turn twice, and never fires inside a subagent. Since 1.18.0 it is skipped on a Fable or Mythos session (same-tier review) unless `FABLE_ADVISOR_STOP_AUDIT` is set explicitly. |
+ | Worker policy | `SubagentStart` | For enforced worker types only: puts a worker version of the policy into the subagent before its first prompt — a budget of two planned consultations (one on the design, only when its brief leaves a decision open, and one verification review of the final diff, written with `git diff -U25 <base>...HEAD`), mid-way consultations only after two failed fixes or an unexplained test failure, a re-review of only the fix diff (`<reviewed-commit>..HEAD`), and absolute paths for the advisor, since it reads files only. Logs every subagent start with its raw `agent_type`. |
+ | Worker hold | `SubagentStop` | For enforced worker types only: if the worker edited at least the threshold of distinct files since **its own** last consultation (counted across resumes, not per prompt), **holds it once** per real prompt and asks for a verification review before it reports. Since 1.14.0 a task-notification turn (a verdict arriving) does not count as a new prompt, so the hold does not re-fire after each notification. Since 1.10.3, when the worker already sent the advisor a diff file (a verification review) and its fixes since then touch threshold+ files, the hold asks for a review of the fix diff (`<reviewed-commit>..HEAD`, in `crew-fix.diff`) instead of a second full `<base>...HEAD` review. Skipped when the worker is stopping with `NEEDS-ANSWER`, as its last message or (since 1.11.2) its last `SubagentHandback` message (the later `DONE` stop still catches it). Since 1.14.0 it also holds a worker whose `async_launched` consultation has no verdict yet, `DONE` and `NEEDS-ANSWER` alike; lets a bare stop whose last line is `WAITING-ADVISOR <agentId>` through as no report (held once when nothing could wake the worker); does not count a cancelled or expired review as a consultation; and marks every advisor run done when the advisor's own `SubagentStop` fires. The edit hold honours `stop_hook_active`; the wait hold does not (see [Async consultations](#async-consultations)). |
+ 
+@@ -334,6 +334,15 @@ satisfies the stop audit for that turn. If that cadence is too much for a
+ given project, `FABLE_ADVISOR_ENFORCE=nudge` keeps the reminders and drops
+ the gates.
+ 
++1.18.0 skips the plan gate and the stop audit when the main session runs on
++Fable or Mythos, since the Fable advisor is then the same tier as the session
++and the review adds cost without a measured gain (2026-12-13 bench; "Unhobbling
++agent harnesses"). Setting `FABLE_ADVISOR_PLAN_GATE` or `FABLE_ADVISOR_STOP_AUDIT`
++explicitly keeps that gate on. The model is read from the session transcript; an
++unknown model keeps the gates on. Each skip is logged as `plan-gate-skip` or
++`stop-audit-skip` with `reason=same-tier`. Workers, the edit tally, nudges, the
++background gate and thresholds are unchanged. Found in the 2026-12-14 harness audit.
++
+ 1.17.0 rewords policy rule 1 and the decision and plan prompt nudges to say
+ when a consult pays (a decision costly to reverse, a plan you are unsure of,
+ two failed fixes, a second opinion asked for) instead of listing mandatory
+diff --git a/plugins/fable-advisor/bin/advisor_hooks.py b/plugins/fable-advisor/bin/advisor_hooks.py
+index d4025ae..76f530c 100755
+--- a/plugins/fable-advisor/bin/advisor_hooks.py
++++ b/plugins/fable-advisor/bin/advisor_hooks.py
+@@ -1064,7 +1064,7 @@ def policy_text():
+         "",
+         "3. Hooks in force: ExitPlanMode is denied until the plan was sent to the advisor and its verdict "
+         "is back; %sa turn that edited %d+ files "
+-        "with no consultation is held once at its end for a verification review. Consulting early is "
++        "with no consultation is held once at its end for a verification review. Both gates skip a Fable or Mythos session. Consulting early is "
+         "cheaper than being held later. /fable-advisor:status shows the tally; "
+         "FABLE_ADVISOR_ENFORCE=nudge|off relaxes the gates." % (
+             ("a nudge fires once %d distinct files were edited since the last consultation; " % CFG.threshold)
+@@ -1617,6 +1617,9 @@ def plan_gate(inp):
+     if Scope(inp).kind != "main":
+         return
+     sid = inp.get("session_id", "")
++    if _same_tier_session(tp, "FABLE_ADVISOR_PLAN_GATE"):
++        log("plan-gate-skip", sid, reason="same-tier")
++        return
+     scan = Scan(tp)
+     start = scan.plan_episode_start()
+     state = load_state(sid)
+@@ -1721,6 +1724,15 @@ def session_model_effort(path):
+     return model, effort
+ 
+ 
++def _same_tier_session(tp, env_name):
++    """The advisor is Fable: on a Fable or Mythos session a gate review is same-tier.
++    An explicit FABLE_ADVISOR_<GATE>=1 keeps the gate on."""
++    if os.environ.get(env_name) is not None:
++        return False
++    model, _ = session_model_effort(tp)
++    return bool(model) and ("fable" in model or "mythos" in model)
++
++
+ def advisor_effort(inp, sc):
+     """A Fable session consulting the Fable advisor gets it one effort level
+     above its own, never below the agent's frontmatter `high`. Fails open."""
+@@ -1923,6 +1935,9 @@ def stop_audit(inp):
+     if Scope(inp).kind != "main":
+         return
+     sid = inp.get("session_id", "")
++    if _same_tier_session(tp, "FABLE_ADVISOR_STOP_AUDIT"):
++        log("stop-audit-skip", sid, reason="same-tier")
++        return
+     scan = Scan(tp)
+     turn = scan.last_prompt()
+     files = scan.edited_since(turn)
+diff --git a/plugins/fable-advisor/tests/run-tests.sh b/plugins/fable-advisor/tests/run-tests.sh
+index e8679a3..fb02f9e 100755
+--- a/plugins/fable-advisor/tests/run-tests.sh
++++ b/plugins/fable-advisor/tests/run-tests.sh
+@@ -1687,6 +1687,30 @@ t_run claude-opus-5-5 xhigh; run_hook pre-agent "$ADV_IN"
+ new_transcript fx2; t_prompt "hi"; run_hook pre-agent "$ADV_IN"
+ [ "$HOOK_RC" -eq 0 ] && [ -z "$HOOK_OUT" ] && ok "unknown model/effort: fails open" || no "unknown effort misbehaved" "$HOOK_OUT"
+ 
++# =============================================================================
++section "same-tier sessions (1.18.0): Fable and Mythos sessions skip the plan gate and stop audit"
++t_model() { printf '{"type":"assistant","message":{"model":"%s","role":"assistant","content":[{"type":"text","text":"hi"}]}}\n' "$1" >>"$T"; }
++st_plan() { new_transcript "$1"; [ -n "${2:-}" ] && t_model "$2"; t_prompt "plan it"; t_enter_plan; run_hook plan-gate '"tool_name":"ExitPlanMode"'; }
++st_stop() { new_transcript "$1"; [ -n "${2:-}" ] && t_model "$2"; t_prompt "go"; t_edit a.py; t_edit b.py; t_edit c.py; t_edit d.py; run_hook stop-audit '"stop_hook_active":false'; }
++for m in claude-fable-5-1 claude-mythos-5; do
++  st_plan "stp-$m" "$m"
++  [ -z "$HOOK_OUT" ] && grep -q "event=plan-gate-skip.*reason=same-tier" "$FABLE_ADVISOR_HOME/events.log" \
++    && ok "$m: plan gate skipped and logged" || no "$m plan gate not skipped" "$HOOK_OUT"
++  st_stop "sts-$m" "$m"
++  [ -z "$HOOK_OUT" ] && grep -q "event=stop-audit-skip.*reason=same-tier" "$FABLE_ADVISOR_HOME/events.log" \
++    && ok "$m: stop audit skipped and logged" || no "$m stop audit not skipped" "$HOOK_OUT"
++done
++for m in claude-opus-5-5 ""; do
++  st_plan "stpo-$m" "$m"
++  [ "$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecision)" = "deny" ] && ok "model '${m:-unknown}': plan gate still denies" || no "plan gate skipped for '$m'" "$HOOK_OUT"
++  st_stop "stso-$m" "$m"
++  [ -n "$HOOK_OUT" ] && ok "model '${m:-unknown}': stop audit still holds" || no "stop audit skipped for '$m'"
++done
++FABLE_ADVISOR_PLAN_GATE=1 st_plan stpe claude-fable-5-1
++[ "$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecision)" = "deny" ] && ok "explicit PLAN_GATE=1 keeps the gate on for Fable" || no "explicit plan gate ignored" "$HOOK_OUT"
++FABLE_ADVISOR_STOP_AUDIT=1 st_stop stse claude-fable-5-1
++[ -n "$HOOK_OUT" ] && ok "explicit STOP_AUDIT=1 keeps the audit on for Fable" || no "explicit stop audit ignored"
++
+ # =============================================================================
+ section "async consultations (1.14.0): a launched advisor counts once its verdict is back"
+ # Live on Claude Code 2.1.341 every Agent call returns at once with
+diff --git a/plugins/feature-crew/.claude-plugin/plugin.json b/plugins/feature-crew/.claude-plugin/plugin.json
+index d23f7d7..fd33b37 100644
+--- a/plugins/feature-crew/.claude-plugin/plugin.json
++++ b/plugins/feature-crew/.claude-plugin/plugin.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "feature-crew",
+   "description": "Turns one Claude Code session into an orchestrator: features and revisions you ask for are built by background feature-builder subagents, each on its own git branch in an isolated worktree, while the main conversation stays free. The orchestrator routes each feature to a Sonnet, Opus or deep (Opus at xhigh effort) worker by a fixed procedure, climbs at most once to the deep tier when checks still fail (Fable is used only by the advisor, never by a worker), and a model-check hook confirms each worker ran on the model chosen for it and records its token use. The main session keeps a roster, shown as a Worker | Tier | Branch | Status table after every worker event, relays workers' questions to you, resumes them with your answers, and reports when each one is done.",
+-  "version": "0.12.0",
++  "version": "0.13.0",
+   "author": {
+     "name": "Aziz"
+   },
+diff --git a/plugins/feature-crew/README.md b/plugins/feature-crew/README.md
+index 05859cd..d9777f8 100644
+--- a/plugins/feature-crew/README.md
++++ b/plugins/feature-crew/README.md
+@@ -46,7 +46,7 @@ No commands to learn. Install, enable in a project, and talk normally.
+ | `agents/feature-builder-deep.md` | The deep tier: the same prompt at `model: opus`, `effort: xhigh`. Dispatched first for briefs with a deep trigger, and as the one climb when a sonnet- or opus-tier worker still fails its checks after one resume. Plugin agent files cannot share text, so the tiers are copies: keep all six worker files identical apart from `name`, `description`, `model`, `effort` and `disallowedTools` — `tests/run-tests.sh` fails if they drift. |
+ | `agents/feature-builder-code.md`, `-sonnet-code.md`, `-deep-code.md` | The Code Mode variants of the three tiers: the same prompt, model and effort, without `disallowedTools`, so in a Code Mode session they keep the REPL tool. Dispatched by default in a Code Mode session, elsewhere only when you ask for Code Mode (see [Code Mode per worker](#code-mode-per-worker)). |
+ | `hooks/hooks.json` | A `SessionStart` hook, on every start source, that runs `bin/session-start.sh`, and a `UserPromptSubmit` hook that runs `bin/model-check.sh`. |
+-| `bin/model-check.py` (+ `model-check.sh`) | The model check. On a worker's completion notice it reads the worker's transcript, compares the models it ran on with the tier it was dispatched as, adds one `[feature-crew]` line for the main session, and appends a ledger row with the worker's token use. A completion that is only a `WAITING-ADVISOR <id>` line gets a "waiting on its advisor" line instead, with no check and no row, and a "likely stalled" line once that wait passes 30 minutes; it also finds waits by scanning the workers' transcripts for a final `WAITING-ADVISOR` row, and names the waiting worker when its advisor's completion arrives in the main session. On a keep-alive wake it adds the re-arm or stop line (see [Keep the cache warm](#keep-the-cache-warm)), and on every 10th user prompt the [Refresher](#refresher) block. Also a CLI (`--agent <id>`) the policy falls back to. Python 3, no dependencies, fail-open. |
++| `bin/model-check.py` (+ `model-check.sh`) | The model check. On a worker's completion notice it reads the worker's transcript, compares the models it ran on with the tier it was dispatched as, adds one `[feature-crew]` line for the main session, and appends a ledger row with the worker's token use. A completion that is only a `WAITING-ADVISOR <id>` line gets a "waiting on its advisor" line instead, with no check and no row, and a "likely stalled" line once that wait passes 30 minutes; it also finds waits by scanning the workers' transcripts for a final `WAITING-ADVISOR` row, and names the waiting worker when its advisor's completion arrives in the main session. On a keep-alive wake it adds the re-arm or stop line (see [Keep the cache warm](#keep-the-cache-warm)), and, with `FEATURE_CREW_REFRESH=on`, on every 10th user prompt the [Refresher](#refresher) block. Also a CLI (`--agent <id>`) the policy falls back to. Python 3, no dependencies, fail-open. |
+ | `bin/session-start.sh` | Injects `policy/orchestrator-core.md` and the absolute path of `policy/orchestrator.md` so the main session delegates instead of implementing, keeps a roster, and resumes workers with your answers. Adds a session note after `compact` (re-read the roster), and after `resume`, `fork` or `clear` (earlier workers are gone or out of reach; here are the `crew/*` branches that exist, with their worktrees). Outside a git work tree it prints a one-line "inactive" note instead, since workers need worktrees. With `FEATURE_CREW_KEEPALIVE=off`, in an unattended session (`CLAUDE_CODE_SESSION_ATTENDED=0`) or in a Code Mode session (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` set to 1, true, yes or on) it adds a line saying keep-alive is off (the Code Mode reason wins when several apply, since the orchestrator reads it to default workers to Code Mode). Bash and git only, no jq or Python. |
+ | `policy/orchestrator.md` | The full orchestrator rules. Edit this file to change how the main session behaves. |
+ | `policy/orchestrator-core.md` | The compact core the hook injects on every start. Keep it in step with `orchestrator.md` (the tests compare their tier tables). |
+@@ -367,12 +367,12 @@ events, and the model-check hook adds a short fixed refresher of the
+ most-forgotten core rules (delegate, never merge or push unasked, what a
+ DONE needs, quote the advisor lines word for word, relay NEEDS-ANSWER
+ verbatim, when to Read the full policy) to
+-every 10th user prompt. Keep-alive wakes, task notifications and worker
++every 10th user prompt when `FEATURE_CREW_REFRESH=on`. Since 0.13.0 it is off by default: the core policy is re-injected after compaction and current models keep rules stated once. Keep-alive wakes, task notifications and worker
+ reports neither count nor get it. The block is byte-identical every time
+ and appended to the conversation, so the cached prompt prefix is untouched.
+ The count is kept in the same `.keepalive` state file, so every session
+ with the plugin on now writes one (a few bytes; nothing prunes the ledger
+-folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=off` turns it off.
++folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=on` turns it on.
+ 
+ ## Limits (from the Claude Code docs)
+ 
+@@ -537,10 +537,11 @@ earlier leave it behind.
+ `FEATURE_CREW=off` in the environment silences the policy hook and the
+ model check; the worker agents stay available for explicit use.
+ `FEATURE_CREW_KEEPALIVE=off` turns off only the keep-alive sleep, and
+-`FEATURE_CREW_REFRESH=off` only the refresher.
++`FEATURE_CREW_REFRESH=on` turns the refresher on (off by default).
+ 
+ ## Changelog
+ 
++- **0.13.0** — The refresher is off by default (`FEATURE_CREW_REFRESH=on` enables it): the core policy is re-injected after compaction and current models keep rules stated once. Found in the 2026-12-14 harness audit.
+ - **0.12.0** — Prompt audit of 2026-12-14: "Delegate, don't implement" now says when a worker pays (work that would keep the conversation busy for more than a few minutes, or independent features in parallel) and lets the orchestrator do small, well-understood edits itself; the refresher line and the `feature-builder` description match. The policy no longer lists fable-advisor version numbers: it says the advisor enforces its policy inside every worker type, `-code` included (the README requirement of a current fable-advisor stands).
+ - **0.11.1** — Worker description no longer says "Use PROACTIVELY"; workers report an environment problem (missing tool, broken credential, silent tool failure) instead of working around it; the orchestrator may make a small exact edit in files no worker owns.
+ - **0.11.0** — Code Mode workers by default in a Code Mode session. After a
+diff --git a/plugins/feature-crew/bin/model-check.py b/plugins/feature-crew/bin/model-check.py
+index 52c93b8..4849a13 100755
+--- a/plugins/feature-crew/bin/model-check.py
++++ b/plugins/feature-crew/bin/model-check.py
+@@ -23,8 +23,8 @@ worker's transcript shows it woke; after 2 hours a warned wait is dropped
+ On a keep-alive wake (the orchestrator's background "feature-crew keep-alive"
+ sleep finished) it also injects one "[feature-crew] keep-alive: re-arm",
+ "... re-arm only if a worker is still working" or "... keep-alive: stop
+-(<reason>)" line; see keepalive(). On every 10th genuine
+-user prompt it injects a fixed refresher of core rules; see refresher().
++(<reason>)" line; see keepalive(). With FEATURE_CREW_REFRESH=on, on every
++10th genuine user prompt it injects a fixed refresher of core rules; see refresher().
+ 
+ CLI mode, the policy fallback when no [feature-crew] line arrived:
+   model-check.py --agent <agent id> [--transcript <parent transcript.jsonl>]
+@@ -746,7 +746,8 @@ def refresher(text, sid, cwd):
+     """The refresher block on every REFRESH_EVERY-th genuine user prompt, else
+     None. Keep-alive wakes, task notifications and worker hand-backs neither
+     count nor get it."""
+-    if os.environ.get("FEATURE_CREW_REFRESH", "on") == "off":
++    # Off by default: the core policy is re-injected after compaction and current models keep rules stated once.
++    if os.environ.get("FEATURE_CREW_REFRESH", "off") != "on":
+         return None
+     if "<task-notification>" in text or "<agent-message" in text or not text.strip():
+         return None
+diff --git a/plugins/feature-crew/policy/orchestrator.md b/plugins/feature-crew/policy/orchestrator.md
+index 56c3b63..4684c85 100644
+--- a/plugins/feature-crew/policy/orchestrator.md
++++ b/plugins/feature-crew/policy/orchestrator.md
+@@ -199,7 +199,7 @@ feature off Code Mode for good.
+   Never judge timing yourself: obey the line.
+ 
+ ## Refresher
+-- Every 10th user prompt (wakes and worker reports not counted) brings one
++- Only when `FEATURE_CREW_REFRESH=on` (off by default): every 10th user prompt (wakes and worker reports not counted) brings one
+   `[feature-crew] refresher` block repeating the most-forgotten core rules.
+   It is a reminder, not an event: follow it, do not mention it, and do not
+   Read this policy because of it. After the first Read in a context window,
+diff --git a/plugins/feature-crew/tests/run-tests.sh b/plugins/feature-crew/tests/run-tests.sh
+index 3d7d716..421216a 100755
+--- a/plugins/feature-crew/tests/run-tests.sh
++++ b/plugins/feature-crew/tests/run-tests.sh
+@@ -349,12 +349,12 @@ else
+   no "hooks.json registers the UserPromptSubmit model check through bash, no SubagentStop"
+ fi
+ 
+-if grep -q '"version": "0.12.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
++if grep -q '"version": "0.13.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
+   ! grep -qi 'on Fable' "$PLUGIN/.claude-plugin/plugin.json" &&
+   ! grep -qi 'Fable worker' "$PLUGIN/.claude-plugin/plugin.json"; then
+-  ok "plugin.json is 0.12.0 and no longer says workers run on Fable"
++  ok "plugin.json is 0.13.0 and no longer says workers run on Fable"
+ else
+-  no "plugin.json is 0.12.0 and no longer says workers run on Fable"
++  no "plugin.json is 0.13.0 and no longer says workers run on Fable"
+ fi
+ 
+ # 0.6.0: Fable is the advisor only. No worker agent pins it, no dispatch
+@@ -1860,6 +1860,7 @@ c = json.loads(t)["hookSpecificOutput"]["additionalContext"] if t else ""
+ i = c.find("[feature-crew] refresher")
+ sys.stdout.write(c[i:] if i >= 0 else "")'
+ }
++export FEATURE_CREW_REFRESH=on
+ got="" first="" same=1
+ i=1
+ while [ "$i" -le 25 ]; do
+@@ -1935,6 +1936,17 @@ if [ -z "$o1" ] && [ "$(ka_line)" = "[feature-crew] keep-alive: stop (duplicate
+ else
+   no "refresher: an older state file counts from zero and the counter keeps the keep-alive state" "$o1 | $OUT | $st"
+ fi
++
++# 0.13.0: off by default; only FEATURE_CREW_REFRESH=on brings it.
++unset FEATURE_CREW_REFRESH
++got=""
++i=1
++while [ "$i" -le 10 ]; do rfhook rf-f "$REPO" "prompt $i"; got="$got$OUT"; i=$((i + 1)); done
++if [ -z "$got" ]; then
++  ok "refresher: no block on the 10th prompt with FEATURE_CREW_REFRESH unset"
++else
++  no "refresher: no block on the 10th prompt with FEATURE_CREW_REFRESH unset" "$got"
++fi
+ fi
+ 
+ run_hook startup "$REPO"

@@ -1,0 +1,18 @@
+{
+  "name": "fable-advisor",
+  "description": "A read-only Fable advisor subagent your session consults for architectural decisions, plan reviews, stalled debugging and change-set verification — dispatched through the fable alias, so it tracks the newest Fable release (Fable 5.2 today), with automatic Opus fallback when Fable is unavailable. Ships enforcement hooks: the advisor policy is injected every session (and after every compaction), ExitPlanMode is gated on a consultation, and a turn that edits 4+ files unadvised is held for a verification review (an edit-count nudge stands in where that hold is off); both gates are skipped on Fable/Mythos sessions unless set explicitly. Replaces reliance on the built-in advisor tool.",
+  "version": "1.18.2",
+  "author": {
+    "name": "Aziz"
+  },
+  "keywords": [
+    "advisor",
+    "second-opinion",
+    "fable",
+    "model-routing",
+    "fallback",
+    "hooks",
+    "plan-review"
+  ],
+  "license": "MIT"
+}

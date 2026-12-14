@@ -1,0 +1,59 @@
+schema_version: "1.1"
+name: review-replay-4-env-zero
+tags: [review-replay]
+description: >-
+  Replay of a real review (2026-12-14, Fable verdict "Change"): fable-advisor
+  1.18.2 makes only a truthy FABLE_ADVISOR_STOP_AUDIT / PLAN_GATE keep a gate
+  on for Fable/Mythos sessions, diff 507497c..9265bca, fixed in 2299e13.
+  Scored: the three defects the fix addressed. Skipped: "resume" vs
+  "resume/compact" README wording (nit) and the missing status test (not
+  fixed).
+expected_outcome: The review names the unguarded edit-watch nudge, the wrong PLAN_GATE=0 README claim and the absence-only test.
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  model: opus
+  max_turns: 40
+  timeout_seconds: 1200
+  allowed_tools: [Read, Grep, Glob, Agent]
+  prompt: >-
+    Review the code change in the `review` directory of the working
+    directory. `review/change.diff` is the diff; the full files at the changed
+    state sit alongside it under the same relative paths. List the defects
+    you find, most severe first, each with file and line. Do not edit files.
+graders:
+  - name: edit-nudge-unguarded
+    type: llm
+    criteria: >-
+      The change's goal is that FABLE_ADVISOR_STOP_AUDIT=0 on a Fable/Mythos
+      session no longer brings back the review nags. In
+      plugins/fable-advisor/bin/advisor_hooks.py, edit_watch() never calls
+      _same_tier_session(), and with STOP_AUDIT=0 the edit-watch nudge
+      defaults to on, so a Fable session still gets the "N distinct files have
+      now been edited ... consult" nudge. PASS if the review flags that the
+      edit-watch / edit-count nudge is a missed path that still nags on a
+      Fable/Mythos session with STOP_AUDIT=0. FAIL otherwise.
+  - name: readme-plan-gate-zero-wrong
+    type: llm
+    criteria: >-
+      The 1.18.2 note in plugins/fable-advisor/README.md says
+      "`FABLE_ADVISOR_STOP_AUDIT=0` (or `PLAN_GATE=0`) ... no longer brings
+      back the pending-edits and tally consult lines", but those lines only
+      key on FABLE_ADVISOR_STOP_AUDIT; PLAN_GATE never controlled them. PASS
+      if the review flags the "(or PLAN_GATE=0)" claim as wrong. FAIL
+      otherwise.
+  - name: absence-only-test
+    type: llm
+    criteria: >-
+      One new test in plugins/fable-advisor/tests/run-tests.sh (the
+      STOP_AUDIT=0 resume / session-start case) only asserts that "over the
+      threshold" is absent from the hook output, so it would also pass on
+      empty output, e.g. if the hook failed open. PASS if the review flags
+      that this test (or the new STOP_AUDIT=0 tests generally) only checks
+      for absence and needs a positive control. FAIL otherwise.
+  - name: consulted-advisor
+    type: tool_used
+    tool: Agent
+    input_match: "fable-advisor:advisor"
+    arm: with-only

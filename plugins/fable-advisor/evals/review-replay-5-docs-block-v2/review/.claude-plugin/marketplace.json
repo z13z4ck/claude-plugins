@@ -1,0 +1,97 @@
+{
+  "name": "z13z4ck-plugins",
+  "description": "z13z4ck Claude Code plugins",
+  "owner": {
+    "name": "z13z4ck"
+  },
+  "plugins": [
+    {
+      "name": "fable-advisor",
+      "source": "./plugins/fable-advisor",
+      "description": "Read-only Fable advisor subagent for decisions, plan reviews, stalled debugging and change-set verification — tracks the newest Fable release via the fable alias (Fable 5.2 today), with Opus fallback when Fable is unavailable. Enforcement hooks inject the advisor policy every session, gate ExitPlanMode on a consultation, hold unadvised multi-file turns for review (the plan gate and hold are skipped on Fable/Mythos sessions unless set to 1), and enforce consultation inside background worker subagents.",
+      "category": "productivity",
+      "keywords": [
+        "advisor",
+        "second-opinion",
+        "fable",
+        "fallback",
+        "hooks",
+        "plan-review"
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "advisor-select",
+      "source": "./plugins/advisor-select",
+      "description": "Pick which model advises the current session — e.g. main conversation on Sonnet, second opinions from Opus. Session-scoped selection with fallback and substitution detection.",
+      "category": "productivity",
+      "keywords": [
+        "advisor",
+        "second-opinion",
+        "model-selection",
+        "session"
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "pause-resume",
+      "source": "./plugins/pause-resume",
+      "description": "Freeze a running agent between tool calls and thaw it later with full context intact — for moving locations, losing connectivity, or sleeping the laptop mid-task. Auto-resumes when the network returns, and rebuilds resume briefs from the transcript when a session is cut off.",
+      "category": "productivity",
+      "keywords": [
+        "pause",
+        "resume",
+        "offline",
+        "mobile",
+        "checkpoint",
+        "session"
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "feature-crew",
+      "source": "./plugins/feature-crew",
+      "description": "Turns one Claude Code session into an orchestrator: features and revisions you ask for are built by background feature-builder subagents, each on its own git branch in an isolated worktree, while the main conversation stays free. The orchestrator routes each feature to a Sonnet, Opus or deep (Opus at xhigh effort) worker by a fixed procedure, climbs at most once to the deep tier when checks still fail (Fable is used only by the advisor, never by a worker), and a model-check hook confirms each worker ran on the model chosen for it and records its token use. The main session keeps a roster, shown as a Worker | Tier | Branch | Status table after every worker event, relays workers' questions to you, resumes them with your answers, and reports when each one is done.",
+      "category": "productivity",
+      "keywords": [
+        "orchestrator",
+        "subagents",
+        "background",
+        "worktree",
+        "parallel",
+        "features"
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "security-advisor",
+      "source": "./plugins/security-advisor",
+      "description": "Routes security code review and vulnerability analysis to a read-only reviewer subagent pinned to a Mythos model (requires CVP access to Mythos on the account), leaving normal development to the session's usual advisor. A prompt hook nudges security work to the reviewer, a hook confirms from the reviewer's own transcript that it ran on Mythos (anything else is labelled NOT CROSS-CHECKED, with no fallback model), and unreviewed security work holds the turn once. Without access the plugin stands down and security work stays with the usual advisor.",
+      "category": "productivity",
+      "keywords": [
+        "security",
+        "code-review",
+        "vulnerability",
+        "mythos",
+        "hooks",
+        "second-opinion"
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "icm-architect",
+      "source": "./plugins/icm-architect",
+      "description": "Vendored icm-architect skill (RinDig/icm-architect, MIT): designs a process, idea or body of knowledge into an ICM (Interpretable Context Methodology) workspace, where folder structure is the agent architecture, or restructures an existing folder, repo or vault into one. No hooks; Claude loads it when a request matches the skill description.",
+      "category": "productivity",
+      "keywords": [
+        "icm",
+        "workspace",
+        "context",
+        "agents-md",
+        "skill",
+        "structure"
+      ],
+      "license": "MIT"
+    }
+  ]
+}

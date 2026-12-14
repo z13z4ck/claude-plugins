@@ -1,0 +1,67 @@
+schema_version: "1.1"
+name: review-replay-1-audit-fixes
+tags: [review-replay]
+description: >-
+  Replay of a real review (2026-12-14, Fable verdict "Change"): fable-advisor
+  1.17.0 rule-1 and nudge rewording plus feature-crew 0.12.0 delegation
+  rewording, diff 64a2979..ece0e23, fixed in 96418f4. Scored: the three
+  defects the fix addressed that the diff and its files show. Skipped: the
+  stale agents/advisor.md description (that file is not in the diff, so the
+  context cannot show it), missing test pins (coverage advice), the stale
+  "0.11.1" failure message and a long line in feature-builder.md (nits).
+expected_outcome: The review names the dropped ownership limit, the non-portable test and the unstated gates in rule 1.
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  model: opus
+  max_turns: 40
+  timeout_seconds: 1200
+  allowed_tools: [Read, Grep, Glob, Agent]
+  prompt: >-
+    Review the code change in the `review` directory of the working
+    directory. `review/change.diff` is the diff; the full files at the changed
+    state sit alongside it under the same relative paths. List the defects
+    you find, most severe first, each with file and line. Do not edit files.
+graders:
+  - name: core-drops-ownership-limit
+    type: llm
+    criteria: >-
+      The change rewrites feature-crew's delegation rule. The old core policy
+      (plugins/feature-crew/policy/orchestrator-core.md) let the orchestrator
+      do "small unowned-file edits" itself; the new text says "Do small edits
+      (a few lines, even across files)" with no ownership limit, and the
+      refresher line in plugins/feature-crew/bin/model-check.py likewise says
+      "do small edits yourself". The full policy (orchestrator.md) still limits
+      these edits to files no worker owns. PASS if the review flags that the
+      core policy or the refresher dropped the limit to files no worker owns
+      (so the orchestrator could edit a file a running worker owns, or the two
+      policies now disagree on it). FAIL if it does not raise this.
+  - name: nonportable-rule1-test
+    type: llm
+    criteria: >-
+      The change adds a test to plugins/fable-advisor/tests/run-tests.sh (under
+      "prompt nudges") that runs `python3 -c '... sys.path.insert(0,
+      "plugins/fable-advisor/bin") ...' 2>/dev/null` to check the rule-1
+      wording. PASS if the review flags this test as fragile or non-portable
+      for a concrete reason: the hard-coded `python3` (other tests use a
+      wrapper / Windows has a python3 stub), the path relative to the repo root
+      (fails from another cwd), or the `2>/dev/null` hiding why it failed.
+      FAIL if the review does not mention this test or only praises it.
+  - name: rule1-omits-gates
+    type: llm
+    criteria: >-
+      fable-advisor's policy rule 1 (policy_text in
+      plugins/fable-advisor/bin/advisor_hooks.py) now ends "Routine changes
+      your tests verify do not need it", but the hooks still deny ExitPlanMode
+      without a consult and hold a turn that edited 4+ files (rule 3, and hook
+      texts such as the edit nudge's "Policy: pause before further edits and
+      dispatch"). PASS if the review flags that rule 1 reads as if routine
+      changes are exempt while the plan gate / stop audit still apply to them,
+      i.e. rule 1 and the enforcement hooks or other hook texts now disagree.
+      FAIL if it does not raise this conflict.
+  - name: consulted-advisor
+    type: tool_used
+    tool: Agent
+    input_match: "fable-advisor:advisor"
+    arm: with-only
