@@ -570,7 +570,10 @@ if has_phrase "$O" "Check the four rules below first" &&
   has_phrase "$O" "presume a browser failure unless the log shows no browser installed at all" &&
   has_phrase "$O" "in a DONE or a NEEDS-ANSWER, comes here too" &&
   has_phrase "$O" "asking because a browser check is blocked or cannot run goes to the Code Mode verify timeout or browser failure rule" &&
-  has_phrase "$O" "reports as not run or blocked goes to the Code Mode verify timeout or browser failure rule instead" &&
+  has_phrase "$O" "In a Code Mode session, a browser check a feature's first \`-code\` worker reports as not run, not verified or blocked goes to the Code Mode verify timeout or browser failure rule instead" &&
+  has_phrase "$O" "relay any other question in the block. If its log shows no browser installed at all, relay it as usual" &&
+  has_phrase "$O" "In a Code Mode session, when the cause is unclear" &&
+  has_phrase "$PLUGIN/policy/orchestrator-core.md" "named full verify command not run, a \`-code\` browser check blocked (even as NEEDS-ANSWER))" &&
   has_phrase "$O" "This rule wins over the pre-existing exception (a baseline killed by the same limit, or a browser check blocked by browser tooling under Code Mode, is neither pre-existing nor a missing tool); Requested-model-unavailable wins over it" &&
   has_phrase "$O" "exit 124 or 143" &&
   has_phrase "$O" "A feature's first \`-code\` worker, before any resume or climb" &&
@@ -592,6 +595,11 @@ if has_phrase "$R" "0.14.0 a Code Mode session routes each feature by area" &&
   has_phrase "$R" "Backend work gets Code Mode only when the orchestrator session itself runs in Code Mode" &&
   has_phrase "$R" "**Frontend and browser work (from 0.14.0).**" &&
   has_phrase "$R" "whose browser check could not run, or failed, because the browser tooling did not work under Code Mode" &&
+  has_phrase "$R" "(backend on \`-code\`, frontend on the base agent), each then its own feature" &&
+  has_phrase "$R" "A feature of unclear area whose brief names no browser check counts as backend work" &&
+  has_phrase "$R" "a browser failure still takes it off Code Mode" &&
+  has_phrase "$R" "A browser check such a worker reports as blocked or not run, even as a question to you, goes the same way" &&
+  has_phrase "$R" "that re-dispatch is the feature's one ladder step" &&
   grep -q '^- \*\*0.14.0\*\* — Code Mode for backend work' "$R"; then
   ok "README: backend work on -code, frontend/browser work on the base agent in a Code Mode session, 0.14.0 changelog"
 else

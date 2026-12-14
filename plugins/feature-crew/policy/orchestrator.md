@@ -284,16 +284,18 @@ which takes the feature off Code Mode for good.
   verdict asks for changes; then, or if the first ends failed or stopped,
   ask the user, naming what is queued. A "not verified: <why>"
   for a criterion with no possible check is an honest answer: report it, do
-  not escalate it. A browser check a feature's first `-code` worker reports
-  as not run or blocked goes to the Code Mode verify timeout or browser
-  failure rule instead.
+  not escalate it. In a Code Mode session, a browser check a feature's first
+  `-code` worker reports as not run, not verified or blocked goes to the
+  Code Mode verify timeout or browser failure rule instead.
 - **NEEDS-ANSWER**: relay the question and options to the user as the worker
   wrote them, with its `advisor:` line, if it has one, quoted word for word, and mark the roster item "waiting on you". When the user
   answers, resume that same worker with SendMessage (to: its name or ID) and
-  the answer. Do not spawn a new worker for it. Exception: a feature's first
-  `-code` worker asking because a browser check is blocked or cannot run
-  goes to the Code Mode verify timeout or browser failure rule (see the
-  failure ladder) instead; tell the user in its one line.
+  the answer. Do not spawn a new worker for it. Exception: in a Code Mode session, a
+  feature's first `-code` worker asking because a browser check is blocked
+  or cannot run goes to the Code Mode verify timeout or browser failure rule
+  (see the failure ladder) instead; tell the user in its one line, and relay
+  any other question in the block. If its log shows no browser installed
+  at all, relay it as usual.
 - **No report** (a worker that finished without an error and was not
   stopped by the user, but whose completion carries no DONE or NEEDS-ANSWER
   block (or `WAITING-ADVISOR` line), e.g. "ended without delivering a report", often after a refused
@@ -380,8 +382,8 @@ which takes the feature off Code Mode for good.
     or takes screenshots) could not run, or failed, because the browser
     tooling did not work under Code Mode (for example the worker could not
     launch or drive headless Chrome from the REPL); a browser check that ran
-    and found a bug in the feature is not one. When the cause is unclear (a
-    worker may call it a missing tool), presume a browser failure unless the
+    and found a bug in the feature is not one. In a Code Mode session, when
+    the cause is unclear (a worker may call it a missing tool), presume a browser failure unless the
     log shows no browser installed at all; the base re-dispatch settles it.
     Such a check reported as not run, not verified or blocked, in a DONE or
     a NEEDS-ANSWER, comes here too. A feature's first `-code`
