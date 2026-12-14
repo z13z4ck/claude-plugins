@@ -11,7 +11,7 @@ and `costUsd`. `context.sh build|check` rebuilds or verifies `review/` from git.
 
     claude plugin eval plugins/fable-advisor --ablation with-without --scaffold \
       --allow-tools Read Grep Glob Agent --no-publish --trust-plugin \
-      --json plugins/fable-advisor/evals/results/out.json
+      --json plugins/fable-advisor/evals/results/$(date +%F-%H%M).json
 
 `--scaffold` is required, or `review/` is missing and every run scores 0. Smoke run:
 add `--case 'review-replay-1*' --runs 1`. Cost: one run of both arms on case 1 was
@@ -19,8 +19,7 @@ $2.41 (with $2.07, 4 min); the suite (5 cases x 3 runs x 2 arms) is about $36 an
 70 min. A `--max-cost-usd` ceiling cuts the run short, and skipped graders count as 0.
 
 Limits: graders are defects Fable itself found, and only recall is scored (wrong line
-numbers are not penalised). The with arm's injected policy and agent description are
-today's, post-fix wording for six graders. `results/` is git-ignored.
-
+numbers are not penalised). The with arm's injected policy and agent description carry
+today's post-fix wording, which can tip it off on six graders. `results/` is git-ignored.
 Not a release gate: run it when the model, a default, or the injected policy text
 changes, and compare per-grader pass rates with the previous run.
