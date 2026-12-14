@@ -147,7 +147,11 @@ known word logs `other`, which stays outside the share's denominator. Share of
 `none` are left out; add `type=fable-advisor:advisor` to both greps to exclude
 the security reviewer):
 `grep -c 'consult-done.*verdict=change' events.log` over
-`grep -Ec 'consult-done.*verdict=(proceed|change|stop)' events.log`. The hooks have a
+`grep -Ec 'consult-done.*verdict=(proceed|change|stop)' events.log`. To split
+consults by what set them off, `bin/consult_triggers.py` (read-only) counts a
+consult within 15 minutes (`--window`) after a stop hold, worker hold or plan
+gate in the same session as gated and every other one as voluntary, with the
+verdicts per group. The hooks have a
 test suite: `bash plugins/fable-advisor/tests/run-tests.sh`.
 
 Evals: `evals/` replays five real reviews where the advisor asked for changes,
@@ -340,6 +344,8 @@ later — a consultation anywhere in the same turn, plan review included,
 satisfies the stop audit for that turn. If that cadence is too much for a
 given project, `FABLE_ADVISOR_ENFORCE=nudge` keeps the reminders and drops
 the gates.
+
+1.19.2 adds `bin/consult_triggers.py`, a read-only report that splits the consults in `events.log` into gated (within 15 minutes after a stop hold, worker hold or plan gate in the same session; `--window` changes it) and voluntary, with the verdicts per group. No hook, policy or agent change.
 
 1.19.1 adds `evals/`: five review-replay cases for `claude plugin eval` that replay real Change verdicts, with and without the plugin, to measure score and cost (see `evals/README.md`). No hook, policy or agent change.
 
