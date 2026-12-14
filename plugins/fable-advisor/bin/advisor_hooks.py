@@ -2022,27 +2022,43 @@ _RE_NEEDS_ANSWER = re.compile(r"^\s*`*\s*NEEDS-ANSWER\b", re.M)
 _RE_DONE = re.compile(r"^\s*`*\s*DONE\b", re.M)
 
 
-_RE_VERDICT = re.compile(r"^[\s>*]*VERDICT\s*:[\s*]*(\w*)", re.M | re.I)
-_RE_MODEL = re.compile(r"^[\s>*]*MODEL\s*:[\s*]*([^(\n]*)", re.M | re.I)
-_VERDICTS = {"proceed": "proceed", "approve": "proceed", "go": "proceed", "yes": "proceed",
-             "change": "change", "revise": "change", "fix": "change", "modify": "change", "adjust": "change",
-             "stop": "stop", "abandon": "stop", "reject": "stop", "no": "stop"}
+_RE_VERDICT = re.compile(r"^[ \t>*#-]*VERDICT\**\s*:[ \t*]*(.*)$", re.M | re.I)
+_RE_MODEL = re.compile(r"^[ \t>*#-]*MODEL\**\s*:[ \t*]*(.*)$", re.M | re.I)
+_RE_VSTOP = re.compile(r"(stop|abandon|reject|unsafe|do not|don't)")
+_RE_VNEG = re.compile(r"\b(no|without)\s+(further\s+|more\s+)?(chang|fix|revis|modif|adjust|rework)\w*")
+_RE_VCHANGE = re.compile(r"chang|fix|revis|modif|adjust|rework|not (merge-)?ready")
+_RE_VOK = re.compile(r"(proceed|approve|merge-ready|go\b|yes|no (blocking|chang|fix|revis|issue))")
+
+
+def _ascii_token(text, cap=40):
+    return re.sub(r"[^a-z0-9.:+_-]", "", "-".join(str(text).split()).lower())[:cap]
+
+
+def _classify_verdict(line):
+    low = line.strip().lower()
+    if _RE_VSTOP.match(low):
+        return "stop"
+    if _RE_VCHANGE.search(_RE_VNEG.sub("", low)):
+        return "change"
+    return "proceed" if _RE_VOK.match(low) else "other"
 
 
 def advisor_outcome(inp):
-    """(verdict, model) as short log tokens; never raises, never returns free text."""
+    """(verdict, model, type) as short ASCII log tokens; never raises, never logs free text."""
     try:
         text = inp.get("last_assistant_message")
         if text is None and inp.get("agent_transcript_path"):
             text = Scan(inp["agent_transcript_path"], sidechain=True).last_text
         text = str(text or "")
         v = _RE_VERDICT.search(text)
-        verdict = _VERDICTS.get(v.group(1).lower(), "other") if v else "none"
+        verdict = _classify_verdict(v.group(1)) if v else "none"
         m = _RE_MODEL.search(text)
-        model = re.sub(r"[^\w.+-]", "", "-".join(m.group(1).split()))[:40] if m else ""
-        return verdict, model or "none"
+        line = m.group(1) if m else ""
+        cid = re.search(r"claude-[\w.-]+", line)
+        model = _ascii_token(cid.group(0) if cid else line.split("(")[0]) or "none"
+        return verdict, model, _ascii_token(inp.get("agent_type")) or "none"
     except Exception:
-        return "none", "none"
+        return "none", "none", "none"
 
 
 def subagent_stop(inp):
@@ -2053,8 +2069,8 @@ def subagent_stop(inp):
         sid = inp.get("session_id", "")
         if load_state(_done_key(sid, inp["agent_id"])).get("how") != "cancelled":  # TaskStop said so first
             mark_done(sid, str(inp["agent_id"]), "stopped")
-        verdict, model = advisor_outcome(inp)
-        log("consult-done", sid, agent=inp["agent_id"], verdict=verdict, model=model)
+        verdict, model, atype = advisor_outcome(inp)
+        log("consult-done", sid, agent=inp["agent_id"], type=atype, verdict=verdict, model=model)
     if CFG.mode != "full" or not CFG.subagent_stop:
         return
     active = inp.get("stop_hook_active")

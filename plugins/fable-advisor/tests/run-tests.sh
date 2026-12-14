@@ -2137,29 +2137,58 @@ vd_check() { # <agentId> <expected suffix> <label>
 }
 vd_stop vP "VERDICT: Proceed, the plan is sound.
 MODEL: Fable 5.2 (claude-fable-5-2)"
-vd_check vP "verdict=proceed model=Fable-5.2" "VD proceed verdict and model, the sentence is not logged"
+vd_check vP "type=fable-advisor:advisor verdict=proceed model=claude-fable-5-2" "VD proceed, claude id preferred, type logged"
 ! vd_line vP | grep -q "plan is sound" && ok "VD the verdict sentence never reaches the log" || no "free text logged"
-vd_stop vC "VERDICT: Change the plan: step 0 goes first but ...
-MODEL: Fable 5.2 (claude-fable-5-2)"
-vd_check vC "verdict=change model=Fable-5.2" "VD change"
-vd_stop vS "VERDICT: stop, wrong direction
-MODEL: Fable"
-vd_check vS "verdict=stop model=Fable" "VD stop"
-vd_stop vO "VERDICT: Looks fine to me
-MODEL: Fable"
-vd_check vO "verdict=other model=Fable" "VD other"
+vd_case() { # <id> <expected verdict> <verdict line text>
+  vd_stop "$1" "VERDICT: $3
+MODEL: Fable 5.2"
+  vd_check "$1" "type=fable-advisor:advisor verdict=$2 model=fable-5.2" "VD '$3' -> $2"
+}
+vd_case vC1 change "Change the plan: step 0 goes first but ..."
+vd_case vC2 change "Changes needed - step 0 first"
+vd_case vC3 change "Needs changes"
+vd_case vC4 change "Not merge-ready"
+vd_case vC5 change "Proceed, with one fix"
+vd_case vC6 change "Proceed with changes"
+vd_case vC7 change "Proceed after fixing X"
+vd_case vS1 stop "stop, wrong direction"
+vd_case vS2 stop "Do not proceed"
+vd_case vS3 stop "Don't merge"
+vd_case vS4 stop "Unsafe as it stands"
+vd_case vO1 other "Looks fine to me"
+vd_case vP1 proceed "no blocking weakness found"
+vd_case vP2 proceed "No changes needed"
+vd_case vP3 proceed "Merge-ready"
 vd_stop vN "Some findings with no labelled lines"
-vd_check vN "verdict=none model=none" "VD no VERDICT/MODEL lines give none"
-vd_stop vB "> **VERDICT:** Proceed
-**MODEL:** Fable 5.2"
-vd_check vB "verdict=proceed model=Fable-5.2" "VD bold and quoted labels"
-printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$(json_str "VERDICT: Revise step 2
-MODEL: Fable 5.2 (x)")" >"$WORK/vd-adv.jsonl"
+vd_check vN "type=fable-advisor:advisor verdict=none model=none" "VD no VERDICT/MODEL lines give none"
+vd_label() { # <id> <label text for verdict> <label text for model>
+  vd_stop "$1" "intro
+$2 Proceed
+$3 Fable 5.2"
+  vd_check "$1" "type=fable-advisor:advisor verdict=proceed model=fable-5.2" "VD label shape '$2'"
+}
+vd_label vL1 "> **VERDICT:**" "**MODEL:**"
+vd_label vL2 "- VERDICT:" "- MODEL:"
+vd_label vL3 "- **VERDICT:**" "- **MODEL:**"
+vd_label vL4 "### VERDICT:" "### MODEL:"
+vd_label vL5 "**VERDICT**:" "**MODEL**:"
+vd_stop vU "VERDICT: Proceed
+MODEL: Fäble 5.2"
+vd_check vU "type=fable-advisor:advisor verdict=proceed model=fble-5.2" "VD non-ASCII model is sanitised to ASCII"
+vd_stop vR "VERDICT: Proceed
+MODEL: I am Fable 5.2, model ID unknown but a very long prose answer follows here"
+[ "$(vd_line vR | sed 's/.*model=//' | wc -c)" -le 42 ] && ok "VD prose MODEL line is capped at 40 chars" || no "prose model uncapped" "$(vd_line vR)"
+{
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Reading files first"}]}}\n'
+  printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":%s}]}}\n' "$(json_str "grep hit: VERDICT: Stop")"
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$(json_str "VERDICT: Revise step 2
+MODEL: Fable 5.2")"
+} >"$WORK/vd-adv.jsonl"
 vd_stop vT - "$WORK/vd-adv.jsonl"
-vd_check vT "verdict=change model=Fable-5.2" "VD transcript fallback when last_assistant_message is absent"
+vd_check vT "type=fable-advisor:advisor verdict=change model=fable-5.2" "VD transcript fallback: the final message wins over interim text and tool results"
 vd_stop vX - "$WORK/does-not-exist.jsonl"
-vd_check vX "verdict=none model=none" "VD unreadable transcript logs none"
-[ -f "$FABLE_ADVISOR_HOME/state/$SID.done.vC.json" ] && ok "VD completion marker still written" || no "marker missing"
+vd_check vX "type=fable-advisor:advisor verdict=none model=none" "VD unreadable transcript logs none"
+[ -f "$FABLE_ADVISOR_HOME/state/$SID.done.vC1.json" ] && ok "VD completion marker still written" || no "marker missing"
 
 ! grep -q "event=hook-error" "$FABLE_ADVISOR_HOME/events.log" && ok "no hook failed open during the suite" || no "a hook errored" "$(grep "event=hook-error" "$FABLE_ADVISOR_HOME/events.log" | head -3)"
 

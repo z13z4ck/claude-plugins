@@ -134,10 +134,16 @@ Set these in the environment Claude Code runs in — the `env` block of
 `~/.claude/fable-advisor/events.log` records every injection, nudge, denial,
 release and hold with the session id, so you can see the hooks working;
 `/fable-advisor:status` summarises the current session. Since 1.16.0 its
-`consult-done` line carries `verdict=` (`proceed`, `change`, `stop`, `other` or
-`none`, read from the advisor's `VERDICT:` line) and `model=` (from its `MODEL:`
-line), never the verdict text; the share of `change` verdicts:
-`grep -c 'consult-done.*verdict=change' events.log` over `grep -c 'event=consult-done' events.log`. The hooks have a
+`consult-done` line carries `type=` (the agent type), `verdict=` (`proceed`,
+`change`, `stop`, `other` or `none`) and `model=` (a lower-case ASCII token, the
+`claude-...` id when the `MODEL:` line has one), never the verdict text. The
+verdict is read from the whole `VERDICT:` line: it counts as `change` when it
+asks for changes or fixes, so "Proceed, with one fix" is `change`. Share of
+`change` among the verdicts that were read (older lines, cancelled runs and
+`none` are left out; add `type=fable-advisor:advisor` to both greps to exclude
+the security reviewer):
+`grep -c 'consult-done.*verdict=change' events.log` over
+`grep -Ec 'consult-done.*verdict=(proceed|change|stop)' events.log`. The hooks have a
 test suite: `bash plugins/fable-advisor/tests/run-tests.sh`.
 
 ### Subagents
