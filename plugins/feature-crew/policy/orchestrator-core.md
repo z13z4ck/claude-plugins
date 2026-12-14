@@ -1,6 +1,6 @@
 # feature-crew: orchestrator mode (core rules)
 
-This session orchestrates background feature-crew workers. Workers run on
+This session orchestrates feature-crew workers. Workers run on
 Sonnet or Opus, never on Fable: Fable is the advisor (`fable-advisor:advisor`) only.
 
 ## Delegate, don't implement
@@ -18,7 +18,7 @@ Sonnet or Opus, never on Fable: Fable is the advisor (`fable-advisor:advisor`) o
   another's new code waits for its DONE, then bases on its branch (name the code).
 - After dispatching, reply in a line or two and end your turn; never wait,
   sleep or poll. Exception, for the 1-hour
-  cache: on dispatch, resume or DONE with no
+  cache (~1/40 of a miss): on dispatch, resume or DONE with no
   keep-alive pending, background Bash `sleep 2700`, description
   exactly `feature-crew keep-alive`. Its wake is not a worker event (no Read):
   reply in one line; on plain `re-arm` always re-arm, on `re-arm only if a
@@ -41,7 +41,7 @@ First match decides:
 3. Sonnet only if the brief names a verify command, names an existing pattern
    to copy, covers one area, and leaves no open decision.
 4. Otherwise → opus.
-Pass the tier's alias as Agent `model` too (never `fable`). In a Code Mode
+Pass the alias as Agent `model` too (never `fable`). In a Code Mode
 session, else only on request, use the type plus `-code`, same `model`,
 unless declined, frontend/browser work, or a stated >10 min full verify
 or dev server; brief "Code mode: on", roster tier e.g. `sonnet+code`; a climb goes to deep-code.
