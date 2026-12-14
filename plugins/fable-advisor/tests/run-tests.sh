@@ -188,13 +188,13 @@ md_case() {
 md_start() { CLAUDE_CONFIG_DIR="$MDD" FABLE_ADVISOR_HOME="$MDH" run_hook session-start "\"source\":\"${1:-startup}\""; }
 md_cmd() { MDOUT="$(printf '' | CLAUDE_CONFIG_DIR="$MDD" FABLE_ADVISOR_HOME="$MDH" bash "$BIN/hook.sh" claude-md "$@" 2>&1 | tr -d '\r')"; }
 md_count() { grep -c 'fable-advisor:begin' "$MDF" 2>/dev/null || true; }
-BEGIN_V1='<!-- fable-advisor:begin v2 -->'
+BEGIN_CUR='<!-- fable-advisor:begin v2 -->'
 
 new_transcript md
 md_case first
 md_start
 ctx="$(context_of "$HOOK_OUT")"
-[ -f "$MDF" ] && grep -qF "$BEGIN_V1" "$MDF" && grep -qF '<!-- fable-advisor:end -->' "$MDF" \
+[ -f "$MDF" ] && grep -qF "$BEGIN_CUR" "$MDF" && grep -qF '<!-- fable-advisor:end -->' "$MDF" \
   && ok "first startup creates CLAUDE.md with the v2 block" || no "block not written" "$(cat "$MDF" 2>/dev/null)"
 grep -qF "worth its cost" "$MDF" && grep -qF "Routine changes your tests verify" "$MDF" && ok "v2 block words rule 1 like the injected policy" || no "v2 wording" "$(cat "$MDF")"
 grep -q "## Advisor policy (fable-advisor)" "$MDF" && grep -q '\[fable-advisor\]' "$MDF" \
@@ -276,7 +276,7 @@ grep -q '"version": 2' "$MDH/claude-md.json" && ok "upgrade updates the stamp" |
 
 # A current block written elsewhere (no stamp yet): left alone, stamp written.
 md_case adopt
-printf '%s\nhand-edited\n<!-- fable-advisor:end -->\n' "$BEGIN_V1" >"$MDF"
+printf '%s\nhand-edited\n<!-- fable-advisor:end -->\n' "$BEGIN_CUR" >"$MDF"
 cp "$MDF" "$MDC/orig"
 md_start
 cmp -s "$MDF" "$MDC/orig" && [ -f "$MDH/claude-md.json" ] && ! contains "$(context_of "$HOOK_OUT")" "CLAUDE.md" \
@@ -284,7 +284,7 @@ cmp -s "$MDF" "$MDC/orig" && [ -f "$MDH/claude-md.json" ] && ! contains "$(conte
 
 # A begin marker without an end marker is never rewritten.
 md_case malformed
-printf 'x\n%s\nno end\n' "$BEGIN_V1" >"$MDF"
+printf 'x\n%s\nno end\n' "$BEGIN_CUR" >"$MDF"
 cp "$MDF" "$MDC/orig"
 md_start
 cmp -s "$MDF" "$MDC/orig" && ok "unterminated block: file left alone" || no "malformed file rewritten" "$(cat "$MDF")"
@@ -367,7 +367,7 @@ case "$(uname -s)" in
     printf 'dotfile\n' >"$MDC/real.md"
     ln -s "$MDC/real.md" "$MDF"
     md_start
-    [ -L "$MDF" ] && grep -qF "$BEGIN_V1" "$MDC/real.md" && ok "symlinked CLAUDE.md: link kept, target updated" || no "symlink replaced"
+    [ -L "$MDF" ] && grep -qF "$BEGIN_CUR" "$MDC/real.md" && ok "symlinked CLAUDE.md: link kept, target updated" || no "symlink replaced"
     ;;
 esac
 
@@ -385,7 +385,7 @@ cmp -s "$MDF" "$MDC/orig" && ok "BOM file: remove restores the original bytes" |
 md_case bomtop
 printf '\xef\xbb\xbf<!-- fable-advisor:begin v0 -->\nold\n<!-- fable-advisor:end -->\nafter\n' >"$MDF"
 md_start
-[ "$(head -c 3 "$MDF" | od -An -tx1 | tr -d ' ')" = "efbbbf" ] && [ "$(md_count)" = "1" ] && grep -qF "$BEGIN_V1" "$MDF" && [ "$(tail -n 1 "$MDF")" = "after" ] \
+[ "$(head -c 3 "$MDF" | od -An -tx1 | tr -d ' ')" = "efbbbf" ] && [ "$(md_count)" = "1" ] && grep -qF "$BEGIN_CUR" "$MDF" && [ "$(tail -n 1 "$MDF")" = "after" ] \
   && ok "block at the very top after a BOM is found and replaced in place" || no "BOM-top block mishandled" "$(od -c "$MDF" | head -4)"
 md_case new
 md_start
@@ -399,7 +399,7 @@ md_start
   && ok "duplicate blocks collapse to one on refresh" || no "duplicates kept" "$(cat "$MDF")"
 md_cmd install
 [ "$(md_count)" = "1" ] && ok "install after collapse stays at one block" || no "install duplicated"
-printf '\n%s\nx\n<!-- fable-advisor:end -->\n' "$BEGIN_V1" >>"$MDF"
+printf '\n%s\nx\n<!-- fable-advisor:end -->\n' "$BEGIN_CUR" >>"$MDF"
 md_cmd install
 [ "$(md_count)" = "1" ] && ok "install collapses a current-version duplicate" || no "install kept duplicate" "$(cat "$MDF")"
 md_cmd remove
@@ -523,7 +523,7 @@ print("ok")
 ls -a "$MDD" | grep -q '\.tmp' && no "tmp file left after churn" || ok "no tmp files left after churn"
 
 # The shared session-start runs above wrote into the throwaway config dir only.
-grep -qF "$BEGIN_V1" "$CLAUDE_CONFIG_DIR/CLAUDE.md" && ok "suite-wide startup runs write to the temp CLAUDE_CONFIG_DIR" || no "temp config dir not used"
+grep -qF "$BEGIN_CUR" "$CLAUDE_CONFIG_DIR/CLAUDE.md" && ok "suite-wide startup runs write to the temp CLAUDE_CONFIG_DIR" || no "temp config dir not used"
 
 # =============================================================================
 section "prompt nudges"
