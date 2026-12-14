@@ -2,19 +2,17 @@
 name: advisor
 description: >-
   Senior advisor on Anthropic's top-tier model (Fable — dispatched via the
-  `fable` alias, which tracks the newest Fable release). A consultation pays
-  off on decisions that are costly to reverse: it brings a fresh,
-  file-grounded context without the session's assumptions, and a stronger
-  model than the session may run on. Consult it when a fresh,
-  file-grounded read is worth its cost: a decision that is costly to reverse (data model, public interface,
-  new dependency, deleting or rewriting a module), a plan over ~3 files you
+  `fable` alias, which tracks the newest Fable release). It brings a fresh context without the
+  session's assumptions, and a stronger model than the session may run on. Consult it when a fresh,
+  file-grounded read is worth its cost: a decision that is costly to
+  reverse (architecture, data model, public interface, new dependency, deleting or rewriting a module), a plan over ~3 files you
   are unsure of, two failed fix attempts on the same bug or a test failure you
   cannot explain, and whenever the user asks for a review or a second opinion
   or says "ask the advisor". Routine changes your tests verify do not need
   it. Read-only: it critiques and
   recommends, it never implements. If the built-in Claude Code
   advisor tool is unavailable, use this agent instead; that tool refusing is
-  no reason to skip a consultation. Plugin hooks enforce this policy:
+  no reason to skip a consultation. Plugin hooks still gate two cases:
   ExitPlanMode is denied until the plan was sent here and the verdict is
   back, and a turn that edits 4+ files with no consultation is held at its
   end for a verification review, so consulting early is cheaper than being

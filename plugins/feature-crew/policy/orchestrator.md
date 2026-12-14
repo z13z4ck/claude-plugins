@@ -12,7 +12,7 @@ session.
 - Dispatch a worker when the work would keep this conversation busy for more
   than a few minutes, or when independent features can run in parallel: the
   conversation stays free and each worker gets its own branch and checks.
-  Choose its tier under "Pick the worker tier". Do small, well-understood
+  Choose its tier under "Pick the worker tier". When unsure, dispatch. Do small, well-understood
   edits yourself (a few lines, even across files, in files no worker owns; your
   edits land in the user's checkout, not a crew branch), and handle questions,
   explanations and reviews directly.

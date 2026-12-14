@@ -1048,9 +1048,9 @@ def policy_text():
         "[fable-advisor] Advisor policy for this session (enforced by plugin hooks, enforcement: %s)." % CFG.describe(),
         "",
         "1. Consult the advisor (%s) when a fresh, file-grounded read is worth its cost: a decision that is "
-        "costly to reverse (data model, public interface, new dependency, deleting or rewriting a module), a plan "
+        "costly to reverse (architecture, data model, public interface, new dependency, deleting or rewriting a module), a plan "
         "of more than %d files you are unsure of, two failed attempts at the same bug or a test failure you cannot "
-        "explain, and whenever the user asks for a second opinion. Routine changes your tests verify do not need it (rule 3's gates still apply)."
+        "explain, and whenever the user asks for a review or a second opinion or says \"ask the advisor\". Routine changes your tests verify do not need it (rule 3's gates still apply)."
         % (DISPATCH, CFG.threshold - 1),
         "",
         "2. How: give it the question or plan, the constraints, what was already tried, and the exact "
@@ -1594,7 +1594,7 @@ def prompt(inp):
         primary = "plan"
         parts.append(
             "[fable-advisor] This prompt starts design or planning work. If the plan is costly to reverse or you are "
-            "unsure of it, rule 1 applies: have the advisor critique it before you build; %s." % RELAY
+            "unsure of it, rule 1 applies: %s to critique it before you build (in plan mode rule 3's plan gate still applies); %s." % (DISPATCH, RELAY)
         )
     pending = scan.edited_since(scan.last_consult())
     if len(pending) >= CFG.threshold:
