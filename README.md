@@ -71,9 +71,10 @@ sent to the advisor, and hold a turn that edited four or more files
 unadvised once at its end, asking for a verification review of the
 finished change before it finishes (Bash heredocs and `sed -i` count;
 git-ignored files such as scratch notes do not). On Fable or Mythos sessions the plan gate and
-the hold are skipped (same tier as the advisor) unless set explicitly. A mid-turn nudge at four
+the hold are skipped (same tier as the advisor) unless `FABLE_ADVISOR_PLAN_GATE=1` or
+`FABLE_ADVISOR_STOP_AUDIT=1` (the review reminders follow the latter). A mid-turn nudge at four
 files is opt-in (`FABLE_ADVISOR_EDIT_WATCH=1`), and on by default only
-where the stop audit or prompt nudges are off, or in `nudge` mode. Background workers — by default
+where the stop audit or prompt nudges are off (not on Fable/Mythos sessions), or in `nudge` mode. Background workers — by default
 feature-crew's six: `feature-builder`, `feature-builder-sonnet` and
 `feature-builder-deep`, and their Code Mode variants
 `feature-builder-code`, `feature-builder-sonnet-code` and
