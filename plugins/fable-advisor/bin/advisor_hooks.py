@@ -190,7 +190,7 @@ class Config:
         self.home = _msys_to_win(os.environ.get("FABLE_ADVISOR_HOME")) or os.path.join(
             _config_dir(), "fable-advisor")
 
-    def describe(self, tp=None):
+    def describe(self, tp=None, generic=True):
         """tp: the session transcript when known; None (SessionStart startup) keeps a generic note."""
         if self.mode == "off":
             return "off"
@@ -198,7 +198,8 @@ class Config:
             if not on:
                 return "off"
             if tp is None:
-                return text + ", skipped on Fable/Mythos sessions"
+                explicit = (os.environ.get(env) or "").strip()
+                return text if explicit or not generic else text + " (skipped on Fable/Mythos sessions)"
             return "skipped for this session (Fable/Mythos)" if _same_tier_session(tp, env) else text
         layers = [
             "plan gate " + gate(self.plan_gate and self.mode == "full", "on", "FABLE_ADVISOR_PLAN_GATE"),
@@ -1990,7 +1991,7 @@ def stop_audit(inp):
 
 def worker_policy_text():
     return "\n".join([
-        "[fable-advisor] Advisor policy for this worker (enforced by fable-advisor hooks: %s)." % CFG.describe(),
+        "[fable-advisor] Advisor policy for this worker (enforced by fable-advisor hooks: %s)." % CFG.describe(generic=False),
         "",
         "You work in your own tree; the session that started you cannot see your files. Consult the "
         "advisor yourself: %s. Budget: at most two planned consultations — one on the design, only when "

@@ -1739,6 +1739,8 @@ run_hook status ''
 contains "$HOOK_OUT" "plan gate on" && contains "$HOOK_OUT" "stop audit on at 4" && ok "status on an Opus session keeps the gates on" || no "status text on Opus" "$HOOK_OUT"
 new_transcript std3; run_hook session-start '"source":"startup"'
 contains "$(context_of "$HOOK_OUT")" "skipped on Fable/Mythos" && ok "startup policy header says the gates skip Fable/Mythos sessions" || no "startup header text" "$HOOK_OUT"
+FABLE_ADVISOR_PLAN_GATE=1 run_hook session-start '"source":"startup"'
+! contains "$(context_of "$HOOK_OUT")" "plan gate on (skipped" && ok "explicit PLAN_GATE=1: the startup header does not claim a skip" || no "header claims skip despite explicit env"
 new_transcript stsc; t_model claude-opus-5-5
 printf '{"type":"assistant","isSidechain":true,"message":{"model":"claude-fable-5-1","role":"assistant","content":[{"type":"text","text":"x"}]}}\n' >>"$T"
 t_prompt "plan it"; t_enter_plan; run_hook plan-gate '"tool_name":"ExitPlanMode"'

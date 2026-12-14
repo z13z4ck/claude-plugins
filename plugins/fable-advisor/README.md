@@ -341,7 +341,7 @@ Fable or Mythos, since the Fable advisor is then the same tier as the session
 and the review adds cost without a measured gain (2026-12-13 bench; "Unhobbling
 agent harnesses"). Setting `FABLE_ADVISOR_PLAN_GATE` or `FABLE_ADVISOR_STOP_AUDIT`
 explicitly keeps that gate on. The model is read from the session transcript; an
-unknown model keeps the gates on. Each skip is logged as `plan-gate-skip` or
+unknown model keeps the gates on. Each skip is logged (the plan-gate skip only when no consultation already passed it, since 1.18.1) as `plan-gate-skip` or
 `stop-audit-skip` (the audit logs only when it would have held) with `reason=same-tier`. Workers, the edit tally, nudges, the
 background gate and thresholds are unchanged. Found in the 2026-12-14 harness audit.
 
