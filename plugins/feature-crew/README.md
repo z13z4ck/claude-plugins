@@ -370,8 +370,8 @@ verbatim, when to Read the full policy) to
 every 10th user prompt when `FEATURE_CREW_REFRESH=on`. Since 0.13.0 it is off by default: the core policy is re-injected after compaction and current models keep rules stated once. Keep-alive wakes, task notifications and worker
 reports neither count nor get it. The block is byte-identical every time
 and appended to the conversation, so the cached prompt prefix is untouched.
-The count is kept in the same `.keepalive` state file, so every session
-with the plugin on now writes one (a few bytes; nothing prunes the ledger
+The count is kept in the same `.keepalive` state file, so with the refresher on every session
+with the plugin on writes one (a few bytes; nothing prunes the ledger
 folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=on` turns it on.
 
 ## Limits (from the Claude Code docs)

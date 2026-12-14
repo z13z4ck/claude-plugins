@@ -122,9 +122,9 @@ Set these in the environment Claude Code runs in — the `env` block of
 |---|---|---|
 | `FABLE_ADVISOR_ENFORCE` | `full` | `nudge` keeps the context injection but never denies or holds, except the background gate, which prevents a stalled worker; `off` silences every hook. |
 | `FABLE_ADVISOR_FILE_THRESHOLD` | `4` | Distinct files that trigger the edit watch and the stop audit. The injected policy says "more than N−1 files" accordingly. |
-| `FABLE_ADVISOR_PLAN_GATE` | `1` | `0` disables the `ExitPlanMode` gate. |
+| `FABLE_ADVISOR_PLAN_GATE` | on, except on Fable/Mythos sessions | `0` disables the `ExitPlanMode` gate; `1` keeps it on for a Fable or Mythos session, where it is skipped when unset (1.18.0). |
 | `FABLE_ADVISOR_EDIT_WATCH` | on unless the stop audit and prompt nudges cover it | The main-session edit-count nudge. Unset, it is off in `full` mode with the stop audit and prompt nudges on, and on otherwise (`nudge` mode, `FABLE_ADVISOR_STOP_AUDIT=0` or `FABLE_ADVISOR_PROMPT_NUDGE=0`); `1` forces it on, `0` off. The edit tally the stop audit and the worker hold read is kept either way, so `0` no longer skips the per-edit transcript scan. The stop audit is per turn: edits spread over turns surface only in the next prompt's pending-edits line, so without prompt nudges the nudge stays on. |
-| `FABLE_ADVISOR_STOP_AUDIT` | `1` | `0` disables the end-of-turn hold. |
+| `FABLE_ADVISOR_STOP_AUDIT` | on, except on Fable/Mythos sessions | `0` disables the end-of-turn hold; `1` keeps it on for a Fable or Mythos session, where it is skipped when unset (1.18.0). |
 | `FABLE_ADVISOR_PROMPT_NUDGE` | `1` | `0` disables per-prompt nudges, the pending-edits line included. Unless `FABLE_ADVISOR_EDIT_WATCH` is set, it also turns the edit nudge back on, since nothing else then flags edits spread over turns. |
 | `FABLE_ADVISOR_SUBAGENTS` | `feature-crew:feature-builder,feature-crew:feature-builder-sonnet,feature-crew:feature-builder-deep,feature-crew:feature-builder-code,feature-crew:feature-builder-sonnet-code,feature-crew:feature-builder-deep-code` | Comma-separated subagent types enforced as workers (plugin-scoped name or bare frontmatter name, compared whole: `feature-builder` matches neither `feature-builder-sonnet` nor `feature-builder-deep`). `none` turns worker enforcement off. Since 1.10.2 the default includes feature-crew's deep worker, since 1.11.0 its Sonnet-tier worker (feature-crew 0.5.0), and since 1.14.0 the `-code` variant of each. If you set this variable, list all six feature-crew workers. |
 | `FABLE_ADVISOR_SUBAGENT_STOP` | `1` | `0` disables the worker hold; the worker policy stays (workers get no edit nudge since 1.10.3). |
@@ -340,7 +340,7 @@ and the review adds cost without a measured gain (2026-12-13 bench; "Unhobbling
 agent harnesses"). Setting `FABLE_ADVISOR_PLAN_GATE` or `FABLE_ADVISOR_STOP_AUDIT`
 explicitly keeps that gate on. The model is read from the session transcript; an
 unknown model keeps the gates on. Each skip is logged as `plan-gate-skip` or
-`stop-audit-skip` with `reason=same-tier`. Workers, the edit tally, nudges, the
+`stop-audit-skip` (the audit logs only when it would have held) with `reason=same-tier`. Workers, the edit tally, nudges, the
 background gate and thresholds are unchanged. Found in the 2026-12-14 harness audit.
 
 1.17.0 rewords policy rule 1 and the decision and plan prompt nudges to say

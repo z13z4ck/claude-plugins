@@ -1700,6 +1700,9 @@ for m in claude-fable-5-1 claude-mythos-5; do
   [ -z "$HOOK_OUT" ] && grep -q "event=stop-audit-skip.*reason=same-tier" "$FABLE_ADVISOR_HOME/events.log" \
     && ok "$m: stop audit skipped and logged" || no "$m stop audit not skipped" "$HOOK_OUT"
 done
+new_transcript stz claude-fable-5-1; t_model claude-fable-5-1; t_prompt "hi"; t_edit a.py
+: >"$FABLE_ADVISOR_HOME/events.log"; run_hook stop-audit '"stop_hook_active":false'
+! grep -q "stop-audit-skip" "$FABLE_ADVISOR_HOME/events.log" && ok "below-threshold Fable stop logs no skip" || no "skip logged below threshold"
 for m in claude-opus-5-5 ""; do
   st_plan "stpo-$m" "$m"
   [ "$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecision)" = "deny" ] && ok "model '${m:-unknown}': plan gate still denies" || no "plan gate skipped for '$m'" "$HOOK_OUT"
