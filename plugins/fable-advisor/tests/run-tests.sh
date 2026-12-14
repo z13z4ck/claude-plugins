@@ -1714,6 +1714,38 @@ FABLE_ADVISOR_PLAN_GATE=1 st_plan stpe claude-fable-5-1
 FABLE_ADVISOR_STOP_AUDIT=1 st_stop stse claude-fable-5-1
 [ -n "$HOOK_OUT" ] && ok "explicit STOP_AUDIT=1 keeps the audit on for Fable" || no "explicit stop audit ignored"
 
+# 1.18.1 follow-ups
+st_edits() { new_transcript "$1"; [ -n "${2:-}" ] && t_model "$2"; t_prompt "go"; t_edit a.py; t_edit b.py; t_edit c.py; t_edit d.py; }
+for m in claude-fable-5-1 claude-opus-5-5; do
+  st_edits "stn-$m" "$m"; run_hook prompt "\"prompt\":$(json_str "ok carry on")"
+  pl="$(contains "$(context_of "$HOOK_OUT")" "distinct files have been edited" && echo yes || echo no)"
+  st_edits "stt-$m" "$m"; ctx="$(context_of "$(run_hook session-start '"source":"resume"'; echo "$HOOK_OUT")")"
+  tl="$(contains "$ctx" "over the threshold" && echo yes || echo no)"
+  tc="$(contains "$ctx" "4 distinct file(s) edited" && echo yes || echo no)"
+  if [ "$m" = claude-fable-5-1 ]; then
+    [ "$pl" = no ] && [ "$tl" = no ] && [ "$tc" = yes ] && ok "$m: no pending-edits line, no tally consult line, count kept" || no "$m nag on same tier" "$pl $tl $tc"
+  else
+    [ "$pl" = yes ] && [ "$tl" = yes ] && ok "$m: pending-edits and tally consult lines stay" || no "$m lost its nag" "$pl $tl"
+  fi
+done
+new_transcript stnu; t_model claude-fable-5-1; t_prompt "plan it"; t_enter_plan
+FABLE_ADVISOR_ENFORCE=nudge run_hook plan-gate '"tool_name":"ExitPlanMode"'
+contains "$(context_of "$HOOK_OUT")" "has not been reviewed" && ok "nudge mode on Fable: the plan nudge is still emitted" || no "nudge lost on Fable" "$HOOK_OUT"
+new_transcript std; t_model claude-fable-5-1
+run_hook status ''
+contains "$HOOK_OUT" "plan gate skipped" && contains "$HOOK_OUT" "stop audit skipped" && ok "status on a Fable session says the gates are skipped" || no "status text on Fable" "$HOOK_OUT"
+new_transcript std2; t_model claude-opus-5-5
+run_hook status ''
+contains "$HOOK_OUT" "plan gate on" && contains "$HOOK_OUT" "stop audit on at 4" && ok "status on an Opus session keeps the gates on" || no "status text on Opus" "$HOOK_OUT"
+new_transcript std3; run_hook session-start '"source":"startup"'
+contains "$(context_of "$HOOK_OUT")" "skipped on Fable/Mythos" && ok "startup policy header says the gates skip Fable/Mythos sessions" || no "startup header text" "$HOOK_OUT"
+FABLE_ADVISOR_PLAN_GATE=1 run_hook session-start '"source":"startup"'
+! contains "$(context_of "$HOOK_OUT")" "plan gate on (skipped" && ok "explicit PLAN_GATE=1: the startup header does not claim a skip" || no "header claims skip despite explicit env"
+new_transcript stsc; t_model claude-opus-5-5
+printf '{"type":"assistant","isSidechain":true,"message":{"model":"claude-fable-5-1","role":"assistant","content":[{"type":"text","text":"x"}]}}\n' >>"$T"
+t_prompt "plan it"; t_enter_plan; run_hook plan-gate '"tool_name":"ExitPlanMode"'
+[ "$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecision)" = "deny" ] && ok "a sidechain Fable row does not make an Opus session read as Fable" || no "sidechain row leaked" "$HOOK_OUT"
+
 # =============================================================================
 section "async consultations (1.14.0): a launched advisor counts once its verdict is back"
 # Live on Claude Code 2.1.341 every Agent call returns at once with

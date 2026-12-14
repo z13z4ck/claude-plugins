@@ -190,13 +190,21 @@ class Config:
         self.home = _msys_to_win(os.environ.get("FABLE_ADVISOR_HOME")) or os.path.join(
             _config_dir(), "fable-advisor")
 
-    def describe(self):
+    def describe(self, tp=None, generic=True):
+        """tp: the session transcript when known; None (SessionStart startup) keeps a generic note."""
         if self.mode == "off":
             return "off"
+        def gate(on, text, env):
+            if not on:
+                return "off"
+            if tp is None:
+                explicit = (os.environ.get(env) or "").strip()
+                return text if explicit or not generic else text + " (skipped on Fable/Mythos sessions)"
+            return "skipped for this session (Fable/Mythos)" if _same_tier_session(tp, env) else text
         layers = [
-            "plan gate " + ("on" if self.plan_gate and self.mode == "full" else "off"),
+            "plan gate " + gate(self.plan_gate and self.mode == "full", "on", "FABLE_ADVISOR_PLAN_GATE"),
             "edit watch " + ("on at %d files" % self.threshold if self.edit_watch else "off"),
-            "stop audit " + ("on at %d files" % self.threshold if self.stop_audit and self.mode == "full" else "off"),
+            "stop audit " + gate(self.stop_audit and self.mode == "full", "on at %d files" % self.threshold, "FABLE_ADVISOR_STOP_AUDIT"),
             "prompt nudges " + ("on" if self.prompt_nudge else "off"),
             "workers " + (", ".join(self.workers) if self.workers else "off"),
             # On in nudge mode too: it prevents a stalled worker, not a skipped consultation.
@@ -1045,9 +1053,9 @@ def _list_files(files, limit=8):
 # --- policy text ------------------------------------------------------------
 
 
-def policy_text():
+def policy_text(tp=None):
     lines = [
-        "[fable-advisor] Advisor policy for this session (enforced by plugin hooks, enforcement: %s)." % CFG.describe(),
+        "[fable-advisor] Advisor policy for this session (enforced by plugin hooks, enforcement: %s)." % CFG.describe(tp),
         "",
         "1. Consult the advisor (%s) when a fresh, file-grounded read is worth its cost: a decision that is "
         "costly to reverse (architecture, data model, public interface, new dependency, deleting or rewriting a module), a plan "
@@ -1518,8 +1526,8 @@ def session_start(inp):
     reap_state()
     sid = inp.get("session_id", "")
     source = inp.get("source") or "startup"
-    text = policy_text()
     tp = inp.get("transcript_path")
+    text = policy_text(tp if source in ("resume", "compact") else None)
     if source in ("resume", "compact") and tp and os.path.isfile(tp):
         scan = Scan(tp)
         pending = _drop_gitignored(scan.edited_since(scan.last_consult()), sid)  # as status counts them
@@ -1527,7 +1535,7 @@ def session_start(inp):
             "\n\nSession so far: %d advisor consultation(s); %d distinct file(s) edited since the last one."
             % (len(scan.consults), len(pending))
         )
-        if len(pending) >= CFG.threshold:
+        if len(pending) >= CFG.threshold and not _same_tier_session(tp, "FABLE_ADVISOR_STOP_AUDIT"):
             text += " That is over the threshold — consult before the next substantive edit."
     if source == "startup":
         try:
@@ -1601,7 +1609,7 @@ def prompt(inp):
     pending = scan.edited_since(scan.last_consult())
     if len(pending) >= CFG.threshold:
         pending = _drop_gitignored(pending, sid)  # only near the threshold: it asks git
-    if len(pending) >= CFG.threshold:
+    if len(pending) >= CFG.threshold and not _same_tier_session(tp, "FABLE_ADVISOR_STOP_AUDIT"):
         parts.append(
             "[fable-advisor] %d distinct files have been edited since the last advisor consultation (%s). "
             "Get that change set reviewed before extending or committing it." % (len(pending), _list_files(pending))
@@ -1619,9 +1627,6 @@ def plan_gate(inp):
     if Scope(inp).kind != "main":
         return
     sid = inp.get("session_id", "")
-    if _same_tier_session(tp, "FABLE_ADVISOR_PLAN_GATE"):
-        log("plan-gate-skip", sid, reason="same-tier")
-        return
     scan = Scan(tp)
     start = scan.plan_episode_start()
     state = load_state(sid)
@@ -1656,6 +1661,9 @@ def plan_gate(inp):
     if CFG.mode == "nudge":
         context("PreToolUse", reason)
         log("plan-gate-nudge", sid)
+        return
+    if _same_tier_session(tp, "FABLE_ADVISOR_PLAN_GATE"):  # skips only the deny/wait path
+        log("plan-gate-skip", sid, reason="same-tier")
         return
     if len(prior) >= 2 and not waiting:
         # Context only: the normal ExitPlanMode approval prompt still runs, so the
@@ -1713,6 +1721,8 @@ def session_model_effort(path):
     try:
         with open(path, "r", errors="replace") as f:
             for line in f:
+                if '"isSidechain":true' in line.replace(" ", ""):
+                    continue  # subagent rows must not decide the main session's model
                 if '"model"' in line:
                     m = _RE_ROW_MODEL.search(line)
                     if m:
@@ -1981,7 +1991,7 @@ def stop_audit(inp):
 
 def worker_policy_text():
     return "\n".join([
-        "[fable-advisor] Advisor policy for this worker (enforced by fable-advisor hooks: %s)." % CFG.describe(),
+        "[fable-advisor] Advisor policy for this worker (enforced by fable-advisor hooks: %s)." % CFG.describe(generic=False),
         "",
         "You work in your own tree; the session that started you cannot see your files. Consult the "
         "advisor yourself: %s. Budget: at most two planned consultations — one on the design, only when "
@@ -2212,7 +2222,7 @@ def status(inp):
     tp = inp.get("transcript_path") or _newest_transcript(inp.get("cwd"))
     sid = inp.get("session_id") or (os.path.basename(tp)[:-6] if tp else "")
     out = ["fable-advisor status"]
-    out.append("  enforcement: %s" % CFG.describe())
+    out.append("  enforcement: %s" % CFG.describe(tp if tp and os.path.isfile(tp) else None))
     out.append("  python3: %s" % (sys.executable or "python3"))
     if not tp or not os.path.isfile(tp):
         out.append("  transcript: not found (no session transcript for this directory yet)")
@@ -2240,8 +2250,9 @@ def status(inp):
         len(pending), "" if not pending else " (" + _list_files(pending) + ")",
         "" if len(edited) == len(pending) else "; %d git-ignored, not counted" % (len(edited) - len(pending))))
     if len(pending) >= CFG.threshold:
-        then = ["the next prompt will be flagged"] if CFG.prompt_nudge else []
-        if CFG.stop_audit and CFG.mode == "full":
+        same = _same_tier_session(tp, "FABLE_ADVISOR_STOP_AUDIT")
+        then = ["the next prompt will be flagged"] if CFG.prompt_nudge and not same else []
+        if CFG.stop_audit and CFG.mode == "full" and not same:
             then.append("a turn that edits %d+ unadvised files is held once at its end" % CFG.threshold)
         out.append("  -> over the %d-file threshold%s" % (CFG.threshold, ": " + "; ".join(then) if then else ""))
     events = []

@@ -18,7 +18,7 @@ workspaces that any agent can walk.
 
 | Plugin | What it does |
 |---|---|
-| [fable-advisor](plugins/fable-advisor/README.md) | A read-only second-opinion advisor on Fable (the `fable` alias — Fable 5.2 today) with a labelled Opus fallback, plus hooks that enforce consulting it: policy at every session start, `ExitPlanMode` gated, unadvised multi-file turns held for review — inside background workers too |
+| [fable-advisor](plugins/fable-advisor/README.md) | A read-only second-opinion advisor on Fable (the `fable` alias — Fable 5.2 today) with a labelled Opus fallback, plus hooks that enforce consulting it: policy at every session start, `ExitPlanMode` gated, unadvised multi-file turns held for review (the plan gate and hold are skipped on Fable/Mythos sessions) — inside background workers too |
 | [feature-crew](plugins/feature-crew/README.md) | Turn one session into an orchestrator: features you ask for are built by background Sonnet or Opus workers (Fable is the advisor only), each on its own `crew/*` branch in its own worktree, while your conversation stays free — with one climb to a deep (Opus `xhigh`) worker when one fails its checks |
 | [advisor-select](plugins/advisor-select/README.md) | Pick which model advises this session (`opus`, `sonnet`, `haiku`, `fable`) — e.g. main conversation on Sonnet, second opinions from Opus |
 | [pause-resume](plugins/pause-resume/README.md) | Freeze a running agent between tool calls and thaw it later with context intact — for moving locations, losing connectivity, or sleeping the laptop mid-task |
@@ -70,7 +70,8 @@ notices), deny `ExitPlanMode` until the plan has been
 sent to the advisor, and hold a turn that edited four or more files
 unadvised once at its end, asking for a verification review of the
 finished change before it finishes (Bash heredocs and `sed -i` count;
-git-ignored files such as scratch notes do not). A mid-turn nudge at four
+git-ignored files such as scratch notes do not). On Fable or Mythos sessions the plan gate and
+the hold are skipped (same tier as the advisor) unless set explicitly. A mid-turn nudge at four
 files is opt-in (`FABLE_ADVISOR_EDIT_WATCH=1`), and on by default only
 where the stop audit or prompt nudges are off, or in `nudge` mode. Background workers — by default
 feature-crew's six: `feature-builder`, `feature-builder-sonnet` and
@@ -140,8 +141,8 @@ it once. A 45-minute background keep-alive keeps the main session's 1-hour
 prompt cache warm while workers run and for about 2 hours after the last
 activity; it stays off in unattended `claude -p` runs and in Code Mode
 sessions, and `FEATURE_CREW_KEEPALIVE=off` turns it off. A short rules
-refresher on every 10th prompt replaces most full-policy re-reads
-(`FEATURE_CREW_REFRESH=off`).
+refresher on every 10th prompt is off by default
+(`FEATURE_CREW_REFRESH=on` turns it on).
 Use feature-crew 0.11.0 with fable-advisor 1.14.0 or later.
 Limits and worktree housekeeping:
 [plugins/feature-crew](plugins/feature-crew/README.md).
