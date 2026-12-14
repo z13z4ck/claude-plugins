@@ -16,7 +16,8 @@ description: >-
   ExitPlanMode is denied until the plan was sent here and the verdict is
   back, and a turn that edits 4+ files with no consultation is held at its
   end for a verification review, so consulting early is cheaper than being
-  held later.
+  held later. Both gates are skipped on Fable/Mythos sessions unless
+  FABLE_ADVISOR_PLAN_GATE / FABLE_ADVISOR_STOP_AUDIT is set explicitly.
 tools: Read, Grep, Glob
 model: fable
 effort: high
