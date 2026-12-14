@@ -188,18 +188,19 @@ md_case() {
 md_start() { CLAUDE_CONFIG_DIR="$MDD" FABLE_ADVISOR_HOME="$MDH" run_hook session-start "\"source\":\"${1:-startup}\""; }
 md_cmd() { MDOUT="$(printf '' | CLAUDE_CONFIG_DIR="$MDD" FABLE_ADVISOR_HOME="$MDH" bash "$BIN/hook.sh" claude-md "$@" 2>&1 | tr -d '\r')"; }
 md_count() { grep -c 'fable-advisor:begin' "$MDF" 2>/dev/null || true; }
-BEGIN_V1='<!-- fable-advisor:begin v1 -->'
+BEGIN_V1='<!-- fable-advisor:begin v2 -->'
 
 new_transcript md
 md_case first
 md_start
 ctx="$(context_of "$HOOK_OUT")"
 [ -f "$MDF" ] && grep -qF "$BEGIN_V1" "$MDF" && grep -qF '<!-- fable-advisor:end -->' "$MDF" \
-  && ok "first startup creates CLAUDE.md with the v1 block" || no "block not written" "$(cat "$MDF" 2>/dev/null)"
+  && ok "first startup creates CLAUDE.md with the v2 block" || no "block not written" "$(cat "$MDF" 2>/dev/null)"
+grep -qF "worth its cost" "$MDF" && grep -qF "Routine changes your tests verify" "$MDF" && ok "v2 block words rule 1 like the injected policy" || no "v2 wording" "$(cat "$MDF")"
 grep -q "## Advisor policy (fable-advisor)" "$MDF" && grep -q '\[fable-advisor\]' "$MDF" \
   && ok "block has the heading and defers to an injected [fable-advisor] policy" || no "block content wrong" "$(cat "$MDF")"
 ! grep -qE '[0-9]+ files' "$MDF" && ok "block hardcodes no file threshold" || no "block hardcodes a threshold"
-[ -f "$MDH/claude-md.json" ] && grep -q '"version": 1' "$MDH/claude-md.json" \
+[ -f "$MDH/claude-md.json" ] && grep -q '"version": 2' "$MDH/claude-md.json" \
   && ok "stamp records the block version" || no "stamp missing" "$(cat "$MDH/claude-md.json" 2>/dev/null)"
 contains "$ctx" "Advisor policy for this session" && ok "the policy is still injected" || no "policy lost" "$ctx"
 contains "$ctx" "when a fresh, file-grounded read is worth its cost" && contains "$ctx" "(rule 3's gates still apply)" \
@@ -252,7 +253,7 @@ md_start
 py -c '
 import sys
 t = open(sys.argv[1], encoding="utf-8", newline="").read()
-assert t.startswith("# Mine\n\nkeep this\n\n<!-- fable-advisor:begin v1 -->\n"), repr(t[:80])
+assert t.startswith("# Mine\n\nkeep this\n\n<!-- fable-advisor:begin v2 -->\n"), repr(t[:80])
 assert t.endswith("<!-- fable-advisor:end -->\n"), repr(t[-40:])
 ' "$MDF" && ok "append uses one blank-line separator and ends with a newline" || no "append layout wrong" "$(cat "$MDF")"
 md_cmd remove
@@ -266,12 +267,12 @@ md_start
 py -c '
 import sys
 t = open(sys.argv[1], encoding="utf-8", newline="").read()
-assert t.startswith("# Top\n\nbefore\n\n<!-- fable-advisor:begin v1 -->\n"), repr(t[:60])
+assert t.startswith("# Top\n\nbefore\n\n<!-- fable-advisor:begin v2 -->\n"), repr(t[:60])
 assert t.endswith("<!-- fable-advisor:end -->\n\nafter é\n"), repr(t[-60:])
 assert "old advice" not in t and t.count("fable-advisor:begin") == 1
 ' "$MDF" && ok "older block replaced in place, user content around it preserved exactly" || no "upgrade wrong" "$(cat "$MDF")"
 contains "$(context_of "$HOOK_OUT")" "Updated" && ok "upgrade announces itself" || no "no upgrade notice" "$(context_of "$HOOK_OUT")"
-grep -q '"version": 1' "$MDH/claude-md.json" && ok "upgrade updates the stamp" || no "stamp not updated"
+grep -q '"version": 2' "$MDH/claude-md.json" && ok "upgrade updates the stamp" || no "stamp not updated"
 
 # A current block written elsewhere (no stamp yet): left alone, stamp written.
 md_case adopt
@@ -338,7 +339,7 @@ md_cmd install
 md_cmd install
 [ "$(md_count)" = "1" ] && ok "install is idempotent" || no "install duplicated the block"
 md_cmd status
-contains "$MDOUT" "block: present (v1, current)" && contains "$MDOUT" "stamp:" && ok "status: block version and stamp" || no "status after install" "$MDOUT"
+contains "$MDOUT" "block: present (v2, current)" && contains "$MDOUT" "stamp:" && ok "status: block version and stamp" || no "status after install" "$MDOUT"
 md_cmd remove
 [ "$(md_count)" = "0" ] && ok "remove deletes the block" || no "remove failed"
 md_cmd status

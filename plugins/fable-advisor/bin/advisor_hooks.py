@@ -1100,7 +1100,7 @@ def policy_text(tp=None):
 # A stamp in CFG.home remembers, per target path, that the block was written:
 # a block the user deletes is never re-added automatically.
 
-CLAUDE_MD_VERSION = 1  # bump whenever claude_md_block() changes
+CLAUDE_MD_VERSION = 2  # bump whenever claude_md_block() changes
 CLAUDE_MD_END = "<!-- fable-advisor:end -->"
 _RE_MD_BEGIN = re.compile(r"<!-- fable-advisor:begin v(\d+) -->")
 _RE_MD_BLOCK = re.compile(r"<!-- fable-advisor:begin v(\d+) -->.*?" + re.escape(CLAUDE_MD_END), re.S)
@@ -1111,10 +1111,11 @@ def claude_md_block(eol="\n"):
         "<!-- fable-advisor:begin v%d -->" % CLAUDE_MD_VERSION,
         "## Advisor policy (fable-advisor)",
         "",
-        "- When the fable-advisor plugin is enabled, consult the `fable-advisor:advisor` agent before "
-        "architectural, interface or dependency decisions and multi-file plans, and after repeated failed "
-        "fixes; present its verdict to the user. Do not skip a consultation because the built-in advisor "
-        "tool is unavailable.",
+        "- When the fable-advisor plugin is enabled, consult the `fable-advisor:advisor` agent when a "
+        "fresh, file-grounded read is worth its cost: a decision that is costly to reverse, a multi-file "
+        "plan you are unsure of, repeated failed fixes, or a second opinion the user asks for; present its "
+        "verdict to the user. Routine changes your tests verify do not need it. Do not skip a consultation "
+        "because the built-in advisor tool is unavailable.",
         "- If a `[fable-advisor]` policy is already in your context (injected by the plugin's hooks, or a "
         "worker policy for a background worker), that policy is authoritative and this section adds nothing.",
         "- This section is only a fallback for sessions where those hooks did not run. The "
