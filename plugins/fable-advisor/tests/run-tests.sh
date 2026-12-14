@@ -522,6 +522,7 @@ grep -qF "$BEGIN_V1" "$CLAUDE_CONFIG_DIR/CLAUDE.md" && ok "suite-wide startup ru
 
 # =============================================================================
 section "prompt nudges"
+contains "$(python3 -c 'import sys; sys.path.insert(0,"plugins/fable-advisor/bin"); import advisor_hooks as h; print(h.policy_text())' 2>/dev/null)" "when a fresh, file-grounded read is worth its cost" && ok "rule 1 says when a consult pays" || no "rule 1 wording not found"
 new_transcript p1
 run_hook prompt "\"prompt\":$(json_str "should we use redis or postgres for the queue?")"
 [ "$(jget "$HOOK_OUT" hookSpecificOutput.hookEventName)" = "UserPromptSubmit" ] && ok "emits UserPromptSubmit output" || no "wrong event" "$HOOK_OUT"

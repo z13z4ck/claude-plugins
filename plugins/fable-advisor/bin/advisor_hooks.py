@@ -1047,12 +1047,11 @@ def policy_text():
     lines = [
         "[fable-advisor] Advisor policy for this session (enforced by plugin hooks, enforcement: %s)." % CFG.describe(),
         "",
-        "1. Consult the advisor — %s — before: any architectural, data-model, "
-        "interface or dependency decision; executing any plan that touches more than %d files; "
-        "choosing between two viable approaches; committing or opening a PR after a substantive "
-        "change; deleting or rewriting an existing module. And after: two failed attempts at the "
-        "same bug, or a test failure you cannot explain. Also whenever the user asks for a second "
-        "opinion, a review, or says \"ask the advisor\"." % (DISPATCH, CFG.threshold - 1),
+        "1. Consult the advisor (%s) when a fresh, file-grounded read is worth its cost: a decision that is "
+        "costly to reverse (data model, public interface, new dependency, deleting or rewriting a module), a plan "
+        "of more than %d files you are unsure of, two failed attempts at the same bug or a test failure you cannot "
+        "explain, and whenever the user asks for a second opinion. Routine changes your tests verify do not need it."
+        % (DISPATCH, CFG.threshold - 1),
         "",
         "2. How: give it the question or plan, the constraints, what was already tried, and the exact "
         "file paths and symbols — it reads the files itself, so paths matter more than summaries. It is "
@@ -1588,15 +1587,14 @@ def prompt(inp):
     elif "decision" in cats:
         primary = "decision"
         parts.append(
-            "[fable-advisor] This prompt asks for a decision between options. Policy: %s with the options, "
-            "the constraints and the file paths involved before committing to a direction; %s, and say whether you agree." % (DISPATCH, RELAY)
+            "[fable-advisor] This prompt asks for a decision between options. If it is costly to reverse, "
+            "rule 1 applies: %s with the options and file paths before committing to a direction; %s." % (DISPATCH, RELAY)
         )
     elif "plan" in cats:
         primary = "plan"
         parts.append(
-            "[fable-advisor] This prompt starts design or planning work. Policy: draft the plan (goals, "
-            "ordered steps, files to touch, assumptions), then %s to critique it before editing any file. "
-            "Fold accepted findings into the plan and %s." % (DISPATCH, RELAY)
+            "[fable-advisor] This prompt starts design or planning work. If the plan is costly to reverse or you are "
+            "unsure of it, rule 1 applies: have the advisor critique it before you build; %s." % RELAY
         )
     pending = scan.edited_since(scan.last_consult())
     if len(pending) >= CFG.threshold:
