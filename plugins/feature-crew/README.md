@@ -109,7 +109,7 @@ prompt: Sonnet for well-scoped, spec-driven work; Opus at `medium` when
 unsure; Opus at `xhigh` (the deep tier) for migrations, major refactors and
 architecture. From 0.6.0 no worker runs on Fable: Fable is the advisor only.
 From 0.10.0 each tier also has a Code Mode variant; from 0.11.0 it is the
-default in a Code Mode session and used elsewhere only on request (see
+default in a Code Mode session (from 0.14.0 for backend work only) and used elsewhere only on request (see
 [Code Mode per worker](#code-mode-per-worker)).
 
 | Tier | Agent | Model, effort |
@@ -194,8 +194,8 @@ session they get the normal direct tools (Agent, Bash, Edit, Read, Write,
 
 - **In a Code Mode session.** The session start prints a `Keep-alive is off
   (Code Mode session: ...)` line; after it the main session picks the tier as
-  usual and dispatches that tier's `-code` agent with the same `model`
-  parameter. To opt out, say so for a feature ("no Code Mode for this one")
+  usual and, for backend work, dispatches that tier's `-code` agent with the
+  same `model` parameter. To opt out, say so for a feature ("no Code Mode for this one")
   or for the session; the choice sticks for that feature.
 - **Frontend and browser work (from 0.14.0).** In a Code Mode session the
   orchestrator picks the base agent up front for frontend work (UI
@@ -206,8 +206,10 @@ session they get the normal direct tools (Agent, Bash, Edit, Read, Write,
   full-stack feature whose backend and frontend parts can be built apart
   may be split into two workers (backend on `-code`, frontend on the base
   agent); otherwise it gets one base-agent worker, since any browser check
-  needs the base agent. Ask for Code Mode on a frontend feature and you get
-  it, with a one-line note of the risk.
+  needs the base agent; each half is then its own feature. A feature of
+  unclear area whose brief names no browser check counts as backend work.
+  Ask for Code Mode on a frontend feature and you get it, with a one-line
+  note of the risk; a browser failure still takes it off Code Mode.
 - **Asking for it elsewhere.** In a session without Code Mode the base tiers
   are used; say so when you hand over the feature ("use Code Mode for this
   one") or for the session ("Code Mode for all workers") to get the `-code`
@@ -239,7 +241,7 @@ session they get the normal direct tools (Agent, Bash, Edit, Read, Write,
   re-dispatches the same tier's base type with the same brief (branch
   `crew/<slug>-r<N>`), tells you Code Mode was dropped for that worker, and
   counts that as the feature's one ladder step; the feature then stays off
-  Code Mode. A timeout from a later `-code` worker goes to you, and a
+  Code Mode. A timeout or browser failure from a later `-code` worker goes to you, and a
   verify skipped or blocked for another reason is not a timeout. A baseline killed by the same limit does not count as
   pre-existing. From 0.14.0 the same exit covers a first `-code` worker
   whose browser check could not run, or failed, because the browser
@@ -564,7 +566,7 @@ model check; the worker agents stay available for explicit use.
 
 ## Changelog
 
-- **0.14.0** — Code Mode for backend work, the base agents for frontend work. In a Code Mode session the orchestrator still dispatches each tier's `-code` agent for backend work (APIs, services, DB access, CLIs, libraries, scripts, infra), but picks the base agent up front for frontend work or any feature whose checks need a browser (headless Chrome or Chromium, Playwright, Puppeteer, Cypress, Selenium, Claude in Chrome, screenshots), with a one-line note; a separable full-stack feature may be split into a `-code` backend worker and a base frontend worker. An explicit request for Code Mode still wins. The failure ladder's Code Mode exit, renamed "Code Mode verify timeout or browser failure", also re-dispatches on the base agent a first `-code` worker whose browser tooling did not work under Code Mode, and step 2 no longer climbs such a worker to deep-code. The `-code` agents' and `feature-builder`'s descriptions name the exception. Sessions without Code Mode are unchanged.
+- **0.14.0** — Code Mode for backend work, the base agents for frontend work. In a Code Mode session the orchestrator still dispatches each tier's `-code` agent for backend work (APIs, services, DB access, CLIs, libraries, scripts, infra), but picks the base agent up front for frontend work or any feature whose checks need a browser (headless Chrome or Chromium, Playwright, Puppeteer, Cypress, Selenium, Claude in Chrome, screenshots), with a one-line note; a separable full-stack feature may be split into a `-code` backend worker and a base frontend worker. An explicit request for Code Mode still wins. The failure ladder's Code Mode exit, renamed "Code Mode verify timeout or browser failure", also re-dispatches on the base agent a first `-code` worker whose browser tooling did not work under Code Mode, and step 2 no longer climbs such a worker to deep-code. A first `-code` worker that reports a browser check blocked or not run (in a DONE or a NEEDS-ANSWER) goes to that rule too, and an unclear cause is presumed to be Code Mode. A split full-stack feature's halves are separate features; a feature of unclear area with no browser check counts as backend. The `-code` agents' and `feature-builder`'s descriptions name the exception. Sessions without Code Mode are unchanged.
 - **0.13.0** — The refresher is off by default (`FEATURE_CREW_REFRESH=on` enables it): the core policy is re-injected after compaction and current models keep rules stated once. Found in the 2026-12-14 harness audit.
 - **0.12.0** — Prompt audit of 2026-12-14: "Delegate, don't implement" now says when a worker pays (work that would keep the conversation busy for more than a few minutes, or independent features in parallel) and lets the orchestrator do small, well-understood edits itself; the refresher line and the `feature-builder` description match. The policy no longer lists fable-advisor version numbers: it says the advisor enforces its policy inside every worker type, `-code` included (the README requirement of a current fable-advisor stands).
 - **0.11.1** — Worker description no longer says "Use PROACTIVELY"; workers report an environment problem (missing tool, broken credential, silent tool failure) instead of working around it; the orchestrator may make a small exact edit in files no worker owns.

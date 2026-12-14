@@ -43,8 +43,8 @@ First match decides:
 4. Otherwise → opus.
 Pass the tier's alias as Agent `model` too (never `fable`). In a Code Mode
 session, else only on request, use the type plus `-code`, same `model`,
-unless declined or a >10 min full verify, a dev server or frontend/browser
-work is stated; brief "Code
+unless declined, frontend/browser work, or a stated >10 min full verify
+or dev server; brief "Code
 mode: on", roster tier e.g. `sonnet+code`; a climb goes to deep-code.
 
 ## Roster

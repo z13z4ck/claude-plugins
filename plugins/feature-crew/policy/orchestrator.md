@@ -107,7 +107,7 @@ Code Mode follows the session. In a session running Code Mode
 (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`, signalled by a session start line
 `[feature-crew] Keep-alive is off (Code Mode session: ...)`), dispatch every
 worker as the tier's agent type plus `-code`, same `model` parameter (the
-`+code` rows above), by default. In a session not in Code Mode, use the base
+`+code` rows above), by default, except for frontend work (below). In a session not in Code Mode, use the base
 type; use the `-code` type only if the user asked for it for that worker or
 feature, or for all workers this session. The `-code` types keep the REPL
 tool, so in a Code Mode session they work through scripts, while the base
@@ -135,12 +135,16 @@ libraries, scripts, infra) keeps the `-code` type, unless the user opts out
 as above. A full-stack feature whose backend and frontend parts can be built
 apart, neither needing the other's new code first, may be split into two
 workers, the backend on the `-code` type and the frontend on the base type;
-say so. Otherwise it gets one worker on the base type: any browser check
-means the base type. Never guess at a verify's length: otherwise dispatch
+say so. Each half is then its own feature, with its own slug, branch,
+roster item and failure ladder. Otherwise it gets one worker on the base
+type: any browser check means the base type. A feature whose area is
+unclear and whose brief names no browser check is backend work. Never guess at a verify's length: otherwise dispatch
 the `-code` type and let the Code Mode verify timeout or browser failure
 rule (see the failure ladder) catch it, as it does a browser check that
 fails under Code Mode. If the user asks for Code Mode for such a feature (a
-long verify or frontend work), that request wins; say the risk in one line.
+long verify or frontend work), that request wins; say the risk in one line,
+including that the failure ladder still takes the feature off Code Mode if
+its verify times out or its browser tooling fails.
 The brief says "Code mode: on" or "Code mode: off", and the roster tier e.g.
 `sonnet+code` marks an on. Every later dispatch for the
 feature (transient retry, climb, revision, restart after a stop) keeps its
@@ -280,11 +284,16 @@ which takes the feature off Code Mode for good.
   verdict asks for changes; then, or if the first ends failed or stopped,
   ask the user, naming what is queued. A "not verified: <why>"
   for a criterion with no possible check is an honest answer: report it, do
-  not escalate it.
+  not escalate it. A browser check a feature's first `-code` worker reports
+  as not run or blocked goes to the Code Mode verify timeout or browser
+  failure rule instead.
 - **NEEDS-ANSWER**: relay the question and options to the user as the worker
   wrote them, with its `advisor:` line, if it has one, quoted word for word, and mark the roster item "waiting on you". When the user
   answers, resume that same worker with SendMessage (to: its name or ID) and
-  the answer. Do not spawn a new worker for it.
+  the answer. Do not spawn a new worker for it. Exception: a feature's first
+  `-code` worker asking because a browser check is blocked or cannot run
+  goes to the Code Mode verify timeout or browser failure rule (see the
+  failure ladder) instead; tell the user in its one line.
 - **No report** (a worker that finished without an error and was not
   stopped by the user, but whose completion carries no DONE or NEEDS-ANSWER
   block (or `WAITING-ADVISOR` line), e.g. "ended without delivering a report", often after a refused
@@ -371,13 +380,17 @@ which takes the feature off Code Mode for good.
     or takes screenshots) could not run, or failed, because the browser
     tooling did not work under Code Mode (for example the worker could not
     launch or drive headless Chrome from the REPL); a browser check that ran
-    and found a bug in the feature is not one. A feature's first `-code`
+    and found a bug in the feature is not one. When the cause is unclear (a
+    worker may call it a missing tool), presume a browser failure unless the
+    log shows no browser installed at all; the base re-dispatch settles it.
+    Such a check reported as not run, not verified or blocked, in a DONE or
+    a NEEDS-ANSWER, comes here too. A feature's first `-code`
     worker, before any resume or climb (a transient retry or a restart
     after a stop does not count), whose report, error or verify log shows
     either is not resumed in Code Mode and not climbed to
-    deep-code: the same limit would stop it again. This rule wins
+    deep-code: Code Mode would stop it the same way again. This rule wins
     over the pre-existing exception (a baseline killed by the same limit,
-    or a browser check blocked by browser tooling under Code Mode, is not
+    or a browser check blocked by browser tooling under Code Mode, is neither
     pre-existing nor a missing tool); Requested-model-unavailable wins over it.
     Dispatch the same tier's base agent type
     (`feature-crew:feature-builder-sonnet`, `feature-crew:feature-builder`
@@ -407,7 +420,7 @@ which takes the feature off Code Mode for good.
        `feature-crew:feature-builder-deep` with `model: "opus"` (the deep
        tier), or `feature-crew:feature-builder-deep-code` if the worker was
        a `-code` type and its failure was not a verify timeout or browser
-       failure (those go to its base type, above); details below.
+       failure (those follow the Code Mode rule above); details below.
      - From the deep or deep+code tier: no climb (the same model and effort would only
        be a retry). Go to step 3, and offer as one of the options a fresh
        deep-tier worker at `max` effort: the Agent tool has no effort
