@@ -1728,6 +1728,23 @@ for m in claude-fable-5-1 claude-opus-5-5; do
     [ "$pl" = yes ] && [ "$tl" = yes ] && ok "$m: pending-edits and tally consult lines stay" || no "$m lost its nag" "$pl $tl"
   fi
 done
+# 1.18.2: STOP_AUDIT=0 turns the audit off but the session is still same-tier: no nag lines
+st_edits stz claude-fable-5-1; FABLE_ADVISOR_STOP_AUDIT=0 run_hook prompt "\"prompt\":$(json_str "ok carry on")"
+! contains "$(context_of "$HOOK_OUT")" "distinct files have been edited" && ok "STOP_AUDIT=0 on Fable: no pending-edits line" || no "STOP_AUDIT=0 brought the nag back" "$HOOK_OUT"
+st_edits stz2 claude-fable-5-1; FABLE_ADVISOR_STOP_AUDIT=0 run_hook session-start '"source":"resume"'
+ctx="$(context_of "$HOOK_OUT")"
+contains "$ctx" "4 distinct file(s) edited" && ! contains "$ctx" "over the threshold" && ok "STOP_AUDIT=0 on Fable: count kept, no tally consult line" || no "STOP_AUDIT=0 tally nag" "$HOOK_OUT"
+st_edits stz4 claude-fable-5-1; FABLE_ADVISOR_STOP_AUDIT=0 run_hook edit-watch '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
+fz="$(contains "$(context_of "$HOOK_OUT")" "4 distinct files" && echo yes || echo no)"
+st_edits stz4o claude-opus-5-5; FABLE_ADVISOR_STOP_AUDIT=0 run_hook edit-watch '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
+oz="$(contains "$(context_of "$HOOK_OUT")" "4 distinct files" && echo yes || echo no)"
+[ "$fz" = no ] && [ "$oz" = yes ] && ok "STOP_AUDIT=0: no edit nudge on Fable, still on Opus" || no "STOP_AUDIT=0 edit nudge" "fable=$fz opus=$oz"
+st_edits stz5 claude-fable-5-1; FABLE_ADVISOR_STOP_AUDIT=0 FABLE_ADVISOR_EDIT_WATCH=1 run_hook edit-watch '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
+contains "$(context_of "$HOOK_OUT")" "4 distinct files" && ok "EDIT_WATCH=1 on Fable: the edit nudge is forced on" || no "EDIT_WATCH=1 ignored on Fable" "$HOOK_OUT"
+st_edits stz6 claude-fable-5-1; FABLE_ADVISOR_ENFORCE=nudge run_hook edit-watch '"tool_name":"Edit","tool_input":{"file_path":"d.py"}'
+contains "$(context_of "$HOOK_OUT")" "4 distinct files" && ok "nudge mode on Fable: the edit nudge stays" || no "nudge mode lost the edit nudge on Fable" "$HOOK_OUT"
+st_edits stz3 claude-fable-5-1; FABLE_ADVISOR_STOP_AUDIT=1 run_hook prompt "\"prompt\":$(json_str "ok carry on")"
+contains "$(context_of "$HOOK_OUT")" "distinct files have been edited" && ok "STOP_AUDIT=1 on Fable: the pending-edits line is back" || no "STOP_AUDIT=1 lost the nag" "$HOOK_OUT"
 new_transcript stnu; t_model claude-fable-5-1; t_prompt "plan it"; t_enter_plan
 FABLE_ADVISOR_ENFORCE=nudge run_hook plan-gate '"tool_name":"ExitPlanMode"'
 contains "$(context_of "$HOOK_OUT")" "has not been reviewed" && ok "nudge mode on Fable: the plan nudge is still emitted" || no "nudge lost on Fable" "$HOOK_OUT"

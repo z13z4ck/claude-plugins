@@ -198,7 +198,7 @@ class Config:
             if not on:
                 return "off"
             if tp is None:
-                explicit = (os.environ.get(env) or "").strip()
+                explicit = _flag(env, False)
                 return text if explicit or not generic else text + " (skipped on Fable/Mythos sessions)"
             return "skipped for this session (Fable/Mythos)" if _same_tier_session(tp, env) else text
         layers = [
@@ -1074,7 +1074,7 @@ def policy_text(tp=None):
         "",
         "3. Hooks in force: ExitPlanMode is denied until the plan was sent to the advisor and its verdict "
         "is back; %sa turn that edited %d+ files "
-        "with no consultation is held once at its end for a verification review. Both gates skip a Fable or Mythos session unless FABLE_ADVISOR_PLAN_GATE / FABLE_ADVISOR_STOP_AUDIT is set. Consulting early is "
+        "with no consultation is held once at its end for a verification review. Both gates skip a Fable or Mythos session unless FABLE_ADVISOR_PLAN_GATE / FABLE_ADVISOR_STOP_AUDIT is set to 1. Consulting early is "
         "cheaper than being held later. /fable-advisor:status shows the tally; "
         "FABLE_ADVISOR_ENFORCE=nudge|off relaxes the gates." % (
             ("a nudge fires once %d distinct files were edited since the last consultation; " % CFG.threshold)
@@ -1738,8 +1738,9 @@ def session_model_effort(path):
 
 def _same_tier_session(tp, env_name):
     """The advisor is Fable: on a Fable or Mythos session a gate review is same-tier.
-    An explicit FABLE_ADVISOR_<GATE>=1 keeps the gate on."""
-    if (os.environ.get(env_name) or "").strip():
+    An explicit FABLE_ADVISOR_<GATE>=1 keeps the gate on; =0 turns the gate off but the
+    session is still same-tier, so its review nags stay quiet."""
+    if _flag(env_name, False):
         return False
     model, _ = session_model_effort(tp)
     return bool(model) and ("fable" in model or "mythos" in model)
@@ -1894,6 +1895,9 @@ def edit_watch(inp):
         return
     if not CFG.edit_watch:
         return  # only the nudge is off: the tally above still feeds the stop audit
+    if (CFG.mode == "full" and not _flag("FABLE_ADVISOR_EDIT_WATCH", False)
+            and _same_tier_session(sc.transcript, "FABLE_ADVISOR_STOP_AUDIT")):
+        return  # 1.18.2: a same-tier review nag, like the pending-edits line; nudge mode keeps it
     text = (
         "[fable-advisor] %d distinct files have now been edited since the last advisor consultation "
         "(threshold %d): %s. Policy: pause before further edits and %s with the goal, the files changed "
