@@ -2123,6 +2123,44 @@ worker_hook subagent-start apol "$WK"
 c="$(context_of "$HOOK_OUT")"
 contains "$c" "$ASYNC_TEXT" && ! contains "$c" "Poll" && ! contains "$c" "never to you" \
   && ok "worker policy carries the WAITING-ADVISOR rule word for word, no Poll, no never-to-you claim" || no "worker policy lacks the async rule" "$c"
+section "consult-done carries verdict= and model= (1.16.0)"
+new_transcript vd1
+vd_stop() { # <agentId> <last_assistant_message text | -> [transcript]
+  local extra="\"agent_id\":\"$1\",\"agent_type\":\"fable-advisor:advisor\",\"stop_hook_active\":false"
+  [ "$2" != "-" ] && extra="$extra,\"last_assistant_message\":$(json_str "$2")"
+  [ -n "${3:-}" ] && extra="$extra,\"agent_transcript_path\":\"$3\""
+  run_hook subagent-stop "$extra"
+}
+vd_line() { grep "event=consult-done agent=$1 " "$FABLE_ADVISOR_HOME/events.log" | tail -1; }
+vd_check() { # <agentId> <expected suffix> <label>
+  [ "$(vd_line "$1" | sed 's/.*agent=[^ ]* //')" = "$2" ] && ok "$3" || no "$3" "$(vd_line "$1")"
+}
+vd_stop vP "VERDICT: Proceed, the plan is sound.
+MODEL: Fable 5.2 (claude-fable-5-2)"
+vd_check vP "verdict=proceed model=Fable-5.2" "VD proceed verdict and model, the sentence is not logged"
+! vd_line vP | grep -q "plan is sound" && ok "VD the verdict sentence never reaches the log" || no "free text logged"
+vd_stop vC "VERDICT: Change the plan: step 0 goes first but ...
+MODEL: Fable 5.2 (claude-fable-5-2)"
+vd_check vC "verdict=change model=Fable-5.2" "VD change"
+vd_stop vS "VERDICT: stop, wrong direction
+MODEL: Fable"
+vd_check vS "verdict=stop model=Fable" "VD stop"
+vd_stop vO "VERDICT: Looks fine to me
+MODEL: Fable"
+vd_check vO "verdict=other model=Fable" "VD other"
+vd_stop vN "Some findings with no labelled lines"
+vd_check vN "verdict=none model=none" "VD no VERDICT/MODEL lines give none"
+vd_stop vB "> **VERDICT:** Proceed
+**MODEL:** Fable 5.2"
+vd_check vB "verdict=proceed model=Fable-5.2" "VD bold and quoted labels"
+printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$(json_str "VERDICT: Revise step 2
+MODEL: Fable 5.2 (x)")" >"$WORK/vd-adv.jsonl"
+vd_stop vT - "$WORK/vd-adv.jsonl"
+vd_check vT "verdict=change model=Fable-5.2" "VD transcript fallback when last_assistant_message is absent"
+vd_stop vX - "$WORK/does-not-exist.jsonl"
+vd_check vX "verdict=none model=none" "VD unreadable transcript logs none"
+[ -f "$FABLE_ADVISOR_HOME/state/$SID.done.vC.json" ] && ok "VD completion marker still written" || no "marker missing"
+
 ! grep -q "event=hook-error" "$FABLE_ADVISOR_HOME/events.log" && ok "no hook failed open during the suite" || no "a hook errored" "$(grep "event=hook-error" "$FABLE_ADVISOR_HOME/events.log" | head -3)"
 
 # =============================================================================
