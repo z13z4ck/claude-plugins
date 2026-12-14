@@ -1064,7 +1064,7 @@ def policy_text():
         "",
         "3. Hooks in force: ExitPlanMode is denied until the plan was sent to the advisor and its verdict "
         "is back; %sa turn that edited %d+ files "
-        "with no consultation is held once at its end for a verification review. Consulting early is "
+        "with no consultation is held once at its end for a verification review. Both gates skip a Fable or Mythos session. Consulting early is "
         "cheaper than being held later. /fable-advisor:status shows the tally; "
         "FABLE_ADVISOR_ENFORCE=nudge|off relaxes the gates." % (
             ("a nudge fires once %d distinct files were edited since the last consultation; " % CFG.threshold)
@@ -1617,6 +1617,9 @@ def plan_gate(inp):
     if Scope(inp).kind != "main":
         return
     sid = inp.get("session_id", "")
+    if _same_tier_session(tp, "FABLE_ADVISOR_PLAN_GATE"):
+        log("plan-gate-skip", sid, reason="same-tier")
+        return
     scan = Scan(tp)
     start = scan.plan_episode_start()
     state = load_state(sid)
@@ -1719,6 +1722,15 @@ def session_model_effort(path):
     except (OSError, TypeError):
         pass
     return model, effort
+
+
+def _same_tier_session(tp, env_name):
+    """The advisor is Fable: on a Fable or Mythos session a gate review is same-tier.
+    An explicit FABLE_ADVISOR_<GATE>=1 keeps the gate on."""
+    if os.environ.get(env_name) is not None:
+        return False
+    model, _ = session_model_effort(tp)
+    return bool(model) and ("fable" in model or "mythos" in model)
 
 
 def advisor_effort(inp, sc):
@@ -1923,6 +1935,9 @@ def stop_audit(inp):
     if Scope(inp).kind != "main":
         return
     sid = inp.get("session_id", "")
+    if _same_tier_session(tp, "FABLE_ADVISOR_STOP_AUDIT"):
+        log("stop-audit-skip", sid, reason="same-tier")
+        return
     scan = Scan(tp)
     turn = scan.last_prompt()
     files = scan.edited_since(turn)

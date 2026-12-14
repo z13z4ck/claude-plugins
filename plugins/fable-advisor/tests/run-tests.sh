@@ -1688,6 +1688,30 @@ new_transcript fx2; t_prompt "hi"; run_hook pre-agent "$ADV_IN"
 [ "$HOOK_RC" -eq 0 ] && [ -z "$HOOK_OUT" ] && ok "unknown model/effort: fails open" || no "unknown effort misbehaved" "$HOOK_OUT"
 
 # =============================================================================
+section "same-tier sessions (1.18.0): Fable and Mythos sessions skip the plan gate and stop audit"
+t_model() { printf '{"type":"assistant","message":{"model":"%s","role":"assistant","content":[{"type":"text","text":"hi"}]}}\n' "$1" >>"$T"; }
+st_plan() { new_transcript "$1"; [ -n "${2:-}" ] && t_model "$2"; t_prompt "plan it"; t_enter_plan; run_hook plan-gate '"tool_name":"ExitPlanMode"'; }
+st_stop() { new_transcript "$1"; [ -n "${2:-}" ] && t_model "$2"; t_prompt "go"; t_edit a.py; t_edit b.py; t_edit c.py; t_edit d.py; run_hook stop-audit '"stop_hook_active":false'; }
+for m in claude-fable-5-1 claude-mythos-5; do
+  st_plan "stp-$m" "$m"
+  [ -z "$HOOK_OUT" ] && grep -q "event=plan-gate-skip.*reason=same-tier" "$FABLE_ADVISOR_HOME/events.log" \
+    && ok "$m: plan gate skipped and logged" || no "$m plan gate not skipped" "$HOOK_OUT"
+  st_stop "sts-$m" "$m"
+  [ -z "$HOOK_OUT" ] && grep -q "event=stop-audit-skip.*reason=same-tier" "$FABLE_ADVISOR_HOME/events.log" \
+    && ok "$m: stop audit skipped and logged" || no "$m stop audit not skipped" "$HOOK_OUT"
+done
+for m in claude-opus-5-5 ""; do
+  st_plan "stpo-$m" "$m"
+  [ "$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecision)" = "deny" ] && ok "model '${m:-unknown}': plan gate still denies" || no "plan gate skipped for '$m'" "$HOOK_OUT"
+  st_stop "stso-$m" "$m"
+  [ -n "$HOOK_OUT" ] && ok "model '${m:-unknown}': stop audit still holds" || no "stop audit skipped for '$m'"
+done
+FABLE_ADVISOR_PLAN_GATE=1 st_plan stpe claude-fable-5-1
+[ "$(jget "$HOOK_OUT" hookSpecificOutput.permissionDecision)" = "deny" ] && ok "explicit PLAN_GATE=1 keeps the gate on for Fable" || no "explicit plan gate ignored" "$HOOK_OUT"
+FABLE_ADVISOR_STOP_AUDIT=1 st_stop stse claude-fable-5-1
+[ -n "$HOOK_OUT" ] && ok "explicit STOP_AUDIT=1 keeps the audit on for Fable" || no "explicit stop audit ignored"
+
+# =============================================================================
 section "async consultations (1.14.0): a launched advisor counts once its verdict is back"
 # Live on Claude Code 2.1.341 every Agent call returns at once with
 # {"isAsync":true,"status":"async_launched","agentId":...}; the verdict comes
