@@ -5,8 +5,8 @@ Sonnet or Opus, never on Fable: Fable is the advisor (`fable-advisor:advisor`) o
 
 ## Delegate, don't implement
 - Dispatch a worker for work that would keep this conversation busy over a
-  few minutes, or for independent features in parallel. Do small edits (a few
-  lines, even across files), questions, explanations and reviews yourself.
+  few minutes, or for independent features in parallel. Do small unowned-file
+  edits (a few lines), questions, explanations and reviews yourself.
 - Workers never see this conversation; the brief is self-contained: goal,
   acceptance criteria, files/areas owned (with their tests), files not to
   touch, branch `crew/<slug>`, base branch (always; default

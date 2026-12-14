@@ -202,6 +202,10 @@ grep -q "## Advisor policy (fable-advisor)" "$MDF" && grep -q '\[fable-advisor\]
 [ -f "$MDH/claude-md.json" ] && grep -q '"version": 1' "$MDH/claude-md.json" \
   && ok "stamp records the block version" || no "stamp missing" "$(cat "$MDH/claude-md.json" 2>/dev/null)"
 contains "$ctx" "Advisor policy for this session" && ok "the policy is still injected" || no "policy lost" "$ctx"
+contains "$ctx" "when a fresh, file-grounded read is worth its cost" && contains "$ctx" "(rule 3's gates still apply)" \
+  && ok "rule 1 says when a consult pays and keeps the gates" || no "rule 1 wording not found" "$ctx"
+! grep -q "Consult it before any architectural" "$(dirname "$0")/../agents/advisor.md" && grep -q "worth its cost" "$(dirname "$0")/../agents/advisor.md" \
+  && ok "advisor description mirrors rule 1" || no "advisor description still lists mandatory triggers"
 contains "$ctx" "$MDF" && contains "$ctx" "next session" && contains "$ctx" "FABLE_ADVISOR_CLAUDE_MD=off" \
   && contains "$ctx" "/fable-advisor:claude-md remove" \
   && ok "first write: context names the file, next-session effect and both opt-outs" || no "notice missing" "$ctx"
@@ -522,11 +526,11 @@ grep -qF "$BEGIN_V1" "$CLAUDE_CONFIG_DIR/CLAUDE.md" && ok "suite-wide startup ru
 
 # =============================================================================
 section "prompt nudges"
-contains "$(python3 -c 'import sys; sys.path.insert(0,"plugins/fable-advisor/bin"); import advisor_hooks as h; print(h.policy_text())' 2>/dev/null)" "when a fresh, file-grounded read is worth its cost" && ok "rule 1 says when a consult pays" || no "rule 1 wording not found"
 new_transcript p1
 run_hook prompt "\"prompt\":$(json_str "should we use redis or postgres for the queue?")"
 [ "$(jget "$HOOK_OUT" hookSpecificOutput.hookEventName)" = "UserPromptSubmit" ] && ok "emits UserPromptSubmit output" || no "wrong event" "$HOOK_OUT"
 contains "$(context_of "$HOOK_OUT")" "decision between options" && ok "decision prompt is recognised" || no "decision not recognised"
+contains "$(context_of "$HOOK_OUT")" "rule 1 applies" && ok "decision nudge points to rule 1" || no "decision nudge lacks rule 1"
 contains "$(context_of "$HOOK_OUT")" "word for word" && ok "decision nudge asks for a word-for-word quote" || no "decision nudge lacks relay rule"
 
 run_hook prompt "\"prompt\":$(json_str "the build still fails with the same error after that change")"
@@ -543,6 +547,7 @@ contains "$(context_of "$HOOK_OUT")" "word for word" && ok "review nudge asks fo
 
 run_hook prompt "\"prompt\":$(json_str "refactor the auth module into its own package")"
 contains "$(context_of "$HOOK_OUT")" "design or planning" && ok "planning prompt is recognised" || no "plan not recognised"
+contains "$(context_of "$HOOK_OUT")" "rule 1 applies" && ok "plan nudge points to rule 1" || no "plan nudge lacks rule 1"
 contains "$(context_of "$HOOK_OUT")" "word for word" && ok "plan nudge asks for a word-for-word quote" || no "plan nudge lacks relay rule"
 
 run_hook prompt "\"prompt\":$(json_str "plan how we should restructure the auth module")"

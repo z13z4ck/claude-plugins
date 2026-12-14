@@ -1050,7 +1050,7 @@ def policy_text():
         "1. Consult the advisor (%s) when a fresh, file-grounded read is worth its cost: a decision that is "
         "costly to reverse (data model, public interface, new dependency, deleting or rewriting a module), a plan "
         "of more than %d files you are unsure of, two failed attempts at the same bug or a test failure you cannot "
-        "explain, and whenever the user asks for a second opinion. Routine changes your tests verify do not need it."
+        "explain, and whenever the user asks for a second opinion. Routine changes your tests verify do not need it (rule 3's gates still apply)."
         % (DISPATCH, CFG.threshold - 1),
         "",
         "2. How: give it the question or plan, the constraints, what was already tried, and the exact "

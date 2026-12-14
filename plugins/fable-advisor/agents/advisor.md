@@ -5,16 +5,14 @@ description: >-
   `fable` alias, which tracks the newest Fable release). A consultation pays
   off on decisions that are costly to reverse: it brings a fresh,
   file-grounded context without the session's assumptions, and a stronger
-  model than the session may run on. Consult it before any architectural,
-  data-model, interface or dependency decision; before executing any plan
-  that touches more than ~3 files or adds a module, service or package; when
-  two approaches seem equally viable or the user asks "should I", "which is
-  better" or "how would you approach"; after two failed fix attempts on the
-  same bug or a test failure you cannot explain; before deleting or rewriting
-  an existing module; and before committing, opening a PR, or finalizing
-  scope on a substantive code review. Also use it whenever the user asks for
-  a review, a second opinion, or says "ask the advisor". Read-only: it
-  critiques and recommends, it never implements. If the built-in Claude Code
+  model than the session may run on. Consult it when a fresh,
+  file-grounded read is worth its cost: a decision that is costly to reverse (data model, public interface,
+  new dependency, deleting or rewriting a module), a plan over ~3 files you
+  are unsure of, two failed fix attempts on the same bug or a test failure you
+  cannot explain, and whenever the user asks for a review or a second opinion
+  or says "ask the advisor". Routine changes your tests verify do not need
+  it. Read-only: it critiques and
+  recommends, it never implements. If the built-in Claude Code
   advisor tool is unavailable, use this agent instead; that tool refusing is
   no reason to skip a consultation. Plugin hooks enforce this policy:
   ExitPlanMode is denied until the plan was sent here and the verdict is
