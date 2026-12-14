@@ -46,7 +46,7 @@ No commands to learn. Install, enable in a project, and talk normally.
 | `agents/feature-builder-deep.md` | The deep tier: the same prompt at `model: opus`, `effort: xhigh`. Dispatched first for briefs with a deep trigger, and as the one climb when a sonnet- or opus-tier worker still fails its checks after one resume. Plugin agent files cannot share text, so the tiers are copies: keep all six worker files identical apart from `name`, `description`, `model`, `effort` and `disallowedTools` — `tests/run-tests.sh` fails if they drift. |
 | `agents/feature-builder-code.md`, `-sonnet-code.md`, `-deep-code.md` | The Code Mode variants of the three tiers: the same prompt, model and effort, without `disallowedTools`, so in a Code Mode session they keep the REPL tool. Dispatched by default in a Code Mode session, elsewhere only when you ask for Code Mode (see [Code Mode per worker](#code-mode-per-worker)). |
 | `hooks/hooks.json` | A `SessionStart` hook, on every start source, that runs `bin/session-start.sh`, and a `UserPromptSubmit` hook that runs `bin/model-check.sh`. |
-| `bin/model-check.py` (+ `model-check.sh`) | The model check. On a worker's completion notice it reads the worker's transcript, compares the models it ran on with the tier it was dispatched as, adds one `[feature-crew]` line for the main session, and appends a ledger row with the worker's token use. A completion that is only a `WAITING-ADVISOR <id>` line gets a "waiting on its advisor" line instead, with no check and no row, and a "likely stalled" line once that wait passes 30 minutes; it also finds waits by scanning the workers' transcripts for a final `WAITING-ADVISOR` row, and names the waiting worker when its advisor's completion arrives in the main session. On a keep-alive wake it adds the re-arm or stop line (see [Keep the cache warm](#keep-the-cache-warm)), and on every 10th user prompt the [Refresher](#refresher) block. Also a CLI (`--agent <id>`) the policy falls back to. Python 3, no dependencies, fail-open. |
+| `bin/model-check.py` (+ `model-check.sh`) | The model check. On a worker's completion notice it reads the worker's transcript, compares the models it ran on with the tier it was dispatched as, adds one `[feature-crew]` line for the main session, and appends a ledger row with the worker's token use. A completion that is only a `WAITING-ADVISOR <id>` line gets a "waiting on its advisor" line instead, with no check and no row, and a "likely stalled" line once that wait passes 30 minutes; it also finds waits by scanning the workers' transcripts for a final `WAITING-ADVISOR` row, and names the waiting worker when its advisor's completion arrives in the main session. On a keep-alive wake it adds the re-arm or stop line (see [Keep the cache warm](#keep-the-cache-warm)), and, with `FEATURE_CREW_REFRESH=on`, on every 10th user prompt the [Refresher](#refresher) block. Also a CLI (`--agent <id>`) the policy falls back to. Python 3, no dependencies, fail-open. |
 | `bin/session-start.sh` | Injects `policy/orchestrator-core.md` and the absolute path of `policy/orchestrator.md` so the main session delegates instead of implementing, keeps a roster, and resumes workers with your answers. Adds a session note after `compact` (re-read the roster), and after `resume`, `fork` or `clear` (earlier workers are gone or out of reach; here are the `crew/*` branches that exist, with their worktrees). Outside a git work tree it prints a one-line "inactive" note instead, since workers need worktrees. With `FEATURE_CREW_KEEPALIVE=off`, in an unattended session (`CLAUDE_CODE_SESSION_ATTENDED=0`) or in a Code Mode session (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` set to 1, true, yes or on) it adds a line saying keep-alive is off (the Code Mode reason wins when several apply, since the orchestrator reads it to default workers to Code Mode). Bash and git only, no jq or Python. |
 | `policy/orchestrator.md` | The full orchestrator rules. Edit this file to change how the main session behaves. |
 | `policy/orchestrator-core.md` | The compact core the hook injects on every start. Keep it in step with `orchestrator.md` (the tests compare their tier tables). |
@@ -367,12 +367,12 @@ events, and the model-check hook adds a short fixed refresher of the
 most-forgotten core rules (delegate, never merge or push unasked, what a
 DONE needs, quote the advisor lines word for word, relay NEEDS-ANSWER
 verbatim, when to Read the full policy) to
-every 10th user prompt. Keep-alive wakes, task notifications and worker
+every 10th user prompt when `FEATURE_CREW_REFRESH=on`. Since 0.13.0 it is off by default: the core policy is re-injected after compaction and current models keep rules stated once. Keep-alive wakes, task notifications and worker
 reports neither count nor get it. The block is byte-identical every time
 and appended to the conversation, so the cached prompt prefix is untouched.
-The count is kept in the same `.keepalive` state file, so every session
-with the plugin on now writes one (a few bytes; nothing prunes the ledger
-folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=off` turns it off.
+The count is kept in the same `.keepalive` state file, so with the refresher on every session
+with the plugin on writes one (a few bytes; nothing prunes the ledger
+folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=on` turns it on.
 
 ## Limits (from the Claude Code docs)
 
@@ -537,10 +537,11 @@ earlier leave it behind.
 `FEATURE_CREW=off` in the environment silences the policy hook and the
 model check; the worker agents stay available for explicit use.
 `FEATURE_CREW_KEEPALIVE=off` turns off only the keep-alive sleep, and
-`FEATURE_CREW_REFRESH=off` only the refresher.
+`FEATURE_CREW_REFRESH=on` turns the refresher on (off by default).
 
 ## Changelog
 
+- **0.13.0** — The refresher is off by default (`FEATURE_CREW_REFRESH=on` enables it): the core policy is re-injected after compaction and current models keep rules stated once. Found in the 2026-12-14 harness audit.
 - **0.12.0** — Prompt audit of 2026-12-14: "Delegate, don't implement" now says when a worker pays (work that would keep the conversation busy for more than a few minutes, or independent features in parallel) and lets the orchestrator do small, well-understood edits itself; the refresher line and the `feature-builder` description match. The policy no longer lists fable-advisor version numbers: it says the advisor enforces its policy inside every worker type, `-code` included (the README requirement of a current fable-advisor stands).
 - **0.11.1** — Worker description no longer says "Use PROACTIVELY"; workers report an environment problem (missing tool, broken credential, silent tool failure) instead of working around it; the orchestrator may make a small exact edit in files no worker owns.
 - **0.11.0** — Code Mode workers by default in a Code Mode session. After a

@@ -23,8 +23,8 @@ worker's transcript shows it woke; after 2 hours a warned wait is dropped
 On a keep-alive wake (the orchestrator's background "feature-crew keep-alive"
 sleep finished) it also injects one "[feature-crew] keep-alive: re-arm",
 "... re-arm only if a worker is still working" or "... keep-alive: stop
-(<reason>)" line; see keepalive(). On every 10th genuine
-user prompt it injects a fixed refresher of core rules; see refresher().
+(<reason>)" line; see keepalive(). With FEATURE_CREW_REFRESH=on, on every
+10th genuine user prompt it injects a fixed refresher of core rules; see refresher().
 
 CLI mode, the policy fallback when no [feature-crew] line arrived:
   model-check.py --agent <agent id> [--transcript <parent transcript.jsonl>]
@@ -746,7 +746,8 @@ def refresher(text, sid, cwd):
     """The refresher block on every REFRESH_EVERY-th genuine user prompt, else
     None. Keep-alive wakes, task notifications and worker hand-backs neither
     count nor get it."""
-    if os.environ.get("FEATURE_CREW_REFRESH", "on") == "off":
+    # Off by default: the core policy is re-injected after compaction and current models keep rules stated once.
+    if os.environ.get("FEATURE_CREW_REFRESH", "off") != "on":
         return None
     if "<task-notification>" in text or "<agent-message" in text or not text.strip():
         return None

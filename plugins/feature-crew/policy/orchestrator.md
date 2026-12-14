@@ -199,7 +199,7 @@ feature off Code Mode for good.
   Never judge timing yourself: obey the line.
 
 ## Refresher
-- Every 10th user prompt (wakes and worker reports not counted) brings one
+- Only when `FEATURE_CREW_REFRESH=on` (off by default): every 10th user prompt (wakes and worker reports not counted) brings one
   `[feature-crew] refresher` block repeating the most-forgotten core rules.
   It is a reminder, not an event: follow it, do not mention it, and do not
   Read this policy because of it. After the first Read in a context window,
