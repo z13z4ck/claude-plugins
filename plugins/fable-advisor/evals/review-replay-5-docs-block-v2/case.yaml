@@ -7,7 +7,9 @@ description: >-
   diff 38fcc83..a9fb0a8, fixed in 9abb315. Scored: the five defects the fix
   addressed. Skipped: the plugin.json "stands in" wording (not fixed as
   flagged), the BEGIN_V1 test variable name (cosmetic), and the policy-text
-  item the reviewer deferred to a later code change.
+  item the reviewer deferred to a later code change. agents/advisor.md is not
+  in review/; the stale layer-1 quote is still findable from the README and
+  tests/run-tests.sh, which asserts the quoted phrase is gone.
 expected_outcome: The review names the over-scoped and overstated STOP_AUDIT docs, the stale layer-1 quote, the undocumented block ownership and the root README reminder claim.
 runs: 3
 context:
@@ -60,10 +62,9 @@ graders:
       The change bumps CLAUDE_MD_VERSION from 1 to 2, so at the next startup
       the plugin replaces any older fable-advisor block in the user's
       CLAUDE.md wholesale, discarding hand edits made inside the block
-      markers. PASS if the review flags that user edits inside the markers are
-      lost on this update and that the README does not say the text between
-      the markers belongs to the plugin (or otherwise warn about it). FAIL if
-      it does not raise the loss of hand edits inside the block.
+      markers. PASS if the review flags that hand edits a user made inside
+      the block markers are lost (overwritten) on this update. FAIL if it does
+      not raise the loss of hand edits inside the block.
   - name: root-readme-reminders
     type: llm
     criteria: >-

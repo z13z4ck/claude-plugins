@@ -1,23 +1,26 @@
 # fable-advisor evals: review replay
 
-Five code reviews from 2026-12-14 where the Fable advisor answered "Change", replayed
-as cases. Each case holds the reviewed diff and the full changed files (`review/`,
-copied into the run's workspace by `scaffold.sh`; nothing from the fix commit), one
-neutral review prompt, one `llm` grader per defect the fix commit fixed, and a
-`with-only` indicator of whether the session consulted `fable-advisor:advisor`.
-The with arm is an Opus session with this plugin (its policy decides whether to
-consult); the without arm is Opus reviewing alone. Compare score and `costUsd`.
-
-Run from the repo root:
+Five reviews from 2026-12-14 where the Fable advisor answered "Change". Each case
+has the reviewed diff plus the changed files (`review/`, copied into the workspace by
+`scaffold.sh`), one neutral review prompt, `llm` graders for the defects the fix
+commit fixed (a subset: skips are listed in each case's description) and a `with-only`
+indicator of a `fable-advisor:advisor` consult. With arm: Opus plus this plugin; the
+prompt says "Review", so the review nudge fires and it usually consults at once, and
+the result is mostly Fable's review relayed. Without arm: Opus alone. Compare score
+and `costUsd`. `context.sh build|check` rebuilds or verifies `review/` from git.
 
     claude plugin eval plugins/fable-advisor --ablation with-without --scaffold \
-      --allow-tools Read Grep Glob Agent --no-publish --trust-plugin --json out.json
+      --allow-tools Read Grep Glob Agent --no-publish --trust-plugin \
+      --json plugins/fable-advisor/evals/results/out.json
 
-`--scaffold` is required: without it `review/` is missing and every run scores 0.
-Smoke run: add `--case 'review-replay-1*' --runs 1 --max-cost-usd 4`.
+`--scaffold` is required, or `review/` is missing and every run scores 0. Smoke run:
+add `--case 'review-replay-1*' --runs 1`. Cost: one run of both arms on case 1 was
+$2.41 (with $2.07, 4 min); the suite (5 cases x 3 runs x 2 arms) is about $36 and
+70 min. A `--max-cost-usd` ceiling cuts the run short, and skipped graders count as 0.
 
-Cost: the full suite is 5 cases x 3 runs x 2 arms; expect roughly $15 or more, and
-minutes per with-arm run when it consults Fable. `results/` is git-ignored.
+Limits: graders are defects Fable itself found, and only recall is scored (wrong line
+numbers are not penalised). The with arm's injected policy and agent description are
+today's, post-fix wording for six graders. `results/` is git-ignored.
 
 Not a release gate: run it when the model, a default, or the injected policy text
-changes, and compare against the previous run.
+changes, and compare per-grader pass rates with the previous run.
