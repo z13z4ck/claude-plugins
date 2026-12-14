@@ -341,6 +341,8 @@ satisfies the stop audit for that turn. If that cadence is too much for a
 given project, `FABLE_ADVISOR_ENFORCE=nudge` keeps the reminders and drops
 the gates.
 
+1.19.1 adds `evals/`: five review-replay cases for `claude plugin eval` that replay real Change verdicts, with and without the plugin, to measure score and cost (see `evals/README.md`). No hook, policy or agent change.
+
 1.19.0 brings the user CLAUDE.md fallback block to v2, worded like policy rule 1 since 1.17.0: consult when a fresh read is worth its cost, not for routine changes your tests verify. The next session start replaces a v1 block in place (text outside the markers is kept; a block you deleted stays deleted). Docs now say "set to 1" wherever a gate is kept on for Fable/Mythos sessions.
 
 1.18.2: `FABLE_ADVISOR_STOP_AUDIT=0` on a Fable or Mythos session no longer brings back the pending-edits line, the resume/compact tally's consult line or (in `full` mode) the edit nudge; only `1` counts as keeping a gate on there.
