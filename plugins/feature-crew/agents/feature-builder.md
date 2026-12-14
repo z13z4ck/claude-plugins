@@ -12,7 +12,8 @@ description: >-
   the default (Opus, effort medium) tier; feature-builder-sonnet and
   feature-builder-deep run the same prompt on Sonnet and on Opus at effort
   xhigh. In a Code Mode session the orchestrator dispatches each tier's -code
-  variant instead by default.
+  variant instead by default, except for frontend work or checks that need a
+  browser.
 background: true
 isolation: worktree
 model: opus

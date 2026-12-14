@@ -277,8 +277,11 @@ Best fits: mapping a large repo you don't hold in your head, and repeating non-c
   marketplace (`/plugin marketplace add z13z4ck/claude-plugins`).
 - Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`) is experimental and is
   verified on Claude Code 2.1.341. From feature-crew 0.11.0, workers in a
-  Code Mode session use Code Mode by default (see
-  [plugins/feature-crew](plugins/feature-crew/README.md)).
+  Code Mode session use Code Mode by default; from 0.14.0, frontend or
+  browser-driven work (headless Chrome, Playwright and the like) goes to a
+  normal worker instead (see
+  [plugins/feature-crew](plugins/feature-crew/README.md)). Code Mode is per
+  session: a worker gets it only when the main session runs in Code Mode.
 
 ## Development
 

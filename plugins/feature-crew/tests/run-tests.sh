@@ -349,12 +349,12 @@ else
   no "hooks.json registers the UserPromptSubmit model check through bash, no SubagentStop"
 fi
 
-if grep -q '"version": "0.13.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
+if grep -q '"version": "0.14.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'on Fable' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'Fable worker' "$PLUGIN/.claude-plugin/plugin.json"; then
-  ok "plugin.json is 0.13.0 and no longer says workers run on Fable"
+  ok "plugin.json is 0.14.0 and no longer says workers run on Fable"
 else
-  no "plugin.json is 0.13.0 and no longer says workers run on Fable"
+  no "plugin.json is 0.14.0 and no longer says workers run on Fable"
 fi
 
 # 0.6.0: Fable is the advisor only. No worker agent pins it, no dispatch
@@ -452,12 +452,15 @@ for a in feature-builder-sonnet feature-builder feature-builder-deep; do
   c="$PLUGIN/agents/$a-code.md"
   { [ -f "$c" ] && ! sed -n '2,/^---$/p' "$c" | grep -q '^disallowedTools:' &&
     sed -n '2,/^---$/p' "$c" | tr '\n' ' ' | grep -q "Code Mode variant of $a " &&
-    has_phrase "$c" "by default in a Code Mode session" && has_phrase "$c" "long-running dev server or watcher"; } || bad="$bad $a-code"
+    has_phrase "$c" "by default in a Code Mode session" && has_phrase "$c" "long-running dev server or watcher" &&
+    has_phrase "$c" "or the feature is frontend work or its checks need a browser"; } || bad="$bad $a-code"
 done
+has_phrase "$PLUGIN/agents/feature-builder.md" "variant instead by default, except for frontend work or checks that need a browser" ||
+  bad="$bad feature-builder(description)"
 if [ -z "$bad" ]; then
-  ok "base tiers carry disallowedTools: REPL; their -code variants keep REPL, say they are the Code Mode variant and the default in a Code Mode session"
+  ok "base tiers carry disallowedTools: REPL; their -code variants keep REPL, say they are the Code Mode variant and the default in a Code Mode session except for frontend/browser work"
 else
-  no "base tiers carry disallowedTools: REPL; their -code variants keep REPL, say they are the Code Mode variant and the default in a Code Mode session" "$bad"
+  no "base tiers carry disallowedTools: REPL; their -code variants keep REPL, say they are the Code Mode variant and the default in a Code Mode session except for frontend/browser work" "$bad"
 fi
 
 # Each agent file's model: equals its TIERS family in bin/model-check.py and
@@ -518,7 +521,7 @@ for f in orchestrator.md orchestrator-core.md; do
   P2="$PLUGIN/policy/$f"
   if has_phrase "$P2" "10 min" &&
     { [ "$f" = orchestrator.md ] || { has_phrase "$P2" "In a Code Mode session" && has_phrase "$P2" "only on request" &&
-      has_phrase "$P2" "a dev server is stated"; }; } &&
+      has_phrase "$P2" "unless declined, frontend/browser work, or a stated >10 min full verify or dev server"; }; } &&
     has_phrase "$P2" "plus \`-code\`, same \`model\`" && has_phrase "$P2" "\"Code mode: on\"" &&
     has_phrase "$P2" "roster tier e.g. \`sonnet+code\`" && has_phrase "$P2" "a climb goes to deep-code" &&
     { [ "$f" = orchestrator-core.md ] || { has_phrase "$P2" "\"Code mode: off\"" &&
@@ -527,15 +530,24 @@ for f in orchestrator.md orchestrator-core.md; do
       has_phrase "$P2" "default applies only in a Code Mode session" &&
       has_phrase "$P2" "that choice sticks for the feature" &&
       has_phrase "$P2" "A session-wide opt-out gets its own roster item" &&
-      has_phrase "$P2" "that request wins" &&
+      has_phrase "$P2" "If the user asks for Code Mode for such a feature (a long verify or frontend work), that request wins" &&
+      has_phrase "$P2" "or when the feature is frontend work or its checks need a browser" &&
+      has_phrase "$P2" "headless Chrome or Chromium, Playwright, Puppeteer, Cypress, Selenium, Claude in Chrome" &&
+      has_phrase "$P2" "Backend work (APIs, services, DB access, CLIs, libraries, scripts, infra) keeps the \`-code\` type" &&
+      has_phrase "$P2" "may be split into two workers, the backend on the \`-code\` type and the frontend on the base type" &&
+      has_phrase "$P2" "any browser check means the base type" &&
+      has_phrase "$P2" "by default, except for frontend work (below)" &&
+      has_phrase "$P2" "Each half is then its own feature, with its own slug, branch, roster item and failure ladder" &&
+      has_phrase "$P2" "A feature whose area is unclear and whose brief names no browser check is backend work" &&
+      has_phrase "$P2" "the failure ladder still takes the feature off Code Mode" &&
       has_phrase "$P2" "Never guess at a verify's length" &&
       has_phrase "$P2" "a \`-code\` worker simply runs with the normal tools" &&
       has_phrase "$P2" "keeps its Code Mode choice" &&
       has_phrase "$P2" "(the deep tier), or \`feature-crew:feature-builder-deep-code\` if the worker was a \`-code\` type" &&
       has_phrase "$P2" "A Code Mode session cannot run it"; }; }; then
-    ok "$f: Code Mode per worker, -code by default in a Code Mode session, else on request, opt-out, brief line, roster label, climb"
+    ok "$f: Code Mode per worker, -code by default in a Code Mode session (base for frontend/browser work), else on request, opt-out, brief line, roster label, climb"
   else
-    no "$f: Code Mode per worker, -code by default in a Code Mode session, else on request, opt-out, brief line, roster label, climb"
+    no "$f: Code Mode per worker, -code by default in a Code Mode session (base for frontend/browser work), else on request, opt-out, brief line, roster label, climb"
   fi
 done
 
@@ -543,28 +555,55 @@ done
 # timeout is re-dispatched once on its base type, never climbed to deep-code.
 O="$PLUGIN/policy/orchestrator.md"
 if has_phrase "$O" "Check the four rules below first" &&
-  has_phrase "$O" "Code Mode verify timeout (check before step 1)" &&
+  has_phrase "$O" "Code Mode verify timeout or browser failure (check before step 1)" &&
+  has_phrase "$O" "A browser failure means a browser check" &&
+  has_phrase "$O" "because the browser tooling did not work under Code Mode" &&
+  has_phrase "$O" "whose report, error or verify log shows either" &&
+  has_phrase "$O" "except after a verify timeout or browser failure" &&
   has_phrase "$O" "ended unrun or was killed by a timeout" &&
   has_phrase "$O" "not resumed in Code Mode and not climbed to deep-code" &&
   has_phrase "$O" "the same tier's base agent type" &&
   has_phrase "$O" "\`crew/<slug>-r<N>\` from the \`-code\` worker's branch" &&
-  has_phrase "$O" "Code Mode was dropped for that worker because its verify hit the script time limit" &&
+  has_phrase "$O" "Code Mode was dropped for that worker because its verify hit the script time limit or its browser tooling did not work under Code Mode (name which)" &&
   has_phrase "$O" "counts as the feature's one ladder step" &&
-  has_phrase "$O" "if the worker was a \`-code\` type and its failure was not a verify timeout" &&
-  has_phrase "$O" "except after a verify timeout" &&
-  has_phrase "$O" "This rule wins over the pre-existing exception (a baseline killed by the same limit is not pre-existing); Requested-model-unavailable wins over it" &&
+  has_phrase "$O" "if the worker was a \`-code\` type and its failure was not a verify timeout or browser failure (those follow the Code Mode rule above)" &&
+  has_phrase "$O" "presume a browser failure unless the log shows no browser installed at all" &&
+  has_phrase "$O" "in a DONE or a NEEDS-ANSWER, comes here too" &&
+  has_phrase "$O" "asking because a browser check is blocked or cannot run goes to the Code Mode verify timeout or browser failure rule" &&
+  has_phrase "$O" "In a Code Mode session, a browser check a feature's first \`-code\` worker reports as not run, not verified or blocked goes to the Code Mode verify timeout or browser failure rule instead" &&
+  has_phrase "$O" "relay any other question in the block. If its log shows no browser installed at all, relay it as usual" &&
+  has_phrase "$O" "In a Code Mode session, when the cause is unclear" &&
+  has_phrase "$PLUGIN/policy/orchestrator-core.md" "named full verify command not run, a \`-code\` browser check blocked (even as NEEDS-ANSWER))" &&
+  has_phrase "$O" "This rule wins over the pre-existing exception (a baseline killed by the same limit, or a browser check blocked by browser tooling under Code Mode, is neither pre-existing nor a missing tool); Requested-model-unavailable wins over it" &&
   has_phrase "$O" "exit 124 or 143" &&
   has_phrase "$O" "A feature's first \`-code\` worker, before any resume or climb" &&
   has_phrase "$O" "if it fails too, go to step 3 (no resume, no climb" &&
-  has_phrase "$O" "A timeout from a later \`-code\` worker (after a resume or a climb to deep-code) goes to step 3 as well" &&
+  has_phrase "$O" "A timeout or browser failure from a later \`-code\` worker (after a resume or a climb to deep-code) goes to step 3 as well" &&
   has_phrase "$O" "the Transient-error rule wins over this one" &&
   has_phrase "$O" "a transient retry or a restart after a stop does not count" &&
   has_phrase "$O" "the feature stays off Code Mode and its live branch is \`crew/<slug>-r<N>\`" &&
-  has_phrase "$O" "rule above applies, or the Code Mode verify timeout rule does" &&
-  has_phrase "$PLUGIN/policy/orchestrator-core.md" "\`-code\` verify timeout"; then
-  ok "policy: a -code worker's verify timeout re-dispatches its base type once (no Code Mode resume, no deep-code climb)"
+  has_phrase "$O" "rule above applies, or the Code Mode verify timeout or browser failure rule does" &&
+  has_phrase "$PLUGIN/policy/orchestrator-core.md" "\`-code\` verify timeout or browser failure"; then
+  ok "policy: a -code worker's verify timeout or browser failure re-dispatches its base type once (no Code Mode resume, no deep-code climb)"
 else
-  no "policy: a -code worker's verify timeout re-dispatches its base type once (no Code Mode resume, no deep-code climb)"
+  no "policy: a -code worker's verify timeout or browser failure re-dispatches its base type once (no Code Mode resume, no deep-code climb)"
+fi
+
+# 0.14.0: the README explains the backend/frontend split in a Code Mode session.
+R="$PLUGIN/README.md"
+if has_phrase "$R" "0.14.0 a Code Mode session routes each feature by area" &&
+  has_phrase "$R" "Backend work gets Code Mode only when the orchestrator session itself runs in Code Mode" &&
+  has_phrase "$R" "**Frontend and browser work (from 0.14.0).**" &&
+  has_phrase "$R" "whose browser check could not run, or failed, because the browser tooling did not work under Code Mode" &&
+  has_phrase "$R" "(backend on \`-code\`, frontend on the base agent), each then its own feature" &&
+  has_phrase "$R" "A feature of unclear area whose brief names no browser check counts as backend work" &&
+  has_phrase "$R" "a browser failure still takes it off Code Mode" &&
+  has_phrase "$R" "A browser check such a worker reports as blocked or not run, even as a question to you, goes the same way" &&
+  has_phrase "$R" "that re-dispatch is the feature's one ladder step" &&
+  grep -q '^- \*\*0.14.0\*\* — Code Mode for backend work' "$R"; then
+  ok "README: backend work on -code, frontend/browser work on the base agent in a Code Mode session, 0.14.0 changelog"
+else
+  no "README: backend work on -code, frontend/browser work on the base agent in a Code Mode session, 0.14.0 changelog"
 fi
 
 # The deep worker is both the deep-tier first dispatch and the climb target,

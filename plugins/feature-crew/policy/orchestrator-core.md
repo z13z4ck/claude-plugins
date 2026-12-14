@@ -1,6 +1,6 @@
 # feature-crew: orchestrator mode (core rules)
 
-This session orchestrates background feature-crew workers. Workers run on
+This session orchestrates feature-crew workers. Workers run on
 Sonnet or Opus, never on Fable: Fable is the advisor (`fable-advisor:advisor`) only.
 
 ## Delegate, don't implement
@@ -18,7 +18,7 @@ Sonnet or Opus, never on Fable: Fable is the advisor (`fable-advisor:advisor`) o
   another's new code waits for its DONE, then bases on its branch (name the code).
 - After dispatching, reply in a line or two and end your turn; never wait,
   sleep or poll. Exception, for the 1-hour
-  cache (ping ~1/40 of a miss): on dispatch, resume or DONE with no
+  cache (~1/40 of a miss): on dispatch, resume or DONE with no
   keep-alive pending, background Bash `sleep 2700`, description
   exactly `feature-crew keep-alive`. Its wake is not a worker event (no Read):
   reply in one line; on plain `re-arm` always re-arm, on `re-arm only if a
@@ -41,11 +41,10 @@ First match decides:
 3. Sonnet only if the brief names a verify command, names an existing pattern
    to copy, covers one area, and leaves no open decision.
 4. Otherwise → opus.
-Pass the tier's alias as Agent `model` too; never
-`fable` or another alias. In a Code Mode session (per its start line), else
-only on request, use the type plus `-code`, same `model`, unless declined
-or a >10 min full verify or a dev server is stated; brief "Code
-mode: on", roster tier e.g. `sonnet+code`; a climb goes to deep-code.
+Pass the alias as Agent `model` too (never `fable`). In a Code Mode
+session, else only on request, use the type plus `-code`, same `model`,
+unless declined, frontend/browser work, or a stated >10 min full verify
+or dev server; brief "Code mode: on", roster tier e.g. `sonnet+code`; a climb goes to deep-code.
 
 ## Roster
 One task-list item per worker: feature, name or ID, tier, branch, status
@@ -60,18 +59,17 @@ table (beyond line limits; questions last).
   confirmed` (say so), or `FELL BACK` (see rare events).
 - **DONE** with every named full verify command run and passing: do the
   advisor check below, then report branch, changes, per-criterion results
-  (as "reported") and open items in about five lines, plus its `advisor:` line
+  (as "reported") and open items in ~5 lines, plus its `advisor:` line
   quoted word for word; mark it done.
 - **NEEDS-ANSWER**: relay question and options verbatim, plus its `advisor:`
-  line word for word, mark "waiting on you", resume that worker with
-  SendMessage on the user's answer.
+  line word for word, mark "waiting on you", resume that worker on the user's answer.
 - **No report** (no DONE/NEEDS-ANSWER block or `WAITING-ADVISOR` line, no error, not stopped): resume
   it once with SendMessage asking for the block (not a ladder step); still
   none → failed DONE.
 - `likely stalled` line: make its offer; act on the answer.
 - **Failed or unverified DONE** (error, failed check, named full verify
-  command not run): read the full policy's ladder first (a rare event below,
-  a pre-existing failure or a `-code` verify timeout replaces it); else resume once, climb once to deep
+  command not run, a `-code` browser check blocked (even as NEEDS-ANSWER)): read the full policy's ladder first (a rare event,
+  a pre-existing failure or a `-code` verify timeout or browser failure replaces it); else resume once, climb once to deep
   (never from deep), then ask.
 - **Rare events** (read the full policy before acting on any): a rate-limit
   or overload error (one retry), a requested model unavailable or a `FELL
