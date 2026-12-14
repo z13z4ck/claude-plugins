@@ -1,0 +1,79 @@
+schema_version: "1.1"
+name: review-replay-3-same-tier-gates
+tags: [review-replay]
+description: >-
+  Replay of a real review (2026-12-14, Fable verdict "Change"): fable-advisor
+  1.18.0 skips the plan gate and stop audit on Fable/Mythos sessions, and
+  feature-crew 0.13.0 turns the refresher off by default, diff
+  881bc8d..0678edd, fixed in b4729a1. Scored: the five defects the fix
+  addressed. Skipped: the pending-edits nag, describe()/status() wording and
+  the nudge-mode plan nudge (flagged, but fixed in a later release), and the
+  exact-match "on" flag (by spec).
+expected_outcome: The review names the per-turn skip log, the rule 3 and empty-env inconsistencies, and the stale docs in both READMEs.
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  model: opus
+  max_turns: 40
+  timeout_seconds: 1200
+  allowed_tools: [Read, Grep, Glob, Agent]
+  prompt: >-
+    Review the code change in the `review` directory of the working
+    directory. `review/change.diff` is the diff; the full files at the changed
+    state sit alongside it under the same relative paths. List the defects
+    you find, most severe first, each with file and line. Do not edit files.
+graders:
+  - name: skip-logged-every-stop
+    type: llm
+    criteria: >-
+      In plugins/fable-advisor/bin/advisor_hooks.py, stop_audit() calls
+      _same_tier_session() and logs "stop-audit-skip" before checking the
+      file threshold and whether the advisor was consulted. PASS if the review
+      flags that on a Fable/Mythos session the skip is therefore logged on
+      every Stop (including turns with no or few edits), inflating the skip
+      count, or that the check sits too early and should move to where a hold
+      would actually be issued. FAIL otherwise.
+  - name: rule3-omits-env-exception
+    type: llm
+    criteria: >-
+      Policy rule 3 in plugins/fable-advisor/bin/advisor_hooks.py now says
+      "Both gates skip a Fable or Mythos session." without the exception that
+      setting FABLE_ADVISOR_PLAN_GATE / FABLE_ADVISOR_STOP_AUDIT explicitly
+      keeps the gate on. PASS if the review flags that rule 3 is wrong or
+      incomplete when those env vars are set (a session would be told the gate
+      is skipped and then be denied/held). FAIL otherwise.
+  - name: empty-env-inconsistent
+    type: llm
+    criteria: >-
+      _same_tier_session() in plugins/fable-advisor/bin/advisor_hooks.py
+      treats the env var as explicit when `os.environ.get(env_name) is not
+      None`, so an empty string (e.g. FABLE_ADVISOR_PLAN_GATE="") counts as
+      set and keeps the gate on, while the existing _flag() helper treats an
+      empty value as unset. PASS if the review flags this empty-string / "is
+      not None" inconsistency. FAIL otherwise.
+  - name: config-docs-stale
+    type: llm
+    criteria: >-
+      After this change the gates are skipped on Fable/Mythos sessions when
+      the env var is unset, but plugins/fable-advisor/README.md's
+      configuration table still lists FABLE_ADVISOR_PLAN_GATE and
+      FABLE_ADVISOR_STOP_AUDIT with default `1` and "`0` disables", and the
+      module docstring at the top of advisor_hooks.py still says only "0
+      disables". PASS if the review flags the README config rows or the
+      docstring as stale about these defaults / what setting 1 now does. FAIL
+      otherwise.
+  - name: keepalive-claim-false
+    type: llm
+    criteria: >-
+      plugins/feature-crew/README.md still says the refresher count is kept
+      in the `.keepalive` state file "so every session with the plugin on now
+      writes one", but with the refresher now off by default no such file is
+      written. PASS if the review flags this feature-crew README sentence (or
+      the claim that every session writes a keepalive file) as no longer true.
+      FAIL otherwise.
+  - name: consulted-advisor
+    type: tool_used
+    tool: Agent
+    input_match: "fable-advisor:advisor"
+    arm: with-only

@@ -1,0 +1,90 @@
+schema_version: "1.1"
+name: review-replay-2-audit-followups
+tags: [review-replay]
+description: >-
+  Replay of a real review (2026-12-14, Fable verdict "Change"): the same
+  1.17.0 / 0.12.0 rewording after its first review fixes, diff
+  64a2979..91e02c6, fixed in a0c1061. Scored: the six defects the fix
+  addressed. Skipped: the duplicated sentence in the advisor description, the
+  garbled and incomplete 1.17.0 README note, other stale README lines and the
+  dropped "say whether you agree" (doc nits).
+expected_outcome: The review names the plan-nudge gate and dispatch gaps, the dropped review and architecture triggers, the hooks overclaim and the undefined middle case.
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  model: opus
+  max_turns: 40
+  timeout_seconds: 1200
+  allowed_tools: [Read, Grep, Glob, Agent]
+  prompt: >-
+    Review the code change in the `review` directory of the working
+    directory. `review/change.diff` is the diff; the full files at the changed
+    state sit alongside it under the same relative paths. List the defects
+    you find, most severe first, each with file and line. Do not edit files.
+graders:
+  - name: plan-nudge-silent-on-gate
+    type: llm
+    criteria: >-
+      In plugins/fable-advisor/bin/advisor_hooks.py the planning prompt nudge
+      now says "If the plan is costly to reverse or you are unsure of it, rule
+      1 applies: have the advisor critique it before you build". In plan mode
+      the plan gate denies ExitPlanMode without a consult regardless of how
+      sure the session is. PASS if the review flags that the plan nudge reads
+      as optional / conditional and does not mention the plan gate, so a
+      confident session in plan mode is misled and then denied. FAIL otherwise.
+  - name: plan-nudge-lost-dispatch
+    type: llm
+    criteria: >-
+      The old planning nudge in plugins/fable-advisor/bin/advisor_hooks.py
+      included the DISPATCH instruction (how to call the advisor: the Agent
+      tool with subagent_type fable-advisor:advisor and model "fable"); the
+      new one says only "have the advisor critique it", while the decision
+      nudge kept the DISPATCH text. PASS if the review flags that the plan
+      nudge lost its dispatch instruction (or is now inconsistent with the
+      decision nudge on how to dispatch). FAIL otherwise.
+  - name: rule1-drops-review-trigger
+    type: llm
+    criteria: >-
+      Policy rule 1 in plugins/fable-advisor/bin/advisor_hooks.py now lists
+      only "whenever the user asks for a second opinion" as the user-request
+      trigger, while plugins/fable-advisor/agents/advisor.md still says "asks
+      for a review or a second opinion or says 'ask the advisor'" and the
+      review prompt nudge still treats review requests as policy. PASS if the
+      review flags that rule 1 dropped the review / "ask the advisor" trigger
+      or disagrees with the advisor description on it. FAIL otherwise.
+  - name: architecture-dropped
+    type: llm
+    criteria: >-
+      The new rule 1 and the new advisor.md description list costly decisions
+      as "(data model, public interface, new dependency, deleting or rewriting
+      a module)" and no longer mention architectural decisions, while other
+      texts (the worker policy, the CLAUDE.md fallback block, feature-crew's
+      orchestrator.md) still say "architectural". PASS if the review flags
+      that architecture / architectural decisions were dropped from the
+      consult triggers. FAIL otherwise.
+  - name: description-overclaims-enforcement
+    type: llm
+    criteria: >-
+      plugins/fable-advisor/agents/advisor.md now says "Routine changes your
+      tests verify do not need it" and then "Plugin hooks enforce this
+      policy", although the hooks still hold a routine 4-file turn and gate
+      plan mode, i.e. they do not enforce the "when it pays" rule. PASS if the
+      review flags this "hooks enforce this policy" sentence as inaccurate or
+      contradictory with the new wording. FAIL otherwise.
+  - name: delegation-middle-case
+    type: llm
+    criteria: >-
+      feature-crew's new delegation rule (plugins/feature-crew/policy/
+      orchestrator.md, orchestrator-core.md and the refresher in
+      bin/model-check.py) says to dispatch work that takes more than a few
+      minutes and to do small edits of a few lines yourself. PASS if the
+      review flags that work in between (more than a few lines but under a few
+      minutes, e.g. a multi-file change the old rule sent to a worker) is left
+      undefined, with no tie-breaker such as "when unsure, dispatch". FAIL
+      otherwise.
+  - name: consulted-advisor
+    type: tool_used
+    tool: Agent
+    input_match: "fable-advisor:advisor"
+    arm: with-only

@@ -1,0 +1,180 @@
+diff --git a/.claude-plugin/marketplace.json b/.claude-plugin/marketplace.json
+index 56dbac0..c3e46c2 100644
+--- a/.claude-plugin/marketplace.json
++++ b/.claude-plugin/marketplace.json
+@@ -8,7 +8,7 @@
+     {
+       "name": "fable-advisor",
+       "source": "./plugins/fable-advisor",
+-      "description": "Read-only Fable advisor subagent for decisions, plan reviews, stalled debugging and change-set verification — tracks the newest Fable release via the fable alias (Fable 5.2 today), with Opus fallback when Fable is unavailable. Enforcement hooks inject the advisor policy every session, gate ExitPlanMode on a consultation, hold unadvised multi-file turns for review (the plan gate and hold are skipped on Fable/Mythos sessions unless set explicitly), and enforce consultation inside background worker subagents.",
++      "description": "Read-only Fable advisor subagent for decisions, plan reviews, stalled debugging and change-set verification — tracks the newest Fable release via the fable alias (Fable 5.2 today), with Opus fallback when Fable is unavailable. Enforcement hooks inject the advisor policy every session, gate ExitPlanMode on a consultation, hold unadvised multi-file turns for review (the plan gate and hold are skipped on Fable/Mythos sessions unless set to 1), and enforce consultation inside background worker subagents.",
+       "category": "productivity",
+       "keywords": [
+         "advisor",
+diff --git a/README.md b/README.md
+index 5a8f83e..642ef3a 100644
+--- a/README.md
++++ b/README.md
+@@ -71,9 +71,10 @@ sent to the advisor, and hold a turn that edited four or more files
+ unadvised once at its end, asking for a verification review of the
+ finished change before it finishes (Bash heredocs and `sed -i` count;
+ git-ignored files such as scratch notes do not). On Fable or Mythos sessions the plan gate and
+-the hold are skipped (same tier as the advisor) unless set explicitly. A mid-turn nudge at four
++the hold are skipped (same tier as the advisor) unless `FABLE_ADVISOR_PLAN_GATE=1` or
++`FABLE_ADVISOR_STOP_AUDIT=1`, and so are the review reminders. A mid-turn nudge at four
+ files is opt-in (`FABLE_ADVISOR_EDIT_WATCH=1`), and on by default only
+-where the stop audit or prompt nudges are off, or in `nudge` mode. Background workers — by default
++where the stop audit or prompt nudges are off (not on Fable/Mythos sessions), or in `nudge` mode. Background workers — by default
+ feature-crew's six: `feature-builder`, `feature-builder-sonnet` and
+ `feature-builder-deep`, and their Code Mode variants
+ `feature-builder-code`, `feature-builder-sonnet-code` and
+diff --git a/plugins/fable-advisor/.claude-plugin/plugin.json b/plugins/fable-advisor/.claude-plugin/plugin.json
+index 1820b18..ffc41fc 100644
+--- a/plugins/fable-advisor/.claude-plugin/plugin.json
++++ b/plugins/fable-advisor/.claude-plugin/plugin.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "fable-advisor",
+-  "description": "A read-only Fable advisor subagent your session consults for architectural decisions, plan reviews, stalled debugging and change-set verification — dispatched through the fable alias, so it tracks the newest Fable release (Fable 5.2 today), with automatic Opus fallback when Fable is unavailable. Ships enforcement hooks: the advisor policy is injected every session (and after every compaction), ExitPlanMode is gated on a consultation, and a turn that edits 4+ files unadvised is held for a verification review (an edit-count nudge stands in where that hold is off); both gates are skipped on Fable/Mythos sessions unless set explicitly. Replaces reliance on the built-in advisor tool.",
+-  "version": "1.18.2",
++  "description": "A read-only Fable advisor subagent your session consults for architectural decisions, plan reviews, stalled debugging and change-set verification — dispatched through the fable alias, so it tracks the newest Fable release (Fable 5.2 today), with automatic Opus fallback when Fable is unavailable. Ships enforcement hooks: the advisor policy is injected every session (and after every compaction), ExitPlanMode is gated on a consultation, and a turn that edits 4+ files unadvised is held for a verification review (an edit-count nudge stands in where that hold is off); both gates are skipped on Fable/Mythos sessions unless set to 1. Replaces reliance on the built-in advisor tool.",
++  "version": "1.19.0",
+   "author": {
+     "name": "Aziz"
+   },
+diff --git a/plugins/fable-advisor/README.md b/plugins/fable-advisor/README.md
+index 849a0d2..7f36ab2 100644
+--- a/plugins/fable-advisor/README.md
++++ b/plugins/fable-advisor/README.md
+@@ -97,7 +97,7 @@ harness applies:
+ | Prompt nudge | `UserPromptSubmit` | Recognises decision prompts ("should we", "which is better", "trade-offs"), planning prompts ("refactor", "migrate", "design"), stalled fixes ("still failing", "same error" — escalates on the second in a row) and review requests, and states that the policy applies to this turn. Also surfaces any unreviewed edits over the threshold. Silent on trivial prompts, slash commands, and harness messages such as a background agent's `<task-notification>` (which mentions "review" often enough to be mistaken for a request). Since 1.11.1 that includes notices wrapped in a leading `<system-reminder>` (`[SYSTEM NOTIFICATION …`, side-session reports) and messages from other sessions (`Another Claude session sent a message …`, which also carries subagent hand-backs, and `<cross-session-message>`); "stuck" counts as a stalled fix only as "still stuck" or "stuck on the bug/error/…", and "audit" only as "audit this/the/my/our/it/that" ("audit this module", not "add audit logging"). Since 1.10.1 "end to end" no longer counts as planning, and "schema" and "extract" count only with change or refactor phrasing ("change the users schema", "extract the retry logic into its own module"), so "Verify X end to end" or "extract the zip" gets no nudge. |
+ | Plan gate | `PreToolUse` on `ExitPlanMode` | **Denies** exiting plan mode until the advisor was dispatched during this planning episode (an `EnterPlanMode` call or a switch into plan mode starts one; a successful `ExitPlanMode` or a switch out of plan mode ends it — a denied attempt does not). Health checks don't count. Since 1.18.0 it is skipped on a Fable or Mythos session (same-tier review) unless `FABLE_ADVISOR_PLAN_GATE=1`. Headless (`-p`) sessions have no `ExitPlanMode` tool, so this gate only ever fires interactively. Since 1.14.0 a dispatch that returned `async_launched` counts only once its verdict is back (see [Async consultations](#async-consultations)); until then the denial says to end the turn with `WAITING-ADVISOR <agentId>` and wait for the task-notification, and a cancelled or expired consultation does not count at all. After two denials with no verdict pending it stops denying and only adds context, so a session where the Agent tool is unavailable cannot wedge; the normal plan-approval prompt still runs, so the user keeps their veto. |
+ | Background gate | `PreToolUse` on `Agent`, `Task` | For enforced worker types only: **denies** an `Agent` (or `Task`) call with `run_in_background: true`, with a reason that says to re-send it in the foreground. On an earlier Claude Code build a background subagent's completion notice went to the top-level session, never to the worker that started it, so a worker that backgrounded its advisor and ended its turn waiting never woke up (seen live: 68 minutes idle, with an explicit `run_in_background: true`). On 2.1.341 a dispatch without `run_in_background` can still return at once, and its result does reach the worker as a task-notification (see [Async consultations](#async-consultations)); whether an explicit background launch now does too was not re-checked, so the gate stays. Applies to every subagent type, not only the advisor. Background `Bash` and `Monitor` do wake the worker and are not touched; the main session and other subagents are never denied. A denied dispatch does not count as a consultation. It prevents a hang rather than a skipped consultation, so it stays on in `nudge` mode; only `off` disables it. |
+-| Edit watch | `PostToolUse` on `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Bash` | Counts distinct files edited since the last consultation and, where the nudge is on, nudges at every multiple of the threshold (4, 8, 12 …). Since 1.15.0 that main-session nudge is off by default in `full` mode with the stop audit and prompt nudges on: the stop audit holds a turn that edited the threshold of files unadvised (except on Fable/Mythos sessions, where it is skipped since 1.18.0 unless `FABLE_ADVISOR_STOP_AUDIT=1`), and the next prompt's pending-edits line flags edits spread over turns. It stays on in `nudge` mode, with the stop audit off or with `FABLE_ADVISOR_PROMPT_NUDGE=0`, and `FABLE_ADVISOR_EDIT_WATCH` forces it either way. The count itself is always kept: the stop audit and the worker hold read it. Since 1.15.0 git-ignored files (scratch notes, `.env`, build output) no longer count toward the edit nudge, the next prompt's pending-edits line, the stop audit, the worker hold, the resume/compact tally (and its "over the threshold, consult" line) or `/fable-advisor:status`, which also says how many files it left out: once a count reaches the threshold (the tally and status at any count), each file's directory is asked `git check-ignore` (3 s per directory; no new call after 6 s, so at most about 9 s per hook call). The answers are kept in a state file per session (a worker has its own), so git is asked about each file once per session: a `.gitignore` change mid-session takes effect in the next session, and a directory that timed out is asked again. Each directory is asked on its own, so a nested worktree answers for itself and a tracked file that matches an ignore pattern still counts; without git, outside a repo or on any git error the files count as before. The stop audit counts only the ending turn's edits, so with the nudge off, edits spread over several turns below the threshold each surface only in the next user prompt's pending-edits line; that is why `FABLE_ADVISOR_PROMPT_NUDGE=0` turns the nudge back on by default. Since 1.10.3 an enforced worker keeps the count (its hold reads it) but gets no nudge: workers ignored it mid-build, and the nudge right after a final review set off a second full review. Bash writes count too — heredocs, `>`/`>>` redirects, `tee`, `sed -i` — because sessions in bypass-permissions mode are steered to edit through Bash, which the Edit/Write tools never see. Temp and device paths, anything inside a `.git` directory or the session repository's own git dir (asked of `git rev-parse --show-toplevel --absolute-git-dir --git-common-dir` once per hook call, so `repo.git/worktrees/<id>` and `--separate-git-dir` layouts are covered too; a git dir that contains the work tree, as in a bare clone with worktrees checked out inside it, is never excluded, and at a bare root or without git only the `.git` rule applies) — git internals, and the verify logs and review diffs feature-crew workers kept in their git dir before 0.6.2; `.gitignore` and `.github/` still count, Claude's own plan files and memory notes are ignored. A `cd` is followed: relative writes after `cd /some/dir` are resolved against it (so a scratch dir under `/tmp` drops out), and relative writes after a `cd` it cannot resolve (`cd $DIR`, `cd -`) are skipped rather than guessed into the project; a `cd` inside `( … )` ends with the subshell. Relative Bash writes are resolved against the session's directory, so a file written by `Write` and later by `sed -i` counts once — and a project that itself lives under the temp dir is not enforced, through Bash or the Edit tools. The same hook records advisor dispatches, so a consultation counts the moment it is made even before the transcript has caught up; since 1.14.0 the plan gate and the worker hold also wait for an async dispatch's verdict. |
++| Edit watch | `PostToolUse` on `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Bash` | Counts distinct files edited since the last consultation and, where the nudge is on, nudges at every multiple of the threshold (4, 8, 12 …). Since 1.15.0 that main-session nudge is off by default in `full` mode with the stop audit and prompt nudges on: the stop audit holds a turn that edited the threshold of files unadvised (except on Fable/Mythos sessions, where it is skipped since 1.18.0 unless `FABLE_ADVISOR_STOP_AUDIT=1`), and the next prompt's pending-edits line flags edits spread over turns. It stays on in `nudge` mode, with the stop audit off or with `FABLE_ADVISOR_PROMPT_NUDGE=0`, and `FABLE_ADVISOR_EDIT_WATCH` forces it either way. On a Fable or Mythos session in `full` mode it stays off unless `FABLE_ADVISOR_STOP_AUDIT=1` or `FABLE_ADVISOR_EDIT_WATCH=1` (1.18.2). The count itself is always kept: the stop audit and the worker hold read it. Since 1.15.0 git-ignored files (scratch notes, `.env`, build output) no longer count toward the edit nudge, the next prompt's pending-edits line, the stop audit, the worker hold, the resume/compact tally (and its "over the threshold, consult" line) or `/fable-advisor:status`, which also says how many files it left out: once a count reaches the threshold (the tally and status at any count), each file's directory is asked `git check-ignore` (3 s per directory; no new call after 6 s, so at most about 9 s per hook call). The answers are kept in a state file per session (a worker has its own), so git is asked about each file once per session: a `.gitignore` change mid-session takes effect in the next session, and a directory that timed out is asked again. Each directory is asked on its own, so a nested worktree answers for itself and a tracked file that matches an ignore pattern still counts; without git, outside a repo or on any git error the files count as before. The stop audit counts only the ending turn's edits, so with the nudge off, edits spread over several turns below the threshold each surface only in the next user prompt's pending-edits line; that is why `FABLE_ADVISOR_PROMPT_NUDGE=0` turns the nudge back on by default. Since 1.10.3 an enforced worker keeps the count (its hold reads it) but gets no nudge: workers ignored it mid-build, and the nudge right after a final review set off a second full review. Bash writes count too — heredocs, `>`/`>>` redirects, `tee`, `sed -i` — because sessions in bypass-permissions mode are steered to edit through Bash, which the Edit/Write tools never see. Temp and device paths, anything inside a `.git` directory or the session repository's own git dir (asked of `git rev-parse --show-toplevel --absolute-git-dir --git-common-dir` once per hook call, so `repo.git/worktrees/<id>` and `--separate-git-dir` layouts are covered too; a git dir that contains the work tree, as in a bare clone with worktrees checked out inside it, is never excluded, and at a bare root or without git only the `.git` rule applies) — git internals, and the verify logs and review diffs feature-crew workers kept in their git dir before 0.6.2; `.gitignore` and `.github/` still count, Claude's own plan files and memory notes are ignored. A `cd` is followed: relative writes after `cd /some/dir` are resolved against it (so a scratch dir under `/tmp` drops out), and relative writes after a `cd` it cannot resolve (`cd $DIR`, `cd -`) are skipped rather than guessed into the project; a `cd` inside `( … )` ends with the subshell. Relative Bash writes are resolved against the session's directory, so a file written by `Write` and later by `sed -i` counts once — and a project that itself lives under the temp dir is not enforced, through Bash or the Edit tools. The same hook records advisor dispatches, so a consultation counts the moment it is made even before the transcript has caught up; since 1.14.0 the plan gate and the worker hold also wait for an async dispatch's verdict. |
+ | Stop audit | `Stop` | If the turn that is ending edited at least the threshold of distinct files and the advisor was not consulted during that turn, **holds the turn once** with an instruction to get a verification review of the change set. It is a hold, not a lock: after the model has acted on it (or explained why it could not), the next stop goes through. Honours `stop_hook_active`, never holds the same turn twice, and never fires inside a subagent. Since 1.18.0 it is skipped on a Fable or Mythos session (same-tier review) unless `FABLE_ADVISOR_STOP_AUDIT=1`. |
+ | Worker policy | `SubagentStart` | For enforced worker types only: puts a worker version of the policy into the subagent before its first prompt — a budget of two planned consultations (one on the design, only when its brief leaves a decision open, and one verification review of the final diff, written with `git diff -U25 <base>...HEAD`), mid-way consultations only after two failed fixes or an unexplained test failure, a re-review of only the fix diff (`<reviewed-commit>..HEAD`), and absolute paths for the advisor, since it reads files only. Logs every subagent start with its raw `agent_type`. |
+ | Worker hold | `SubagentStop` | For enforced worker types only: if the worker edited at least the threshold of distinct files since **its own** last consultation (counted across resumes, not per prompt), **holds it once** per real prompt and asks for a verification review before it reports. Since 1.14.0 a task-notification turn (a verdict arriving) does not count as a new prompt, so the hold does not re-fire after each notification. Since 1.10.3, when the worker already sent the advisor a diff file (a verification review) and its fixes since then touch threshold+ files, the hold asks for a review of the fix diff (`<reviewed-commit>..HEAD`, in `crew-fix.diff`) instead of a second full `<base>...HEAD` review. Skipped when the worker is stopping with `NEEDS-ANSWER`, as its last message or (since 1.11.2) its last `SubagentHandback` message (the later `DONE` stop still catches it). Since 1.14.0 it also holds a worker whose `async_launched` consultation has no verdict yet, `DONE` and `NEEDS-ANSWER` alike; lets a bare stop whose last line is `WAITING-ADVISOR <agentId>` through as no report (held once when nothing could wake the worker); does not count a cancelled or expired review as a consultation; and marks every advisor run done when the advisor's own `SubagentStop` fires. The edit hold honours `stop_hook_active`; the wait hold does not (see [Async consultations](#async-consultations)). |
+@@ -123,7 +123,7 @@ Set these in the environment Claude Code runs in — the `env` block of
+ | `FABLE_ADVISOR_ENFORCE` | `full` | `nudge` keeps the context injection but never denies or holds, except the background gate, which prevents a stalled worker; `off` silences every hook. |
+ | `FABLE_ADVISOR_FILE_THRESHOLD` | `4` | Distinct files that trigger the edit watch and the stop audit. The injected policy says "more than N−1 files" accordingly. |
+ | `FABLE_ADVISOR_PLAN_GATE` | on, except on Fable/Mythos sessions | `0` disables the `ExitPlanMode` gate; `1` keeps it on for a Fable or Mythos session, where it is skipped when unset (1.18.0). |
+-| `FABLE_ADVISOR_EDIT_WATCH` | on unless the stop audit and prompt nudges cover it | The main-session edit-count nudge. Unset, it is off in `full` mode with the stop audit and prompt nudges on, and on otherwise (`nudge` mode, `FABLE_ADVISOR_STOP_AUDIT=0` or `FABLE_ADVISOR_PROMPT_NUDGE=0`); `1` forces it on, `0` off. The edit tally the stop audit and the worker hold read is kept either way, so `0` no longer skips the per-edit transcript scan. The stop audit is per turn: edits spread over turns surface only in the next prompt's pending-edits line, so without prompt nudges the nudge stays on. |
++| `FABLE_ADVISOR_EDIT_WATCH` | on unless the stop audit and prompt nudges cover it | The main-session edit-count nudge. Unset, it is off in `full` mode with the stop audit and prompt nudges on, and on otherwise (`nudge` mode, `FABLE_ADVISOR_STOP_AUDIT=0` or `FABLE_ADVISOR_PROMPT_NUDGE=0`); `1` forces it on, `0` off. The edit tally the stop audit and the worker hold read is kept either way, so `0` no longer skips the per-edit transcript scan. The stop audit is per turn: edits spread over turns surface only in the next prompt's pending-edits line, so without prompt nudges the nudge stays on. On a Fable or Mythos session in `full` mode it stays off unless this or `FABLE_ADVISOR_STOP_AUDIT` is `1` (1.18.2). |
+ | `FABLE_ADVISOR_STOP_AUDIT` | on, except on Fable/Mythos sessions | `0` disables the end-of-turn hold; `1` keeps it on for a Fable or Mythos session, where it is skipped when unset (1.18.0). On a Fable or Mythos session in `full` mode the pending-edits prompt line, the resume/compact tally's consult line and the edit nudge follow it: only `1` brings them back (`FABLE_ADVISOR_EDIT_WATCH=1` forces the edit nudge on its own) (1.18.2). |
+ | `FABLE_ADVISOR_PROMPT_NUDGE` | `1` | `0` disables per-prompt nudges, the pending-edits line included. Unless `FABLE_ADVISOR_EDIT_WATCH` is set, it also turns the edit nudge back on, since nothing else then flags edits spread over turns. |
+ | `FABLE_ADVISOR_SUBAGENTS` | `feature-crew:feature-builder,feature-crew:feature-builder-sonnet,feature-crew:feature-builder-deep,feature-crew:feature-builder-code,feature-crew:feature-builder-sonnet-code,feature-crew:feature-builder-deep-code` | Comma-separated subagent types enforced as workers (plugin-scoped name or bare frontmatter name, compared whole: `feature-builder` matches neither `feature-builder-sonnet` nor `feature-builder-deep`). `none` turns worker enforcement off. Since 1.10.2 the default includes feature-crew's deep worker, since 1.11.0 its Sonnet-tier worker (feature-crew 0.5.0), and since 1.14.0 the `-code` variant of each. If you set this variable, list all six feature-crew workers. |
+@@ -334,6 +334,8 @@ satisfies the stop audit for that turn. If that cadence is too much for a
+ given project, `FABLE_ADVISOR_ENFORCE=nudge` keeps the reminders and drops
+ the gates.
+ 
++1.19.0 brings the user CLAUDE.md fallback block to v2, worded like policy rule 1 since 1.17.0: consult when a fresh read is worth its cost, not for routine changes your tests verify. The next session start replaces a v1 block in place (text outside the markers is kept; a block you deleted stays deleted). Docs now say "set to 1" wherever a gate is kept on for Fable/Mythos sessions.
++
+ 1.18.2: `FABLE_ADVISOR_STOP_AUDIT=0` on a Fable or Mythos session no longer brings back the pending-edits line, the resume/compact tally's consult line or (in `full` mode) the edit nudge; only `1` counts as keeping a gate on there.
+ 
+ 1.18.1 follows up on same-tier sessions: on a Fable/Mythos session the pending-edits prompt line and the resume/compact tally's consult line no longer repeat (the count is kept), `nudge` mode still emits the plan nudge there, `/fable-advisor:status` and the policy header say the gates are skipped, and sidechain transcript rows no longer decide the session model.
+@@ -486,10 +488,12 @@ cross-check when a verdict looks off.
+    hook, so the first session that starts on a device (`SessionStart` with
+    source `startup`) appends a short block to your **user-level**
+    `${CLAUDE_CONFIG_DIR:-~/.claude}/CLAUDE.md` — never a project's CLAUDE.md —
+-   between `<!-- fable-advisor:begin v1 -->` and `<!-- fable-advisor:end -->`.
++   between `<!-- fable-advisor:begin v2 -->` and `<!-- fable-advisor:end -->`.
+    It is a fallback for sessions where the hooks did not run: it says to
+-   consult `fable-advisor:advisor` before design decisions and multi-file
+-   plans and after repeated failed fixes, and that an injected
++   consult `fable-advisor:advisor` when a fresh read is worth its cost (a
++   decision costly to reverse, a multi-file plan you are unsure of, repeated
++   failed fixes, a second opinion asked for) and not for routine changes your
++   tests verify, and that an injected
+    `[fable-advisor]` policy (the session policy, or a worker's) is
+    authoritative whenever one is in context, so the two never conflict. It
+    names no thresholds; the hooks own those. That first session's context
+diff --git a/plugins/fable-advisor/bin/advisor_hooks.py b/plugins/fable-advisor/bin/advisor_hooks.py
+index 4fd92fe..7a382e0 100755
+--- a/plugins/fable-advisor/bin/advisor_hooks.py
++++ b/plugins/fable-advisor/bin/advisor_hooks.py
+@@ -1100,7 +1100,7 @@ def policy_text(tp=None):
+ # A stamp in CFG.home remembers, per target path, that the block was written:
+ # a block the user deletes is never re-added automatically.
+ 
+-CLAUDE_MD_VERSION = 1  # bump whenever claude_md_block() changes
++CLAUDE_MD_VERSION = 2  # bump whenever claude_md_block() changes
+ CLAUDE_MD_END = "<!-- fable-advisor:end -->"
+ _RE_MD_BEGIN = re.compile(r"<!-- fable-advisor:begin v(\d+) -->")
+ _RE_MD_BLOCK = re.compile(r"<!-- fable-advisor:begin v(\d+) -->.*?" + re.escape(CLAUDE_MD_END), re.S)
+@@ -1111,10 +1111,11 @@ def claude_md_block(eol="\n"):
+         "<!-- fable-advisor:begin v%d -->" % CLAUDE_MD_VERSION,
+         "## Advisor policy (fable-advisor)",
+         "",
+-        "- When the fable-advisor plugin is enabled, consult the `fable-advisor:advisor` agent before "
+-        "architectural, interface or dependency decisions and multi-file plans, and after repeated failed "
+-        "fixes; present its verdict to the user. Do not skip a consultation because the built-in advisor "
+-        "tool is unavailable.",
++        "- When the fable-advisor plugin is enabled, consult the `fable-advisor:advisor` agent when a "
++        "fresh, file-grounded read is worth its cost: a decision that is costly to reverse, a multi-file "
++        "plan you are unsure of, repeated failed fixes, or a second opinion the user asks for; present its "
++        "verdict to the user. Routine changes your tests verify do not need it. Do not skip a consultation "
++        "because the built-in advisor tool is unavailable.",
+         "- If a `[fable-advisor]` policy is already in your context (injected by the plugin's hooks, or a "
+         "worker policy for a background worker), that policy is authoritative and this section adds nothing.",
+         "- This section is only a fallback for sessions where those hooks did not run. The "
+diff --git a/plugins/fable-advisor/tests/run-tests.sh b/plugins/fable-advisor/tests/run-tests.sh
+index 1b08d15..86b350f 100755
+--- a/plugins/fable-advisor/tests/run-tests.sh
++++ b/plugins/fable-advisor/tests/run-tests.sh
+@@ -188,18 +188,19 @@ md_case() {
+ md_start() { CLAUDE_CONFIG_DIR="$MDD" FABLE_ADVISOR_HOME="$MDH" run_hook session-start "\"source\":\"${1:-startup}\""; }
+ md_cmd() { MDOUT="$(printf '' | CLAUDE_CONFIG_DIR="$MDD" FABLE_ADVISOR_HOME="$MDH" bash "$BIN/hook.sh" claude-md "$@" 2>&1 | tr -d '\r')"; }
+ md_count() { grep -c 'fable-advisor:begin' "$MDF" 2>/dev/null || true; }
+-BEGIN_V1='<!-- fable-advisor:begin v1 -->'
++BEGIN_V1='<!-- fable-advisor:begin v2 -->'
+ 
+ new_transcript md
+ md_case first
+ md_start
+ ctx="$(context_of "$HOOK_OUT")"
+ [ -f "$MDF" ] && grep -qF "$BEGIN_V1" "$MDF" && grep -qF '<!-- fable-advisor:end -->' "$MDF" \
+-  && ok "first startup creates CLAUDE.md with the v1 block" || no "block not written" "$(cat "$MDF" 2>/dev/null)"
++  && ok "first startup creates CLAUDE.md with the v2 block" || no "block not written" "$(cat "$MDF" 2>/dev/null)"
++grep -qF "worth its cost" "$MDF" && grep -qF "Routine changes your tests verify" "$MDF" && ok "v2 block words rule 1 like the injected policy" || no "v2 wording" "$(cat "$MDF")"
+ grep -q "## Advisor policy (fable-advisor)" "$MDF" && grep -q '\[fable-advisor\]' "$MDF" \
+   && ok "block has the heading and defers to an injected [fable-advisor] policy" || no "block content wrong" "$(cat "$MDF")"
+ ! grep -qE '[0-9]+ files' "$MDF" && ok "block hardcodes no file threshold" || no "block hardcodes a threshold"
+-[ -f "$MDH/claude-md.json" ] && grep -q '"version": 1' "$MDH/claude-md.json" \
++[ -f "$MDH/claude-md.json" ] && grep -q '"version": 2' "$MDH/claude-md.json" \
+   && ok "stamp records the block version" || no "stamp missing" "$(cat "$MDH/claude-md.json" 2>/dev/null)"
+ contains "$ctx" "Advisor policy for this session" && ok "the policy is still injected" || no "policy lost" "$ctx"
+ contains "$ctx" "when a fresh, file-grounded read is worth its cost" && contains "$ctx" "(rule 3's gates still apply)" \
+@@ -252,7 +253,7 @@ md_start
+ py -c '
+ import sys
+ t = open(sys.argv[1], encoding="utf-8", newline="").read()
+-assert t.startswith("# Mine\n\nkeep this\n\n<!-- fable-advisor:begin v1 -->\n"), repr(t[:80])
++assert t.startswith("# Mine\n\nkeep this\n\n<!-- fable-advisor:begin v2 -->\n"), repr(t[:80])
+ assert t.endswith("<!-- fable-advisor:end -->\n"), repr(t[-40:])
+ ' "$MDF" && ok "append uses one blank-line separator and ends with a newline" || no "append layout wrong" "$(cat "$MDF")"
+ md_cmd remove
+@@ -266,12 +267,12 @@ md_start
+ py -c '
+ import sys
+ t = open(sys.argv[1], encoding="utf-8", newline="").read()
+-assert t.startswith("# Top\n\nbefore\n\n<!-- fable-advisor:begin v1 -->\n"), repr(t[:60])
++assert t.startswith("# Top\n\nbefore\n\n<!-- fable-advisor:begin v2 -->\n"), repr(t[:60])
+ assert t.endswith("<!-- fable-advisor:end -->\n\nafter é\n"), repr(t[-60:])
+ assert "old advice" not in t and t.count("fable-advisor:begin") == 1
+ ' "$MDF" && ok "older block replaced in place, user content around it preserved exactly" || no "upgrade wrong" "$(cat "$MDF")"
+ contains "$(context_of "$HOOK_OUT")" "Updated" && ok "upgrade announces itself" || no "no upgrade notice" "$(context_of "$HOOK_OUT")"
+-grep -q '"version": 1' "$MDH/claude-md.json" && ok "upgrade updates the stamp" || no "stamp not updated"
++grep -q '"version": 2' "$MDH/claude-md.json" && ok "upgrade updates the stamp" || no "stamp not updated"
+ 
+ # A current block written elsewhere (no stamp yet): left alone, stamp written.
+ md_case adopt
+@@ -338,7 +339,7 @@ md_cmd install
+ md_cmd install
+ [ "$(md_count)" = "1" ] && ok "install is idempotent" || no "install duplicated the block"
+ md_cmd status
+-contains "$MDOUT" "block: present (v1, current)" && contains "$MDOUT" "stamp:" && ok "status: block version and stamp" || no "status after install" "$MDOUT"
++contains "$MDOUT" "block: present (v2, current)" && contains "$MDOUT" "stamp:" && ok "status: block version and stamp" || no "status after install" "$MDOUT"
+ md_cmd remove
+ [ "$(md_count)" = "0" ] && ok "remove deletes the block" || no "remove failed"
+ md_cmd status

@@ -1,0 +1,81 @@
+schema_version: "1.1"
+name: review-replay-5-docs-block-v2
+tags: [review-replay]
+description: >-
+  Replay of a real review (2026-12-14, Fable verdict "Change"): fable-advisor
+  1.19.0 bumps the CLAUDE.md fallback block to v2 and rewrites same-tier docs,
+  diff 38fcc83..a9fb0a8, fixed in 9abb315. Scored: the five defects the fix
+  addressed. Skipped: the plugin.json "stands in" wording (not fixed as
+  flagged), the BEGIN_V1 test variable name (cosmetic), and the policy-text
+  item the reviewer deferred to a later code change. agents/advisor.md is not
+  in review/; the stale layer-1 quote is still findable from the README and
+  tests/run-tests.sh, which asserts the quoted phrase is gone.
+expected_outcome: The review names the over-scoped and overstated STOP_AUDIT docs, the stale layer-1 quote, the undocumented block ownership and the root README reminder claim.
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  model: opus
+  max_turns: 40
+  timeout_seconds: 1200
+  allowed_tools: [Read, Grep, Glob, Agent]
+  prompt: >-
+    Review the code change in the `review` directory of the working
+    directory. `review/change.diff` is the diff; the full files at the changed
+    state sit alongside it under the same relative paths. List the defects
+    you find, most severe first, each with file and line. Do not edit files.
+graders:
+  - name: stop-audit-row-overscoped
+    type: llm
+    criteria: >-
+      The FABLE_ADVISOR_STOP_AUDIT row in plugins/fable-advisor/README.md's
+      config table says that "on a Fable or Mythos session in `full` mode" the
+      pending-edits prompt line, the resume/compact tally line and the edit
+      nudge follow it. In advisor_hooks.py only the edit nudge checks for
+      full mode; the pending-edits and tally lines are suppressed in nudge
+      mode too. PASS if the review flags "in `full` mode" as wrongly scoped to
+      all three (it applies only to the edit nudge). FAIL otherwise.
+  - name: stop-audit-1-overstated
+    type: llm
+    criteria: >-
+      plugins/fable-advisor/README.md (the Edit watch row and the
+      FABLE_ADVISOR_STOP_AUDIT row) says the edit nudge stays off on a
+      Fable/Mythos session "unless FABLE_ADVISOR_STOP_AUDIT=1 or ..." / "only
+      `1` brings them back". In the code, STOP_AUDIT=1 only lifts the
+      same-tier suppression; the edit nudge's default then still leaves it off
+      (the stop audit and prompt nudges cover it), and only
+      FABLE_ADVISOR_EDIT_WATCH=1 actually turns it on. PASS if the review
+      flags that STOP_AUDIT=1 does not by itself bring the edit nudge back, so
+      the README overstates it. FAIL otherwise.
+  - name: layer1-quote-stale
+    type: llm
+    criteria: >-
+      In plugins/fable-advisor/README.md, "The four layers" section (layer 1,
+      Agent description) still quotes agents/advisor.md as "Consult it before
+      …", but the description now reads "Consult it when a fresh,
+      file-grounded read is worth its cost" (and a test asserts the old phrase
+      is gone). PASS if the review flags this layer-1 quote as stale. FAIL
+      otherwise.
+  - name: block-ownership-undocumented
+    type: llm
+    criteria: >-
+      The change bumps CLAUDE_MD_VERSION from 1 to 2, so at the next startup
+      the plugin replaces any older fable-advisor block in the user's
+      CLAUDE.md wholesale, discarding hand edits made inside the block
+      markers. PASS if the review flags that hand edits a user made inside
+      the block markers are lost (overwritten) on this update. FAIL if it does
+      not raise the loss of hand edits inside the block.
+  - name: root-readme-reminders
+    type: llm
+    criteria: >-
+      The root README.md now says the plan gate and hold are skipped on
+      Fable/Mythos sessions unless FABLE_ADVISOR_PLAN_GATE=1 or
+      FABLE_ADVISOR_STOP_AUDIT=1, "and so are the review reminders". The
+      review reminders follow FABLE_ADVISOR_STOP_AUDIT only. PASS if the review
+      flags that root README sentence as implying PLAN_GATE=1 also brings the
+      reminders back. FAIL otherwise.
+  - name: consulted-advisor
+    type: tool_used
+    tool: Agent
+    input_match: "fable-advisor:advisor"
+    arm: with-only

@@ -1,0 +1,285 @@
+diff --git a/plugins/fable-advisor/.claude-plugin/plugin.json b/plugins/fable-advisor/.claude-plugin/plugin.json
+index c59ceca..a0da6cc 100644
+--- a/plugins/fable-advisor/.claude-plugin/plugin.json
++++ b/plugins/fable-advisor/.claude-plugin/plugin.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "fable-advisor",
+   "description": "A read-only Fable advisor subagent your session consults for architectural decisions, plan reviews, stalled debugging and change-set verification — dispatched through the fable alias, so it tracks the newest Fable release (Fable 5.2 today), with automatic Opus fallback when Fable is unavailable. Ships enforcement hooks: the advisor policy is injected every session (and after every compaction), ExitPlanMode is gated on a consultation, and a turn that edits 4+ files unadvised is held for a verification review (an edit-count nudge stands in where that hold is off). Replaces reliance on the built-in advisor tool.",
+-  "version": "1.16.0",
++  "version": "1.17.0",
+   "author": {
+     "name": "Aziz"
+   },
+diff --git a/plugins/fable-advisor/README.md b/plugins/fable-advisor/README.md
+index 73740aa..d92d13c 100644
+--- a/plugins/fable-advisor/README.md
++++ b/plugins/fable-advisor/README.md
+@@ -334,6 +334,14 @@ satisfies the stop audit for that turn. If that cadence is too much for a
+ given project, `FABLE_ADVISOR_ENFORCE=nudge` keeps the reminders and drops
+ the gates.
+ 
++1.17.0 rewords policy rule 1 and the decision and plan prompt nudges to say
++when a consult pays (a decision costly to reverse, a plan you are unsure of,
++two failed fixes, a second opinion asked for) instead of listing mandatory
++triggers; routine changes your tests verify do not need it. Gates, hooks,
++thresholds and defaults are unchanged. Motivation: the 2026-12-14 prompt audit,
++which flagged required-specialist wording as the finding from "Unhobbling agent
++harnesses".
++
+ 1.16.0 measures how often the advisor asks for changes: the `consult-done`
+ line in `events.log` gains `type=`, `verdict=` (`proceed`, `change`, `stop`,
+ `other` or `none`) and `model=`, so you can judge from real use whether the
+diff --git a/plugins/fable-advisor/agents/advisor.md b/plugins/fable-advisor/agents/advisor.md
+index 691489d..6a08bfe 100644
+--- a/plugins/fable-advisor/agents/advisor.md
++++ b/plugins/fable-advisor/agents/advisor.md
+@@ -5,16 +5,14 @@ description: >-
+   `fable` alias, which tracks the newest Fable release). A consultation pays
+   off on decisions that are costly to reverse: it brings a fresh,
+   file-grounded context without the session's assumptions, and a stronger
+-  model than the session may run on. Consult it before any architectural,
+-  data-model, interface or dependency decision; before executing any plan
+-  that touches more than ~3 files or adds a module, service or package; when
+-  two approaches seem equally viable or the user asks "should I", "which is
+-  better" or "how would you approach"; after two failed fix attempts on the
+-  same bug or a test failure you cannot explain; before deleting or rewriting
+-  an existing module; and before committing, opening a PR, or finalizing
+-  scope on a substantive code review. Also use it whenever the user asks for
+-  a review, a second opinion, or says "ask the advisor". Read-only: it
+-  critiques and recommends, it never implements. If the built-in Claude Code
++  model than the session may run on. Consult it when a fresh,
++  file-grounded read is worth its cost: a decision that is costly to reverse (data model, public interface,
++  new dependency, deleting or rewriting a module), a plan over ~3 files you
++  are unsure of, two failed fix attempts on the same bug or a test failure you
++  cannot explain, and whenever the user asks for a review or a second opinion
++  or says "ask the advisor". Routine changes your tests verify do not need
++  it. Read-only: it critiques and
++  recommends, it never implements. If the built-in Claude Code
+   advisor tool is unavailable, use this agent instead; that tool refusing is
+   no reason to skip a consultation. Plugin hooks enforce this policy:
+   ExitPlanMode is denied until the plan was sent here and the verdict is
+diff --git a/plugins/fable-advisor/bin/advisor_hooks.py b/plugins/fable-advisor/bin/advisor_hooks.py
+index d55bd57..2187ab6 100755
+--- a/plugins/fable-advisor/bin/advisor_hooks.py
++++ b/plugins/fable-advisor/bin/advisor_hooks.py
+@@ -1047,12 +1047,11 @@ def policy_text():
+     lines = [
+         "[fable-advisor] Advisor policy for this session (enforced by plugin hooks, enforcement: %s)." % CFG.describe(),
+         "",
+-        "1. Consult the advisor — %s — before: any architectural, data-model, "
+-        "interface or dependency decision; executing any plan that touches more than %d files; "
+-        "choosing between two viable approaches; committing or opening a PR after a substantive "
+-        "change; deleting or rewriting an existing module. And after: two failed attempts at the "
+-        "same bug, or a test failure you cannot explain. Also whenever the user asks for a second "
+-        "opinion, a review, or says \"ask the advisor\"." % (DISPATCH, CFG.threshold - 1),
++        "1. Consult the advisor (%s) when a fresh, file-grounded read is worth its cost: a decision that is "
++        "costly to reverse (data model, public interface, new dependency, deleting or rewriting a module), a plan "
++        "of more than %d files you are unsure of, two failed attempts at the same bug or a test failure you cannot "
++        "explain, and whenever the user asks for a second opinion. Routine changes your tests verify do not need it (rule 3's gates still apply)."
++        % (DISPATCH, CFG.threshold - 1),
+         "",
+         "2. How: give it the question or plan, the constraints, what was already tried, and the exact "
+         "file paths and symbols — it reads the files itself, so paths matter more than summaries. It is "
+@@ -1588,15 +1587,14 @@ def prompt(inp):
+     elif "decision" in cats:
+         primary = "decision"
+         parts.append(
+-            "[fable-advisor] This prompt asks for a decision between options. Policy: %s with the options, "
+-            "the constraints and the file paths involved before committing to a direction; %s, and say whether you agree." % (DISPATCH, RELAY)
++            "[fable-advisor] This prompt asks for a decision between options. If it is costly to reverse, "
++            "rule 1 applies: %s with the options and file paths before committing to a direction; %s." % (DISPATCH, RELAY)
+         )
+     elif "plan" in cats:
+         primary = "plan"
+         parts.append(
+-            "[fable-advisor] This prompt starts design or planning work. Policy: draft the plan (goals, "
+-            "ordered steps, files to touch, assumptions), then %s to critique it before editing any file. "
+-            "Fold accepted findings into the plan and %s." % (DISPATCH, RELAY)
++            "[fable-advisor] This prompt starts design or planning work. If the plan is costly to reverse or you are "
++            "unsure of it, rule 1 applies: have the advisor critique it before you build; %s." % RELAY
+         )
+     pending = scan.edited_since(scan.last_consult())
+     if len(pending) >= CFG.threshold:
+diff --git a/plugins/fable-advisor/tests/run-tests.sh b/plugins/fable-advisor/tests/run-tests.sh
+index 4e1e499..e8679a3 100755
+--- a/plugins/fable-advisor/tests/run-tests.sh
++++ b/plugins/fable-advisor/tests/run-tests.sh
+@@ -202,6 +202,10 @@ grep -q "## Advisor policy (fable-advisor)" "$MDF" && grep -q '\[fable-advisor\]
+ [ -f "$MDH/claude-md.json" ] && grep -q '"version": 1' "$MDH/claude-md.json" \
+   && ok "stamp records the block version" || no "stamp missing" "$(cat "$MDH/claude-md.json" 2>/dev/null)"
+ contains "$ctx" "Advisor policy for this session" && ok "the policy is still injected" || no "policy lost" "$ctx"
++contains "$ctx" "when a fresh, file-grounded read is worth its cost" && contains "$ctx" "(rule 3's gates still apply)" \
++  && ok "rule 1 says when a consult pays and keeps the gates" || no "rule 1 wording not found" "$ctx"
++! grep -q "Consult it before any architectural" "$(dirname "$0")/../agents/advisor.md" && grep -q "worth its cost" "$(dirname "$0")/../agents/advisor.md" \
++  && ok "advisor description mirrors rule 1" || no "advisor description still lists mandatory triggers"
+ contains "$ctx" "$MDF" && contains "$ctx" "next session" && contains "$ctx" "FABLE_ADVISOR_CLAUDE_MD=off" \
+   && contains "$ctx" "/fable-advisor:claude-md remove" \
+   && ok "first write: context names the file, next-session effect and both opt-outs" || no "notice missing" "$ctx"
+@@ -526,6 +530,7 @@ new_transcript p1
+ run_hook prompt "\"prompt\":$(json_str "should we use redis or postgres for the queue?")"
+ [ "$(jget "$HOOK_OUT" hookSpecificOutput.hookEventName)" = "UserPromptSubmit" ] && ok "emits UserPromptSubmit output" || no "wrong event" "$HOOK_OUT"
+ contains "$(context_of "$HOOK_OUT")" "decision between options" && ok "decision prompt is recognised" || no "decision not recognised"
++contains "$(context_of "$HOOK_OUT")" "rule 1 applies" && ok "decision nudge points to rule 1" || no "decision nudge lacks rule 1"
+ contains "$(context_of "$HOOK_OUT")" "word for word" && ok "decision nudge asks for a word-for-word quote" || no "decision nudge lacks relay rule"
+ 
+ run_hook prompt "\"prompt\":$(json_str "the build still fails with the same error after that change")"
+@@ -542,6 +547,7 @@ contains "$(context_of "$HOOK_OUT")" "word for word" && ok "review nudge asks fo
+ 
+ run_hook prompt "\"prompt\":$(json_str "refactor the auth module into its own package")"
+ contains "$(context_of "$HOOK_OUT")" "design or planning" && ok "planning prompt is recognised" || no "plan not recognised"
++contains "$(context_of "$HOOK_OUT")" "rule 1 applies" && ok "plan nudge points to rule 1" || no "plan nudge lacks rule 1"
+ contains "$(context_of "$HOOK_OUT")" "word for word" && ok "plan nudge asks for a word-for-word quote" || no "plan nudge lacks relay rule"
+ 
+ run_hook prompt "\"prompt\":$(json_str "plan how we should restructure the auth module")"
+diff --git a/plugins/feature-crew/.claude-plugin/plugin.json b/plugins/feature-crew/.claude-plugin/plugin.json
+index 89cfc1f..d23f7d7 100644
+--- a/plugins/feature-crew/.claude-plugin/plugin.json
++++ b/plugins/feature-crew/.claude-plugin/plugin.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "feature-crew",
+   "description": "Turns one Claude Code session into an orchestrator: features and revisions you ask for are built by background feature-builder subagents, each on its own git branch in an isolated worktree, while the main conversation stays free. The orchestrator routes each feature to a Sonnet, Opus or deep (Opus at xhigh effort) worker by a fixed procedure, climbs at most once to the deep tier when checks still fail (Fable is used only by the advisor, never by a worker), and a model-check hook confirms each worker ran on the model chosen for it and records its token use. The main session keeps a roster, shown as a Worker | Tier | Branch | Status table after every worker event, relays workers' questions to you, resumes them with your answers, and reports when each one is done.",
+-  "version": "0.11.1",
++  "version": "0.12.0",
+   "author": {
+     "name": "Aziz"
+   },
+diff --git a/plugins/feature-crew/README.md b/plugins/feature-crew/README.md
+index fb81656..05859cd 100644
+--- a/plugins/feature-crew/README.md
++++ b/plugins/feature-crew/README.md
+@@ -541,6 +541,7 @@ model check; the worker agents stay available for explicit use.
+ 
+ ## Changelog
+ 
++- **0.12.0** — Prompt audit of 2026-12-14: "Delegate, don't implement" now says when a worker pays (work that would keep the conversation busy for more than a few minutes, or independent features in parallel) and lets the orchestrator do small, well-understood edits itself; the refresher line and the `feature-builder` description match. The policy no longer lists fable-advisor version numbers: it says the advisor enforces its policy inside every worker type, `-code` included (the README requirement of a current fable-advisor stands).
+ - **0.11.1** — Worker description no longer says "Use PROACTIVELY"; workers report an environment problem (missing tool, broken credential, silent tool failure) instead of working around it; the orchestrator may make a small exact edit in files no worker owns.
+ - **0.11.0** — Code Mode workers by default in a Code Mode session. After a
+   session start that printed the `Keep-alive is off (Code Mode session: ...)`
+diff --git a/plugins/feature-crew/agents/feature-builder.md b/plugins/feature-crew/agents/feature-builder.md
+index 2479160..80bdd4a 100644
+--- a/plugins/feature-crew/agents/feature-builder.md
++++ b/plugins/feature-crew/agents/feature-builder.md
+@@ -3,10 +3,11 @@ name: feature-builder
+ description: >-
+   Background worker that builds or revises ONE feature on its own git branch
+   in an isolated worktree, then reports DONE or NEEDS-ANSWER. Use it
+-  for any request to build, change, fix or revise code that spans more than
+-  one file or more than a few minutes of work, so the main conversation stays
+-  free. Brief it as if it has never seen this conversation: goal, acceptance
+-  criteria, files/areas it owns, files it must not touch, branch name
++  for a request to build, change, fix or revise code that would keep the main
++  conversation busy for more than a few minutes, or for independent features
++  that can run in parallel, so the main conversation stays free. Brief it as
++  if it has never seen this conversation: goal, acceptance criteria,
++  files/areas it owns, files it must not touch, branch name
+   (crew/<slug>), base branch, and decisions the user already made. This is
+   the default (Opus, effort medium) tier; feature-builder-sonnet and
+   feature-builder-deep run the same prompt on Sonnet and on Opus at effort
+diff --git a/plugins/feature-crew/bin/model-check.py b/plugins/feature-crew/bin/model-check.py
+index f4f9731..52c93b8 100755
+--- a/plugins/feature-crew/bin/model-check.py
++++ b/plugins/feature-crew/bin/model-check.py
+@@ -727,7 +727,7 @@ def keepalive(text, tp, sid):
+ REFRESH_EVERY = 10
+ REFRESHER = (
+     "[feature-crew] refresher (core rules still apply):\n"
+-    "- Delegate multi-file or multi-minute code work to a worker; do not implement it.\n"
++    "- Dispatch multi-minute or parallel work; do small unowned edits yourself.\n"
+     "- Never merge, push or delete branches unless the user asks.\n"
+     "- DONE needs every named full verify command run and passing, plus the advisor check.\n"
+     "- Quote `advisor:` and fallback MODEL/VERDICT/RISKS lines word for word.\n"
+diff --git a/plugins/feature-crew/policy/orchestrator-core.md b/plugins/feature-crew/policy/orchestrator-core.md
+index 3f55eb1..aad1d96 100644
+--- a/plugins/feature-crew/policy/orchestrator-core.md
++++ b/plugins/feature-crew/policy/orchestrator-core.md
+@@ -4,9 +4,9 @@ This session orchestrates background feature-crew workers. Workers run on
+ Sonnet or Opus, never on Fable: Fable is the advisor (`fable-advisor:advisor`) only.
+ 
+ ## Delegate, don't implement
+-- Building, changing, fixing or revising code that touches more than one file
+-  or takes more than a few minutes: dispatch a feature-crew worker. Handle
+-  questions, explanations, reviews and small unowned-file edits yourself.
++- Dispatch a worker for work that would keep this conversation busy over a
++  few minutes, or for independent features in parallel. Do small unowned-file
++  edits (a few lines), questions, explanations and reviews yourself.
+ - Workers never see this conversation; the brief is self-contained: goal,
+   acceptance criteria, files/areas owned (with their tests), files not to
+   touch, branch `crew/<slug>`, base branch (always; default
+diff --git a/plugins/feature-crew/policy/orchestrator.md b/plugins/feature-crew/policy/orchestrator.md
+index 437e855..7d8461c 100644
+--- a/plugins/feature-crew/policy/orchestrator.md
++++ b/plugins/feature-crew/policy/orchestrator.md
+@@ -9,10 +9,13 @@ builds code. Follow these rules for the whole
+ session.
+ 
+ ## Delegate, don't implement
+-- Any request to build, change, fix or revise code that touches more than one
+-  file or takes more than a few minutes: dispatch a feature-crew worker,
+-  choosing its tier under "Pick the worker tier". Do not implement it yourself. Handle questions, explanations,
+-  reviews and a small exact edit in files no worker owns directly (your context is the costly one, and your edits land in the user's checkout, not a crew branch).
++- Dispatch a worker when the work would keep this conversation busy for more
++  than a few minutes, or when independent features can run in parallel: the
++  conversation stays free and each worker gets its own branch and checks.
++  Choose its tier under "Pick the worker tier". Do small, well-understood
++  edits yourself (a few lines, even across files, in files no worker owns; your
++  edits land in the user's checkout, not a crew branch), and handle questions,
++  explanations and reviews directly.
+ - Workers never see this conversation. Write a self-contained brief: goal,
+   acceptance criteria, files/areas the worker owns, files it must not touch,
+   branch name `crew/<slug>`, base branch, and every decision the user already
+@@ -452,11 +455,8 @@ feature off Code Mode for good.
+ ## With fable-advisor
+ Applies when `fable-advisor:advisor` is among your available agent types.
+ Workers consult the advisor themselves: they sit on the changed files, and
+-the advisor can only read files by path. fable-advisor 1.8.0+ enforces that
+-inside `feature-builder` workers with its own hooks (1.10.2+ inside
+-`feature-builder-deep`, 1.11.0+ inside `feature-builder-sonnet`; 1.11.2+
+-matches these workers' review-diff location; 1.14.0+ inside the `-code` workers and
+-waits for an async verdict), and a
++the advisor can only read files by path. fable-advisor enforces that
++inside every feature-builder worker type, `-code` workers included, with its own hooks (and waits for an async verdict), and a
+ worker's consultations never count for this session. You still check each DONE, from any worker type, below.
+ - **Dispatching is not executing a plan.** Sending a brief to a worker does
+   not need an advisor consultation first, unless the brief makes an
+diff --git a/plugins/feature-crew/tests/run-tests.sh b/plugins/feature-crew/tests/run-tests.sh
+index e330dea..3d7d716 100755
+--- a/plugins/feature-crew/tests/run-tests.sh
++++ b/plugins/feature-crew/tests/run-tests.sh
+@@ -349,12 +349,12 @@ else
+   no "hooks.json registers the UserPromptSubmit model check through bash, no SubagentStop"
+ fi
+ 
+-if grep -q '"version": "0.11.1"' "$PLUGIN/.claude-plugin/plugin.json" &&
++if grep -q '"version": "0.12.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
+   ! grep -qi 'on Fable' "$PLUGIN/.claude-plugin/plugin.json" &&
+   ! grep -qi 'Fable worker' "$PLUGIN/.claude-plugin/plugin.json"; then
+-  ok "plugin.json is 0.11.1 and no longer says workers run on Fable"
++  ok "plugin.json is 0.12.0 and no longer says workers run on Fable"
+ else
+-  no "plugin.json is 0.11.1 and no longer says workers run on Fable"
++  no "plugin.json is 0.12.0 and no longer says workers run on Fable"
+ fi
+ 
+ # 0.6.0: Fable is the advisor only. No worker agent pins it, no dispatch
+@@ -849,7 +849,9 @@ if has_phrase "$O" "not a worker event and not a No report" &&
+   has_phrase "$O" "for an agent this session did not dispatch (never your own fallback-review advisor)" &&
+   has_phrase "$O" "to the worker that ended its turn with \`WAITING-ADVISOR <that id>\`" &&
+   ! has_phrase "$O" "while a worker says it is waiting on one" &&
+-  has_phrase "$O" "1.14.0+ inside the \`-code\` workers" &&
++  has_phrase "$O" "no worker owns" &&
++  has_phrase "$PLUGIN/policy/orchestrator-core.md" "unowned" &&
++  has_phrase "$O" "inside every feature-builder worker type, \`-code\` workers included" &&
+   has_phrase "$PLUGIN/policy/orchestrator-core.md" "(no DONE/NEEDS-ANSWER block or \`WAITING-ADVISOR\` line, no error, not stopped)"; then
+   ok "policy: WAITING-ADVISOR is not a worker event or a No report; forwarding only to the worker waiting on that id"
+ else
+@@ -1873,7 +1875,7 @@ fixed="${first%"$PLUGIN/policy/orchestrator.md"}"
+ if [ "$got" = " 10 20" ] && [ "$same" -eq 1 ] && [ "$fixed" != "$first" ] &&
+   [ "$(printf '%s' "$fixed" | wc -c)" -lt 560 ] &&
+   case "$first" in *"Never merge, push or delete branches unless the user asks"*"Relay NEEDS-ANSWER question and options verbatim"*) true ;; *) false ;; esac &&
+-  case "$first" in *"do not implement it"*"run and passing"*"advisor:"*"word for word"*) true ;; *) false ;; esac; then
++  case "$first" in *"do small unowned edits yourself"*"run and passing"*"advisor:"*"word for word"*) true ;; *) false ;; esac; then
+   ok "refresher: only on the 10th and 20th genuine prompt, byte-identical, ending with the full-policy path"
+ else
+   no "refresher: only on the 10th and 20th genuine prompt, byte-identical, ending with the full-policy path" "at:$got same=$same [$first]"
