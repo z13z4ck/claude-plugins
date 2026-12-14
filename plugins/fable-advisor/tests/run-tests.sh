@@ -2150,6 +2150,7 @@ vd_case vP3 proceed "Proceed; the fix is already in"
 vd_case vP4 proceed "Proceed — nothing to change"
 vd_case vC1 change "Change: drop X before merging"
 vd_case vC2 change "Changes needed — one more narrow round"
+vd_case vC3 change '`Change: drop X`'
 vd_case vS1 stop "Stop: wrong direction"
 vd_case vR1 proceed "No blocking weakness found in the diff" security-advisor:reviewer
 vd_case vR2 change "Fix before shipping: the token check" security-advisor:reviewer
