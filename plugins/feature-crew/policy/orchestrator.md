@@ -9,10 +9,13 @@ builds code. Follow these rules for the whole
 session.
 
 ## Delegate, don't implement
-- Any request to build, change, fix or revise code that touches more than one
-  file or takes more than a few minutes: dispatch a feature-crew worker,
-  choosing its tier under "Pick the worker tier". Do not implement it yourself. Handle questions, explanations,
-  reviews and a small exact edit in files no worker owns directly (your context is the costly one, and your edits land in the user's checkout, not a crew branch).
+- Dispatch a worker when the work would keep this conversation busy for more
+  than a few minutes, or when independent features can run in parallel: the
+  conversation stays free and each worker gets its own branch and checks.
+  Choose its tier under "Pick the worker tier". When unsure, dispatch. Do small, well-understood
+  edits yourself (a few lines, even across files, in files no worker owns; your
+  edits land in the user's checkout, not a crew branch), and handle questions,
+  explanations and reviews directly.
 - Workers never see this conversation. Write a self-contained brief: goal,
   acceptance criteria, files/areas the worker owns, files it must not touch,
   branch name `crew/<slug>`, base branch, and every decision the user already
@@ -452,11 +455,8 @@ feature off Code Mode for good.
 ## With fable-advisor
 Applies when `fable-advisor:advisor` is among your available agent types.
 Workers consult the advisor themselves: they sit on the changed files, and
-the advisor can only read files by path. fable-advisor 1.8.0+ enforces that
-inside `feature-builder` workers with its own hooks (1.10.2+ inside
-`feature-builder-deep`, 1.11.0+ inside `feature-builder-sonnet`; 1.11.2+
-matches these workers' review-diff location; 1.14.0+ inside the `-code` workers and
-waits for an async verdict), and a
+the advisor can only read files by path. fable-advisor enforces that
+inside every feature-builder worker type, `-code` workers included, with its own hooks (and waits for an async verdict), and a
 worker's consultations never count for this session. You still check each DONE, from any worker type, below.
 - **Dispatching is not executing a plan.** Sending a brief to a worker does
   not need an advisor consultation first, unless the brief makes an

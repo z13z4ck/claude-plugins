@@ -349,12 +349,12 @@ else
   no "hooks.json registers the UserPromptSubmit model check through bash, no SubagentStop"
 fi
 
-if grep -q '"version": "0.11.1"' "$PLUGIN/.claude-plugin/plugin.json" &&
+if grep -q '"version": "0.12.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'on Fable' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'Fable worker' "$PLUGIN/.claude-plugin/plugin.json"; then
-  ok "plugin.json is 0.11.1 and no longer says workers run on Fable"
+  ok "plugin.json is 0.12.0 and no longer says workers run on Fable"
 else
-  no "plugin.json is 0.11.1 and no longer says workers run on Fable"
+  no "plugin.json is 0.12.0 and no longer says workers run on Fable"
 fi
 
 # 0.6.0: Fable is the advisor only. No worker agent pins it, no dispatch
@@ -849,7 +849,9 @@ if has_phrase "$O" "not a worker event and not a No report" &&
   has_phrase "$O" "for an agent this session did not dispatch (never your own fallback-review advisor)" &&
   has_phrase "$O" "to the worker that ended its turn with \`WAITING-ADVISOR <that id>\`" &&
   ! has_phrase "$O" "while a worker says it is waiting on one" &&
-  has_phrase "$O" "1.14.0+ inside the \`-code\` workers" &&
+  has_phrase "$O" "no worker owns" &&
+  has_phrase "$PLUGIN/policy/orchestrator-core.md" "unowned" &&
+  has_phrase "$O" "inside every feature-builder worker type, \`-code\` workers included" &&
   has_phrase "$PLUGIN/policy/orchestrator-core.md" "(no DONE/NEEDS-ANSWER block or \`WAITING-ADVISOR\` line, no error, not stopped)"; then
   ok "policy: WAITING-ADVISOR is not a worker event or a No report; forwarding only to the worker waiting on that id"
 else
@@ -1873,7 +1875,7 @@ fixed="${first%"$PLUGIN/policy/orchestrator.md"}"
 if [ "$got" = " 10 20" ] && [ "$same" -eq 1 ] && [ "$fixed" != "$first" ] &&
   [ "$(printf '%s' "$fixed" | wc -c)" -lt 560 ] &&
   case "$first" in *"Never merge, push or delete branches unless the user asks"*"Relay NEEDS-ANSWER question and options verbatim"*) true ;; *) false ;; esac &&
-  case "$first" in *"do not implement it"*"run and passing"*"advisor:"*"word for word"*) true ;; *) false ;; esac; then
+  case "$first" in *"do small unowned edits yourself"*"run and passing"*"advisor:"*"word for word"*) true ;; *) false ;; esac; then
   ok "refresher: only on the 10th and 20th genuine prompt, byte-identical, ending with the full-policy path"
 else
   no "refresher: only on the 10th and 20th genuine prompt, byte-identical, ending with the full-policy path" "at:$got same=$same [$first]"

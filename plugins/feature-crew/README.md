@@ -541,6 +541,7 @@ model check; the worker agents stay available for explicit use.
 
 ## Changelog
 
+- **0.12.0** — Prompt audit of 2026-12-14: "Delegate, don't implement" now says when a worker pays (work that would keep the conversation busy for more than a few minutes, or independent features in parallel) and lets the orchestrator do small, well-understood edits itself; the refresher line and the `feature-builder` description match. The policy no longer lists fable-advisor version numbers: it says the advisor enforces its policy inside every worker type, `-code` included (the README requirement of a current fable-advisor stands).
 - **0.11.1** — Worker description no longer says "Use PROACTIVELY"; workers report an environment problem (missing tool, broken credential, silent tool failure) instead of working around it; the orchestrator may make a small exact edit in files no worker owns.
 - **0.11.0** — Code Mode workers by default in a Code Mode session. After a
   session start that printed the `Keep-alive is off (Code Mode session: ...)`

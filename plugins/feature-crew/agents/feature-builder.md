@@ -3,10 +3,11 @@ name: feature-builder
 description: >-
   Background worker that builds or revises ONE feature on its own git branch
   in an isolated worktree, then reports DONE or NEEDS-ANSWER. Use it
-  for any request to build, change, fix or revise code that spans more than
-  one file or more than a few minutes of work, so the main conversation stays
-  free. Brief it as if it has never seen this conversation: goal, acceptance
-  criteria, files/areas it owns, files it must not touch, branch name
+  for a request to build, change, fix or revise code that would keep the main
+  conversation busy for more than a few minutes, or for independent features
+  that can run in parallel, so the main conversation stays free. Brief it as
+  if it has never seen this conversation: goal, acceptance criteria,
+  files/areas it owns, files it must not touch, branch name
   (crew/<slug>), base branch, and decisions the user already made. This is
   the default (Opus, effort medium) tier; feature-builder-sonnet and
   feature-builder-deep run the same prompt on Sonnet and on Opus at effort

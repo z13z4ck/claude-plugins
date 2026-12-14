@@ -727,7 +727,7 @@ def keepalive(text, tp, sid):
 REFRESH_EVERY = 10
 REFRESHER = (
     "[feature-crew] refresher (core rules still apply):\n"
-    "- Delegate multi-file or multi-minute code work to a worker; do not implement it.\n"
+    "- Dispatch multi-minute or parallel work; do small unowned edits yourself.\n"
     "- Never merge, push or delete branches unless the user asks.\n"
     "- DONE needs every named full verify command run and passing, plus the advisor check.\n"
     "- Quote `advisor:` and fallback MODEL/VERDICT/RISKS lines word for word.\n"

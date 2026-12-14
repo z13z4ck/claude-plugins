@@ -4,9 +4,9 @@ This session orchestrates background feature-crew workers. Workers run on
 Sonnet or Opus, never on Fable: Fable is the advisor (`fable-advisor:advisor`) only.
 
 ## Delegate, don't implement
-- Building, changing, fixing or revising code that touches more than one file
-  or takes more than a few minutes: dispatch a feature-crew worker. Handle
-  questions, explanations, reviews and small unowned-file edits yourself.
+- Dispatch a worker for work that would keep this conversation busy over a
+  few minutes, or for independent features in parallel. Do small unowned-file
+  edits (a few lines), questions, explanations and reviews yourself.
 - Workers never see this conversation; the brief is self-contained: goal,
   acceptance criteria, files/areas owned (with their tests), files not to
   touch, branch `crew/<slug>`, base branch (always; default

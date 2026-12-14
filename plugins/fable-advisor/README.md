@@ -334,6 +334,16 @@ satisfies the stop audit for that turn. If that cadence is too much for a
 given project, `FABLE_ADVISOR_ENFORCE=nudge` keeps the reminders and drops
 the gates.
 
+1.17.0 rewords policy rule 1 and the decision and plan prompt nudges to say
+when a consult pays (a decision costly to reverse, a plan you are unsure of,
+two failed fixes, a second opinion asked for) instead of listing mandatory
+triggers; routine changes your tests verify do not need it. Gates, hooks,
+thresholds and defaults are unchanged. Motivation: the 2026-12-14 prompt audit,
+whose finding on required-specialist wording follows "Unhobbling agent
+harnesses". The two-approaches and pre-commit triggers and the decision
+nudge's "say whether you agree" are dropped; the CLAUDE.md fallback block stays
+at its current version.
+
 1.16.0 measures how often the advisor asks for changes: the `consult-done`
 line in `events.log` gains `type=`, `verdict=` (`proceed`, `change`, `stop`,
 `other` or `none`) and `model=`, so you can judge from real use whether the
