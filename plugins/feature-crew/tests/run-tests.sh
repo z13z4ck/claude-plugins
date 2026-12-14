@@ -1860,6 +1860,7 @@ c = json.loads(t)["hookSpecificOutput"]["additionalContext"] if t else ""
 i = c.find("[feature-crew] refresher")
 sys.stdout.write(c[i:] if i >= 0 else "")'
 }
+export FEATURE_CREW_REFRESH=on
 got="" first="" same=1
 i=1
 while [ "$i" -le 25 ]; do
@@ -1934,6 +1935,17 @@ if [ -z "$o1" ] && [ "$(ka_line)" = "[feature-crew] keep-alive: stop (duplicate 
   ok "refresher: an older state file counts from zero and the counter keeps the keep-alive state"
 else
   no "refresher: an older state file counts from zero and the counter keeps the keep-alive state" "$o1 | $OUT | $st"
+fi
+
+# 0.13.0: off by default; only FEATURE_CREW_REFRESH=on brings it.
+unset FEATURE_CREW_REFRESH
+got=""
+i=1
+while [ "$i" -le 10 ]; do rfhook rf-f "$REPO" "prompt $i"; got="$got$OUT"; i=$((i + 1)); done
+if [ -z "$got" ]; then
+  ok "refresher: no block on the 10th prompt with FEATURE_CREW_REFRESH unset"
+else
+  no "refresher: no block on the 10th prompt with FEATURE_CREW_REFRESH unset" "$got"
 fi
 fi
 
