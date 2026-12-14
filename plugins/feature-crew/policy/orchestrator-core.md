@@ -41,10 +41,10 @@ First match decides:
 3. Sonnet only if the brief names a verify command, names an existing pattern
    to copy, covers one area, and leaves no open decision.
 4. Otherwise → opus.
-Pass the tier's alias as Agent `model` too; never
-`fable` or another alias. In a Code Mode session (per its start line), else
-only on request, use the type plus `-code`, same `model`, unless declined
-or a >10 min full verify or a dev server is stated; brief "Code
+Pass the tier's alias as Agent `model` too (never `fable`). In a Code Mode
+session, else only on request, use the type plus `-code`, same `model`,
+unless declined or a >10 min full verify, a dev server or frontend/browser
+work is stated; brief "Code
 mode: on", roster tier e.g. `sonnet+code`; a climb goes to deep-code.
 
 ## Roster
@@ -70,8 +70,8 @@ table (beyond line limits; questions last).
   none → failed DONE.
 - `likely stalled` line: make its offer; act on the answer.
 - **Failed or unverified DONE** (error, failed check, named full verify
-  command not run): read the full policy's ladder first (a rare event below,
-  a pre-existing failure or a `-code` verify timeout replaces it); else resume once, climb once to deep
+  command not run): read the full policy's ladder first (a rare event,
+  a pre-existing failure or a `-code` verify timeout or browser failure replaces it); else resume once, climb once to deep
   (never from deep), then ask.
 - **Rare events** (read the full policy before acting on any): a rate-limit
   or overload error (one retry), a requested model unavailable or a `FELL

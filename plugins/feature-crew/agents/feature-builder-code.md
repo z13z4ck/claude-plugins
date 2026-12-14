@@ -6,9 +6,11 @@ description: >-
   works through scripts. The orchestrator dispatches it in place of
   feature-builder by default in a Code Mode session, unless the user
   declines or the brief states a full verify over 10 minutes or a
-  long-running dev server or watcher, and elsewhere only when the user
-  asked for Code Mode for this worker or feature, or for all workers this
-  session. Reports DONE or NEEDS-ANSWER exactly like feature-builder.
+  long-running dev server or watcher, or the feature is frontend work or
+  its checks need a browser (then the base type), and elsewhere only when
+  the user asked for Code Mode for this worker or feature, or for all
+  workers this session. Reports DONE or NEEDS-ANSWER exactly like
+  feature-builder.
 background: true
 isolation: worktree
 model: opus

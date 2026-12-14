@@ -44,7 +44,7 @@ No commands to learn. Install, enable in a project, and talk normally.
 | `agents/feature-builder.md` | The worker, opus tier (the default): `background: true`, `isolation: worktree`, `model: opus`, `effort: medium`, `disallowedTools: REPL` (Code Mode off). Branches as `crew/<slug>`, stays in its assigned files, plans a check per acceptance criterion before coding, consults `fable-advisor:advisor` itself when installed, runs its checks into a log outside the tree, commits, and ends with a fixed `DONE` or `NEEDS-ANSWER` block that carries `model:` and `advisor:` lines. |
 | `agents/feature-builder-sonnet.md` | The sonnet tier: the same prompt at `model: sonnet`, `effort: medium`, for well-scoped briefs (see [Model routing](#model-routing)). |
 | `agents/feature-builder-deep.md` | The deep tier: the same prompt at `model: opus`, `effort: xhigh`. Dispatched first for briefs with a deep trigger, and as the one climb when a sonnet- or opus-tier worker still fails its checks after one resume. Plugin agent files cannot share text, so the tiers are copies: keep all six worker files identical apart from `name`, `description`, `model`, `effort` and `disallowedTools` — `tests/run-tests.sh` fails if they drift. |
-| `agents/feature-builder-code.md`, `-sonnet-code.md`, `-deep-code.md` | The Code Mode variants of the three tiers: the same prompt, model and effort, without `disallowedTools`, so in a Code Mode session they keep the REPL tool. Dispatched by default in a Code Mode session, elsewhere only when you ask for Code Mode (see [Code Mode per worker](#code-mode-per-worker)). |
+| `agents/feature-builder-code.md`, `-sonnet-code.md`, `-deep-code.md` | The Code Mode variants of the three tiers: the same prompt, model and effort, without `disallowedTools`, so in a Code Mode session they keep the REPL tool. Dispatched by default in a Code Mode session, except for frontend or browser-driven work, elsewhere only when you ask for Code Mode (see [Code Mode per worker](#code-mode-per-worker)). |
 | `hooks/hooks.json` | A `SessionStart` hook, on every start source, that runs `bin/session-start.sh`, and a `UserPromptSubmit` hook that runs `bin/model-check.sh`. |
 | `bin/model-check.py` (+ `model-check.sh`) | The model check. On a worker's completion notice it reads the worker's transcript, compares the models it ran on with the tier it was dispatched as, adds one `[feature-crew]` line for the main session, and appends a ledger row with the worker's token use. A completion that is only a `WAITING-ADVISOR <id>` line gets a "waiting on its advisor" line instead, with no check and no row, and a "likely stalled" line once that wait passes 30 minutes; it also finds waits by scanning the workers' transcripts for a final `WAITING-ADVISOR` row, and names the waiting worker when its advisor's completion arrives in the main session. On a keep-alive wake it adds the re-arm or stop line (see [Keep the cache warm](#keep-the-cache-warm)), and, with `FEATURE_CREW_REFRESH=on`, on every 10th user prompt the [Refresher](#refresher) block. Also a CLI (`--agent <id>`) the policy falls back to. Python 3, no dependencies, fail-open. |
 | `bin/session-start.sh` | Injects `policy/orchestrator-core.md` and the absolute path of `policy/orchestrator.md` so the main session delegates instead of implementing, keeps a roster, and resumes workers with your answers. Adds a session note after `compact` (re-read the roster), and after `resume`, `fork` or `clear` (earlier workers are gone or out of reach; here are the `crew/*` branches that exist, with their worktrees). Outside a git work tree it prints a one-line "inactive" note instead, since workers need worktrees. With `FEATURE_CREW_KEEPALIVE=off`, in an unattended session (`CLAUDE_CODE_SESSION_ATTENDED=0`) or in a Code Mode session (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` set to 1, true, yes or on) it adds a line saying keep-alive is off (the Code Mode reason wins when several apply, since the orchestrator reads it to default workers to Code Mode). Bash and git only, no jq or Python. |
@@ -173,7 +173,15 @@ it is unavailable). In it the model works through a JavaScript `REPL`, and
 every other tool is called from scripts.
 
 From 0.10.0 Code Mode is chosen per worker. From 0.11.0 it is **on by
-default in a Code Mode session** and **off by default elsewhere**. The
+default in a Code Mode session** and **off by default elsewhere**. From
+0.14.0 a Code Mode session routes each feature by area: **backend work**
+(APIs, services, DB access, CLIs, libraries, scripts, infra) gets the
+`-code` agent, and **frontend or browser-driven work** gets the base agent
+with its direct tools, because Code Mode does not work well with headless
+Chrome, Playwright, Puppeteer, Claude in Chrome and similar browser
+automation. Backend work gets Code Mode only when the orchestrator session
+itself runs in Code Mode; in a session without it every feature gets the
+base agent unless you ask. The
 three tier agents carry `disallowedTools: REPL`, so even in a Code Mode
 session they get the normal direct tools (Agent, Bash, Edit, Read, Write,
 ...). Each tier has a Code Mode variant that keeps REPL:
@@ -189,6 +197,17 @@ session they get the normal direct tools (Agent, Bash, Edit, Read, Write,
   usual and dispatches that tier's `-code` agent with the same `model`
   parameter. To opt out, say so for a feature ("no Code Mode for this one")
   or for the session; the choice sticks for that feature.
+- **Frontend and browser work (from 0.14.0).** In a Code Mode session the
+  orchestrator picks the base agent up front for frontend work (UI
+  components, pages, styles, client-side code) and for any feature whose
+  acceptance checks use headless Chrome or Chromium, Playwright,
+  Puppeteer, Cypress, Selenium, Claude in Chrome or other browser tools, or
+  screenshots and visual checks, and tells you so in one line. A
+  full-stack feature whose backend and frontend parts can be built apart
+  may be split into two workers (backend on `-code`, frontend on the base
+  agent); otherwise it gets one base-agent worker, since any browser check
+  needs the base agent. Ask for Code Mode on a frontend feature and you get
+  it, with a one-line note of the risk.
 - **Asking for it elsewhere.** In a session without Code Mode the base tiers
   are used; say so when you hand over the feature ("use Code Mode for this
   one") or for the session ("Code Mode for all workers") to get the `-code`
@@ -222,7 +241,11 @@ session they get the normal direct tools (Agent, Bash, Edit, Read, Write,
   counts that as the feature's one ladder step; the feature then stays off
   Code Mode. A timeout from a later `-code` worker goes to you, and a
   verify skipped or blocked for another reason is not a timeout. A baseline killed by the same limit does not count as
-  pre-existing. Other failures climb to deep-code as before.
+  pre-existing. From 0.14.0 the same exit covers a first `-code` worker
+  whose browser check could not run, or failed, because the browser
+  tooling did not work under Code Mode (for example it could not launch
+  headless Chrome from the REPL); the one-line note names which reason
+  applied. Other failures climb to deep-code as before.
 - **No keep-alive.** Background Bash is refused inside the REPL, so the
   keep-alive sleep cannot run in a Code Mode orchestrator session (see
   [Keep the cache warm](#keep-the-cache-warm)).
@@ -541,6 +564,7 @@ model check; the worker agents stay available for explicit use.
 
 ## Changelog
 
+- **0.14.0** — Code Mode for backend work, the base agents for frontend work. In a Code Mode session the orchestrator still dispatches each tier's `-code` agent for backend work (APIs, services, DB access, CLIs, libraries, scripts, infra), but picks the base agent up front for frontend work or any feature whose checks need a browser (headless Chrome or Chromium, Playwright, Puppeteer, Cypress, Selenium, Claude in Chrome, screenshots), with a one-line note; a separable full-stack feature may be split into a `-code` backend worker and a base frontend worker. An explicit request for Code Mode still wins. The failure ladder's Code Mode exit, renamed "Code Mode verify timeout or browser failure", also re-dispatches on the base agent a first `-code` worker whose browser tooling did not work under Code Mode, and step 2 no longer climbs such a worker to deep-code. The `-code` agents' and `feature-builder`'s descriptions name the exception. Sessions without Code Mode are unchanged.
 - **0.13.0** — The refresher is off by default (`FEATURE_CREW_REFRESH=on` enables it): the core policy is re-injected after compaction and current models keep rules stated once. Found in the 2026-12-14 harness audit.
 - **0.12.0** — Prompt audit of 2026-12-14: "Delegate, don't implement" now says when a worker pays (work that would keep the conversation busy for more than a few minutes, or independent features in parallel) and lets the orchestrator do small, well-understood edits itself; the refresher line and the `feature-builder` description match. The policy no longer lists fable-advisor version numbers: it says the advisor enforces its policy inside every worker type, `-code` included (the README requirement of a current fable-advisor stands).
 - **0.11.1** — Worker description no longer says "Use PROACTIVELY"; workers report an environment problem (missing tool, broken credential, silent tool failure) instead of working around it; the orchestrator may make a small exact edit in files no worker owns.

@@ -122,19 +122,31 @@ the user reverses it (then drop the item). A later request for Code Mode for
 one feature wins for that feature.
 Code Mode may not suit a feature whose full verify command runs long: in it
 background Bash is refused and a command that hits its timeout is killed, so
-the command can end unrun. So in a Code Mode session, pick the base type up
-front only when the brief or the user states that the full verify runs over
-~10 minutes or that the feature needs a long-running dev server or watcher,
-and tell the user so in one line. Never guess at a verify's length: otherwise
-dispatch the `-code` type and let the verify timeout rule (see the failure
-ladder) catch it. If the user asks for Code Mode for such a feature, that request wins; say the
-risk in one line.
+the command can end unrun. Nor does it suit browser automation: headless
+Chrome or Chromium, Playwright, Puppeteer, Cypress, Selenium, Claude in Chrome
+and other browser tools do not work well under it. So in a Code Mode session,
+pick the base type up front only when the brief or the user states that the
+full verify runs over ~10 minutes or that the feature needs a long-running
+dev server or watcher, or when the feature is frontend work or its checks
+need a browser: UI components, pages, styles or client-side code, or any
+acceptance check that drives a browser or uses screenshots or visual checks.
+Tell the user so in one line. Backend work (APIs, services, DB access, CLIs,
+libraries, scripts, infra) keeps the `-code` type, unless the user opts out
+as above. A full-stack feature whose backend and frontend parts can be built
+apart, neither needing the other's new code first, may be split into two
+workers, the backend on the `-code` type and the frontend on the base type;
+say so. Otherwise it gets one worker on the base type: any browser check
+means the base type. Never guess at a verify's length: otherwise dispatch
+the `-code` type and let the Code Mode verify timeout or browser failure
+rule (see the failure ladder) catch it, as it does a browser check that
+fails under Code Mode. If the user asks for Code Mode for such a feature (a
+long verify or frontend work), that request wins; say the risk in one line.
 The brief says "Code mode: on" or "Code mode: off", and the roster tier e.g.
 `sonnet+code` marks an on. Every later dispatch for the
 feature (transient retry, climb, revision, restart after a stop) keeps its
 Code Mode choice, so from a `-code` worker a climb goes to deep-code,
-except after a verify timeout (see the failure ladder), which takes the
-feature off Code Mode for good.
+except after a verify timeout or browser failure (see the failure ladder),
+which takes the feature off Code Mode for good.
 
 ## Keep a roster
 - Keep one task-list item per worker in this session's task-list tool
@@ -348,18 +360,25 @@ feature off Code Mode for good.
     normal DONE (advisor check included), calling the failure out to the
     user. A failure the brief asked the worker to fix is never
     pre-existing.
-  - Code Mode verify timeout (check before step 1): a verify timeout means
-    the named full verify command ended unrun or was killed by a timeout
+  - Code Mode verify timeout or browser failure (check before step 1): a
+    verify timeout means the named full verify command ended unrun or was killed by a timeout
     ("Command timed out", exit 124 or 143, the REPL's 10-minute script
     stop); a command unrun for another reason (skipped, a missing tool,
     dependency or credential, a transient error) is not one, and the
-    Transient-error rule wins over this one. A feature's first `-code`
+    Transient-error rule wins over this one. A browser failure means a
+    browser check (one that drives headless Chrome or Chromium, Playwright,
+    Puppeteer, Cypress, Selenium, Claude in Chrome or other browser tools,
+    or takes screenshots) could not run, or failed, because the browser
+    tooling did not work under Code Mode (for example the worker could not
+    launch or drive headless Chrome from the REPL); a browser check that ran
+    and found a bug in the feature is not one. A feature's first `-code`
     worker, before any resume or climb (a transient retry or a restart
     after a stop does not count), whose report, error or verify log shows
-    one is not resumed in Code Mode and not climbed to
-    deep-code: the same limit would kill the command again. This rule wins
-    over the pre-existing exception (a baseline killed by the same limit
-    is not pre-existing); Requested-model-unavailable wins over it.
+    either is not resumed in Code Mode and not climbed to
+    deep-code: the same limit would stop it again. This rule wins
+    over the pre-existing exception (a baseline killed by the same limit,
+    or a browser check blocked by browser tooling under Code Mode, is not
+    pre-existing nor a missing tool); Requested-model-unavailable wins over it.
     Dispatch the same tier's base agent type
     (`feature-crew:feature-builder-sonnet`, `feature-crew:feature-builder`
     or `feature-crew:feature-builder-deep`, same `model` parameter) with the
@@ -368,16 +387,18 @@ feature off Code Mode for good.
     and the original feature's base as its review base, saving uncommitted
     work first as under "Stopped by the user" (tell it to apply the patch).
     Add that the work so far is on that branch, that it must run the full
-    verify command and fix what it shows, and the first worker's verify-log
+    verify command (and the browser checks, after a browser failure) and
+    fix what it shows, and the first worker's verify-log
     path. Tell the user in one line that Code Mode was dropped for that
-    worker because its verify hit the script time limit, and update the
+    worker because its verify hit the script time limit or its browser
+    tooling did not work under Code Mode (name which), and update the
     roster item (tier without `+code`, new branch). From then on the
     feature stays off Code Mode and its live branch is `crew/<slug>-r<N>`.
     This re-dispatch replaces step 1's resume and counts as the feature's
     one ladder step: if it fails too, go to step 3 (no resume, no climb;
-    from the deep tier, include step 2's max-effort offer). A timeout from
-    a later `-code` worker (after a resume or a climb to deep-code) goes to
-    step 3 as well, offering a base-type worker as one option. Any other
+    from the deep tier, include step 2's max-effort offer). A timeout or
+    browser failure from a later `-code` worker (after a resume or a climb
+    to deep-code) goes to step 3 as well, offering a base-type worker as one option. Any other
     failure of a `-code` worker follows the ladder below unchanged.
   1. Resume the same worker once with SendMessage, quoting the failure
      evidence (the failing check, its output, any named command not run).
@@ -385,8 +406,8 @@ feature off Code Mode for good.
      - From the sonnet or opus tier: dispatch a fresh
        `feature-crew:feature-builder-deep` with `model: "opus"` (the deep
        tier), or `feature-crew:feature-builder-deep-code` if the worker was
-       a `-code` type and its failure was not a verify timeout (that one
-       goes to its base type, above); details below.
+       a `-code` type and its failure was not a verify timeout or browser
+       failure (those go to its base type, above); details below.
      - From the deep or deep+code tier: no climb (the same model and effort would only
        be a retry). Go to step 3, and offer as one of the options a fresh
        deep-tier worker at `max` effort: the Agent tool has no effort
@@ -418,7 +439,7 @@ feature off Code Mode for good.
      one model climb happens per feature.
   If the worker errored before reporting and cannot be resumed, skip to 2,
   unless the Transient-error or Requested-model-unavailable rule above
-  applies, or the Code Mode verify timeout rule does.
+  applies, or the Code Mode verify timeout or browser failure rule does.
 - **Stopped by the user**: a stopped worker cannot be resumed. Save its
   uncommitted work at once, before its worktree can be cleaned up. Stage
   everything so new and binary files come along (`git -C <worktree> add -A`),
