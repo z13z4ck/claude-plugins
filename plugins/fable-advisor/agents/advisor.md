@@ -50,7 +50,9 @@ Operating rules:
 4. Answer in this shape, and keep it under ~400 words:
    - MODEL: which model you actually are, in one line. This is how the
      caller detects silent substitution — never omit it, never guess it.
-   - VERDICT: one sentence (proceed / change X / stop, wrong direction)
+   - VERDICT: one sentence that starts with Proceed, Change or Stop (e.g.
+     `Change: drop X before merging`), since events.log classifies the
+     verdict by that first word.
    - REASONING: the 2-4 load-bearing observations, each tied to a file or
      fact you actually inspected
    - RECOMMENDED PATH: concrete next steps the caller can execute

@@ -133,7 +133,21 @@ Set these in the environment Claude Code runs in — the `env` block of
 
 `~/.claude/fable-advisor/events.log` records every injection, nudge, denial,
 release and hold with the session id, so you can see the hooks working;
-`/fable-advisor:status` summarises the current session. The hooks have a
+`/fable-advisor:status` summarises the current session. Since 1.16.0 the
+`consult-done` line in `events.log` carries `type=` (the agent type), `verdict=` (`proceed`,
+`change`, `stop`, `other` or `none`) and `model=` (a lower-case ASCII token, the
+`claude-...` id when the `MODEL:` line has one), never the verdict text. The
+verdict is classified by the first word of the `VERDICT:` line, which the
+advisor prompt now requires to be Proceed, Change or Stop; the security
+reviewer's own phrases (no blocking weakness / fix before shipping / unsafe as
+it stands) map to proceed / change / stop. "Proceed, with one fix" is
+`proceed`, because only the first word counts; a verdict that starts with no
+known word logs `other`, which stays outside the share's denominator. Share of
+`change` among the verdicts that were read (older lines, cancelled runs and
+`none` are left out; add `type=fable-advisor:advisor` to both greps to exclude
+the security reviewer):
+`grep -c 'consult-done.*verdict=change' events.log` over
+`grep -Ec 'consult-done.*verdict=(proceed|change|stop)' events.log`. The hooks have a
 test suite: `bash plugins/fable-advisor/tests/run-tests.sh`.
 
 ### Subagents
@@ -319,6 +333,14 @@ later — a consultation anywhere in the same turn, plan review included,
 satisfies the stop audit for that turn. If that cadence is too much for a
 given project, `FABLE_ADVISOR_ENFORCE=nudge` keeps the reminders and drops
 the gates.
+
+1.16.0 measures how often the advisor asks for changes: the `consult-done`
+line in `events.log` gains `type=`, `verdict=` (`proceed`, `change`, `stop`,
+`other` or `none`) and `model=`, so you can judge from real use whether the
+gates pay off. The advisor's `VERDICT:` line must now start with Proceed,
+Change or Stop, and the first word decides. Logging only: no gate, nudge or
+default changed. The share of `change` is the `grep` pair under the
+`events.log` description above.
 
 1.15.0 applies "Unhobbling agent harnesses" (claude.dev, 2026-12-08): emphasis
 and per-step reviews added cost without accuracy, one completion check on

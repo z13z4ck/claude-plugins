@@ -2123,6 +2123,72 @@ worker_hook subagent-start apol "$WK"
 c="$(context_of "$HOOK_OUT")"
 contains "$c" "$ASYNC_TEXT" && ! contains "$c" "Poll" && ! contains "$c" "never to you" \
   && ok "worker policy carries the WAITING-ADVISOR rule word for word, no Poll, no never-to-you claim" || no "worker policy lacks the async rule" "$c"
+section "consult-done carries verdict= and model= (1.16.0)"
+new_transcript vd1
+vd_stop() { # <agentId> <last_assistant_message text | -> [transcript]
+  local extra="\"agent_id\":\"$1\",\"agent_type\":\"${VD_TYPE:-fable-advisor:advisor}\",\"stop_hook_active\":false"
+  [ "$2" != "-" ] && extra="$extra,\"last_assistant_message\":$(json_str "$2")"
+  [ -n "${3:-}" ] && extra="$extra,\"agent_transcript_path\":\"$3\""
+  run_hook subagent-stop "$extra"
+}
+vd_line() { grep "event=consult-done agent=$1 " "$FABLE_ADVISOR_HOME/events.log" | tail -1; }
+vd_check() { # <agentId> <expected suffix> <label>
+  [ "$(vd_line "$1" | sed 's/.*agent=[^ ]* //')" = "$2" ] && ok "$3" || no "$3" "$(vd_line "$1")"
+}
+vd_stop vP "VERDICT: Proceed, the plan is sound.
+MODEL: Fable 5.2 (claude-fable-5-2)"
+vd_check vP "type=fable-advisor:advisor verdict=proceed model=claude-fable-5-2" "VD proceed, claude id preferred, type logged"
+! vd_line vP | grep -q "plan is sound" && ok "VD the verdict sentence never reaches the log" || no "free text logged"
+vd_case() { # <id> <expected verdict> <verdict line text> [agent type]
+  VD_TYPE="${4:-fable-advisor:advisor}" vd_stop "$1" "VERDICT: $3
+MODEL: Fable 5.2"
+  vd_check "$1" "type=${4:-fable-advisor:advisor} verdict=$2 model=fable-5.2" "VD '$3' -> $2"
+}
+vd_case vP1 proceed "Proceed — all four requested fixes are in at c310d84 and correct; two low-severity residuals remain"
+vd_case vP2 proceed "Proceed. The fix diff is sound and every new test has a red run behind it"
+vd_case vP3 proceed "Proceed; the fix is already in"
+vd_case vP4 proceed "Proceed — nothing to change"
+vd_case vC1 change "Change: drop X before merging"
+vd_case vC2 change "Changes needed — one more narrow round"
+vd_case vC3 change '`Change: drop X`'
+vd_case vS1 stop "Stop: wrong direction"
+vd_case vR1 proceed "No blocking weakness found in the diff" security-advisor:reviewer
+vd_case vR2 change "Fix before shipping: the token check" security-advisor:reviewer
+vd_case vR3 stop "Unsafe as it stands" security-advisor:reviewer
+vd_case vR4 other "Cannot judge without the config" security-advisor:reviewer
+vd_case vO1 other "Merge-ready"
+vd_case vO2 other "Looks fine to me"
+vd_stop vN "Some findings with no labelled lines"
+vd_check vN "type=fable-advisor:advisor verdict=none model=none" "VD no VERDICT/MODEL lines give none"
+vd_label() { # <id> <label text for verdict> <label text for model>
+  vd_stop "$1" "intro
+$2 Proceed
+$3 Fable 5.2"
+  vd_check "$1" "type=fable-advisor:advisor verdict=proceed model=fable-5.2" "VD label shape '$2'"
+}
+vd_label vL1 "> **VERDICT:**" "**MODEL:**"
+vd_label vL2 "- VERDICT:" "- MODEL:"
+vd_label vL3 "- **VERDICT:**" "- **MODEL:**"
+vd_label vL4 "### VERDICT:" "### MODEL:"
+vd_label vL5 "**VERDICT**:" "**MODEL**:"
+vd_stop vU "VERDICT: Proceed
+MODEL: Fäble 5.2"
+vd_check vU "type=fable-advisor:advisor verdict=proceed model=fble-5.2" "VD non-ASCII model is sanitised to ASCII"
+vd_stop vR "VERDICT: Proceed
+MODEL: I am Fable 5.2, model ID unknown but a very long prose answer follows here"
+[ "$(vd_line vR | sed 's/.*model=//' | wc -c)" -le 42 ] && ok "VD prose MODEL line is capped at 40 chars" || no "prose model uncapped" "$(vd_line vR)"
+{
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Reading files first"}]}}\n'
+  printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":%s}]}}\n' "$(json_str "grep hit: VERDICT: Stop")"
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":%s}]}}\n' "$(json_str "VERDICT: Change: step 2
+MODEL: Fable 5.2")"
+} >"$WORK/vd-adv.jsonl"
+vd_stop vT - "$WORK/vd-adv.jsonl"
+vd_check vT "type=fable-advisor:advisor verdict=change model=fable-5.2" "VD transcript fallback: the final message wins over interim text and tool results"
+vd_stop vX - "$WORK/does-not-exist.jsonl"
+vd_check vX "type=fable-advisor:advisor verdict=none model=none" "VD unreadable transcript logs none"
+[ -f "$FABLE_ADVISOR_HOME/state/$SID.done.vC1.json" ] && ok "VD completion marker still written" || no "marker missing"
+
 ! grep -q "event=hook-error" "$FABLE_ADVISOR_HOME/events.log" && ok "no hook failed open during the suite" || no "a hook errored" "$(grep "event=hook-error" "$FABLE_ADVISOR_HOME/events.log" | head -3)"
 
 # =============================================================================
