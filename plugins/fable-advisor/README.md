@@ -150,6 +150,11 @@ the security reviewer):
 `grep -Ec 'consult-done.*verdict=(proceed|change|stop)' events.log`. The hooks have a
 test suite: `bash plugins/fable-advisor/tests/run-tests.sh`.
 
+Evals: `evals/` replays five real reviews where the advisor asked for changes,
+scoring an Opus session with this plugin against one without it on defects
+found and cost (`claude plugin eval`; see `evals/README.md`). It is a
+measuring tool, not a release gate.
+
 ### Subagents
 
 Claude Code reports a subagent's tool calls with the **parent's** session id
