@@ -1895,6 +1895,9 @@ def edit_watch(inp):
         return
     if not CFG.edit_watch:
         return  # only the nudge is off: the tally above still feeds the stop audit
+    if (CFG.mode == "full" and not _flag("FABLE_ADVISOR_EDIT_WATCH", False)
+            and _same_tier_session(sc.transcript, "FABLE_ADVISOR_STOP_AUDIT")):
+        return  # 1.18.2: a same-tier review nag, like the pending-edits line; nudge mode keeps it
     text = (
         "[fable-advisor] %d distinct files have now been edited since the last advisor consultation "
         "(threshold %d): %s. Policy: pause before further edits and %s with the goal, the files changed "
