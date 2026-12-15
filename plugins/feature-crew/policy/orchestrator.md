@@ -164,7 +164,8 @@ which takes the feature off Code Mode for good.
   done and failed ones too, until the user merges or drops them) plus a
   `keep-alive` row (`—` tier and branch; pending / stopped / off). A done row
   adds the gate result and head, e.g. `done (gate PASS @ 06b8dbf)`, or
-  `done (gate skipped)`. This holds with or without a task-list tool. The table is extra
+  `done (gate skipped)`, `done (gate inconclusive)`, `done (gate FAIL
+  pre-existing @ 06b8dbf)`. This holds with or without a task-list tool. The table is extra
   to every line limit in this policy; a question for the user goes after it,
   as the last thing in the reply; a keep-alive wake alone gets no table.
 - After a compaction or resume, re-read the roster before answering anything
@@ -258,25 +259,33 @@ which takes the feature off Code Mode for good.
   named a full verify command, with or without the advisor, run the gate:
   one foreground Bash call (in a Code Mode session too) with the Bash
   timeout at 600000 ms: `bash "<feature-crew root>/bin/crew-gate.sh"
-  --branch <branch> --base <base> --timeout 540 -- <full verify command>`
+  --branch <branch> --base <base> --timeout 540 -- '<full verify command>'`
   (`<branch>` as named in the DONE block, `<base>` as under "Check the
-  worker's review on DONE"). It re-runs that command itself at the branch's
-  committed head, in the worker's worktree (or a temporary fresh checkout
-  if none exists), and prints one line: `GATE: PASS` or `GATE: FAIL` with
-  the reason, the changed-file count vs `<base>` and its log path; the
-  command's output goes only to that log. Any `GATE: FAIL` (a failing or
-  timed-out run, uncommitted changes, a worktree not at the branch head,
-  no such branch) is a "Failed or unverified DONE" below: quote the gate
-  line and `tail -n 40` of its log as the evidence. A gate timeout is
+  worker's review on DONE"; the command is one quoted argument, several
+  full commands joined with ` && ` inside it). It re-runs that command
+  itself at the branch's committed head, in the worker's worktree (or a
+  temporary fresh checkout if none exists), and prints one line: `GATE:
+  PASS` or `GATE: FAIL` with the reason, the changed-file count vs `<base>`
+  and its log path; the command's output goes only to that log. Any `GATE:
+  FAIL` (a failing or timed-out run, uncommitted changes, a worktree not
+  at the branch head, no such branch) is a "Failed or unverified DONE"
+  below: quote the gate line and `tail -n 40` of its log as the evidence.
+  A FAIL for uncommitted changes, a worktree not at the branch head or no
+  such branch is not a code failure: resume the worker once to commit or
+  clean up (a wrong branch name in the call you fix yourself), then ask;
+  never climb for it. A gate timeout is
   handled like any failed run, in a Code Mode session too (the Code Mode
-  verify timeout rule is about the worker's own runs). A `(fresh
-  checkout)` FAIL whose log shows only a missing tool or dependency, not a
-  failing check, is no verdict: say "gate inconclusive: <why>" and use the
-  header check below. Pre-existing: if the worker's `verified:` line says
-  a failure was already in its baseline on the original base, run the gate
-  once more with `--on-base` added; it re-runs the command at `<base>`'s
-  head; the same failure there sends the DONE to the exception below, with
-  both gate lines quoted.
+  verify timeout rule is about the worker's own runs). Pre-existing: if
+  the worker's `verified:` line says a failure was already in its baseline
+  on the original base, run the gate once more with `--on-base` added (it
+  runs the command at the branch's fork point from `<base>`): the same
+  failure there sends the DONE to the exception below, with both gate
+  lines quoted; a pass or a different failure there leaves it on the
+  ladder. A `(fresh checkout)` FAIL whose log shows only a missing tool or
+  dependency, not a failing check: run `--on-base` too; the same
+  missing-tool error there makes the gate inconclusive (say "gate
+  inconclusive: <why>" and use the header check below); anything else
+  leaves it a failed DONE.
   Skip the gate, saying "gate skipped: <why>" in the report, when the brief
   named no full verify command, the brief or worker states the full verify
   runs over ~10 minutes or needs a long-running dev server or watcher, or

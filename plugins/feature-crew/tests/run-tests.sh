@@ -980,7 +980,7 @@ if ! grep -l 'absolute-git-dir\|<gitdir>' "$PLUGIN"/agents/*.md >/dev/null &&
   [ -z "$(grep -rn '/tmp/crew/' "$PLUGIN" --exclude-dir=agents --exclude=run-tests.sh | grep -v 'crew-gate')" ]; then
   ok "worker scratch files go to /tmp/crew/<slug>/, spelled only in the worker prompts"
 else
-  no "worker scratch files go to /tmp/crew/<slug>/, spelled only in the worker prompts" "$(grep -rn 'absolute-git-dir\|<gitdir>' "$PLUGIN"/agents; grep -rl '/tmp/crew/' "$PLUGIN" --exclude-dir=agents --exclude=run-tests.sh)"
+  no "worker scratch files go to /tmp/crew/<slug>/, spelled only in the worker prompts" "$(grep -rn 'absolute-git-dir\|<gitdir>' "$PLUGIN"/agents; grep -rn '/tmp/crew/' "$PLUGIN" --exclude-dir=agents --exclude=run-tests.sh | grep -v crew-gate)"
 fi
 if has_phrase "$W" "deliver your report with \`SubagentHandback\`, send the whole block as its \`message\`; if that call is refused, write the same block as your final plain-text message"; then
   ok "worker sends its report through SubagentHandback, plain text if refused"
@@ -2218,7 +2218,7 @@ done
 DE="${FB#*"**DONE**: label it"}"; DE="${DE%%"**NEEDS-ANSWER**"*}"
 # 0.15.0: every DONE runs bin/crew-gate.sh (the full verify re-run at the
 # branch head); the header grep is only the fallback when the gate is skipped.
-if case "$DE" in *"On every DONE whose brief named a full verify command, with or without the advisor, run the gate"*"Bash timeout at 600000 ms"*"bash \"<feature-crew root>/bin/crew-gate.sh\" --branch <branch> --base <base> --timeout 540 -- <full verify command>"*"Any \`GATE: FAIL\`"*"is a \"Failed or unverified DONE\" below: quote the gate line and \`tail -n 40\` of its log as the evidence"*"A gate timeout is handled like any failed run, in a Code Mode session too"*) true ;; *) false ;; esac; then
+if case "$DE" in *"On every DONE whose brief named a full verify command, with or without the advisor, run the gate"*"Bash timeout at 600000 ms"*"bash \"<feature-crew root>/bin/crew-gate.sh\" --branch <branch> --base <base> --timeout 540 -- '<full verify command>'"*"the command is one quoted argument, several full commands joined with \` && \` inside it"*"Any \`GATE: FAIL\`"*"is a \"Failed or unverified DONE\" below: quote the gate line and \`tail -n 40\` of its log as the evidence"*"A gate timeout is handled like any failed run, in a Code Mode session too"*) true ;; *) false ;; esac; then
   ok "full policy: every DONE with a named full verify command runs the gate; GATE: FAIL goes to the ladder with the gate line and log tail"
 else
   no "full policy: every DONE with a named full verify command runs the gate; GATE: FAIL goes to the ladder with the gate line and log tail"
@@ -2228,7 +2228,8 @@ if case "$DE" in *"Skip the gate, saying \"gate skipped: <why>\""*"named no full
 else
   no "full policy: the gate's skip cases fall back to the ### crew-verify: header grep, a missing log is only reported"
 fi
-if case "$DE" in *"run the gate once more with \`--on-base\` added"*"the same failure there sends the DONE to the exception below"*) true ;; *) false ;; esac &&
+if case "$DE" in *"run the gate once more with \`--on-base\` added"*"the same failure there sends the DONE to the exception below"*"a pass or a different failure there leaves it on the ladder"*"the same missing-tool error there makes the gate inconclusive"*) true ;; *) false ;; esac &&
+  case "$DE" in *"is not a code failure: resume the worker once to commit or clean up"*"never climb for it"*) true ;; *) false ;; esac &&
   has_phrase "$O2" "that its \`--on-base\` run confirms" &&
   case "$DE" in *"\`gate re-ran <command>: PASS\`"*) true ;; *) false ;; esac &&
   ! case "$DE" in *"you did not re-run it"*) true ;; *) false ;; esac &&
@@ -2260,7 +2261,7 @@ else
   no "core policy: DONE runs the gate, FAIL is a failed DONE, skips named, file count from the gate line"
 fi
 for f in "$PLUGIN"/agents/feature-builder*.md; do
-  if has_phrase "$f" "On DONE the orchestrator re-runs the brief's full verify command at your branch's committed head, so commit everything before your final full run, and never report a run on a dirty tree as the final one."; then
+  if has_phrase "$f" "On DONE the orchestrator re-runs the brief's full verify command at your branch's committed head, so commit everything before your final full run, never report a run on a dirty tree as the final one, and leave \`git status --porcelain\` empty at DONE"; then
     ok "$(basename "$f") commits before the final full run the gate re-runs"
   else
     no "$(basename "$f") commits before the final full run the gate re-runs"
@@ -2497,6 +2498,57 @@ if [ -z "$bad" ]; then
   ok "gate: usage errors exit 2 with one line"
 else
   no "gate: usage errors exit 2 with one line" "$bad"
+fi
+
+# Review fixes. An unquoted command (several words after --) would let the
+# caller's shell split `a && b`: refused, exit 2.
+rm -f "$TMP/gate-ran-split"
+gate --branch crew/g-ok --base main -- touch "$TMP/gate-ran-split"
+if [ "$GRC" -eq 2 ] && [ "$GLINES" -eq 1 ] && [ ! -e "$TMP/gate-ran-split" ] &&
+  case "$GOUT" in "GATE: USAGE: quote the command as one argument"*) true ;; *) false ;; esac; then
+  ok "gate: a command split over several arguments is a usage error, not run"
+else
+  no "gate: a command split over several arguments is a usage error, not run" "rc=$GRC out=$GOUT"
+fi
+gate --branch crew/g-ok --base main -- "echo one && echo two"
+if [ "$GRC" -eq 0 ] && grep -qx two "$GLOG"; then
+  ok "gate: a quoted compound command runs whole"
+else
+  no "gate: a quoted compound command runs whole" "rc=$GRC out=$GOUT"
+fi
+# A summary line like "542 passed, 0 failed" is not a failure line.
+gate --branch crew/g-ok --base main -- "echo 'error: real problem'; echo '542 passed, 0 failed'; exit 1"
+case "$GOUT" in *"; last failure line: error: real problem") gp=1 ;; *) gp=0 ;; esac
+if [ "$gp" = 1 ]; then
+  ok "gate: a zero-failures summary line is skipped, lowercase error: counts"
+else
+  no "gate: a zero-failures summary line is skipped, lowercase error: counts" "$GOUT"
+fi
+# --on-base runs at the fork point (merge-base), not a base tip that moved on.
+fp="$(gshort main)"
+git_quiet -C "$GR" commit --allow-empty -m "main moves on"
+gate --branch crew/g-ok --base main --on-base -- "true"
+case "$GOUT" in "GATE: PASS main (base of crew/g-ok) @ $fp (fresh checkout): exit 0 in "*) gp=1 ;; *) gp=0 ;; esac
+if [ "$gp" = 1 ] && [ "$(gshort main)" != "$fp" ]; then
+  ok "gate: --on-base runs at the branch's fork point from the base"
+else
+  no "gate: --on-base runs at the branch's fork point from the base" "fp=$fp out=$GOUT"
+fi
+# A gate stopped by TERM (fallback timer) kills the command's process group
+# and removes its fresh checkout.
+SLP="47.$$"
+( cd "$GR" && CREW_GATE_NO_TIMEOUT_CMD=1 CREW_GATE_LOG_ROOT="$GLOGS" TMPDIR="$GTMP" exec bash "$GATE" --branch crew/g-fresh --base main -- "sleep $SLP" >/dev/null 2>&1 ) &
+gpid=$!
+sleep 2
+kill -TERM "$gpid" 2>/dev/null
+wait "$gpid" 2>/dev/null
+sleep 1
+if ! pgrep -f "sleep $SLP" >/dev/null 2>&1 && ! git -C "$GR" worktree list --porcelain | grep -q 'crew-gate/' &&
+  [ -z "$(ls "$GTMP/crew-gate" 2>/dev/null)" ]; then
+  ok "gate: TERM to the gate kills the running command and removes the fresh checkout"
+else
+  no "gate: TERM to the gate kills the running command and removes the fresh checkout" "$(pgrep -fl "sleep $SLP"; git -C "$GR" worktree list)"
+  pkill -f "sleep $SLP" 2>/dev/null
 fi
 
 if grep -qF '| `bin/crew-gate.sh` |' "$PLUGIN/README.md" && grep -qF -- '- **0.15.0** — A deterministic DONE gate.' "$PLUGIN/README.md" &&

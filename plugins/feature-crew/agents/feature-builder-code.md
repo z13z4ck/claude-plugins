@@ -132,7 +132,9 @@ Work in this order:
    No empty or placeholder commits.
    On DONE the orchestrator re-runs the brief's full verify command at your
    branch's committed head, so commit everything before your final full
-   run, and never report a run on a dirty tree as the final one.
+   run, never report a run on a dirty tree as the final one, and leave
+   `git status --porcelain` empty at DONE (files your checks write must be
+   ignored or removed).
    Uncommitted work in a worktree can be lost when it is cleaned up. Never
    push, merge into, rebase, or force-update the default branch, and never
    delete branches you did not create, except the `worktree-agent-*` branch

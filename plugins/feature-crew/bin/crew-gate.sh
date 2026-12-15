@@ -22,10 +22,12 @@
 # branch head. With no such worktree it makes a temporary detached checkout
 # of the branch head under ${TMPDIR:-/tmp}/crew-gate/, runs there, removes it
 # after, and says "(fresh checkout)": dependencies the worker installed are
-# not there. --on-base runs the command at <base>'s head instead, always in a
-# fresh checkout, to confirm a failure was already there before the branch.
+# not there. --on-base runs the command at the branch's fork point from <base>
+# (git merge-base) instead, always in a fresh checkout, to confirm a failure
+# was already there before the branch.
 #
-# The words after -- are joined with spaces and run by `bash -c`, from the
+# The one argument after -- (quote it; join several commands with && inside
+# it) is run by `bash -c`, from the
 # checkout's root, with stdin closed. Its output (stdout and stderr) is
 # appended to <log> (${CREW_GATE_LOG_ROOT:-/tmp/crew}/<slug>/crew-gate.log,
 # <slug> being the branch without crew/) under one line
@@ -38,7 +40,7 @@
 set -u
 
 usage() {
-  printf 'GATE: USAGE: %s (crew-gate.sh --branch <branch> --base <base> [--timeout <secs>] [--on-base] [--repo <dir>] -- <command>)\n' "$1"
+  printf 'GATE: USAGE: %s (crew-gate.sh --branch <branch> --base <base> [--timeout <secs>] [--on-base] [--repo <dir>] -- \047<command>\047)\n' "$1"
   exit 2
 }
 
@@ -59,10 +61,14 @@ while [ $# -gt 0 ]; do
     *) usage "unknown argument: $1" ;;
   esac
 done
-cmd="$*"
 [ -n "$branch" ] || usage "--branch is required"
 [ -n "$base" ] || usage "--base is required"
-[ "$have_cmd" = 1 ] && [ -n "$cmd" ] || usage "no command after --"
+[ "$have_cmd" = 1 ] && [ $# -gt 0 ] || usage "no command after --"
+# One argument only: an unquoted `-- a && b` would have been split by the
+# caller's shell, the gate running only `a` and the shell then running `b`.
+[ $# -eq 1 ] || usage "quote the command as one argument after -- (got $# arguments)"
+cmd="$1"
+[ -n "$cmd" ] || usage "no command after --"
 case "$secs" in
   '' | *[!0-9]*) usage "--timeout must be a whole number of seconds" ;;
 esac
@@ -92,8 +98,9 @@ fi
 count="$(git -C "$repo" diff --name-only "$base...$branch_sha" 2>/dev/null | wc -l | tr -d ' ')"
 
 if [ "$on_base" = 1 ]; then
-  sha="$base_sha"
-  label="$base (base of $branch) @ $(git -C "$repo" rev-parse --short "$base_sha" 2>/dev/null)"
+  sha="$(git -C "$repo" merge-base "$base_sha" "$branch_sha" 2>/dev/null)"
+  [ -n "$sha" ] || sha="$base_sha"
+  label="$base (base of $branch) @ $(git -C "$repo" rev-parse --short "$sha" 2>/dev/null)"
   files=""
 else
   sha="$branch_sha"
@@ -122,7 +129,16 @@ EOF
 fi
 
 fresh=""
+pid=""
+wpid=""
 cleanup() {
+  # A gate stopped mid-run takes the command's process group with it.
+  if [ -n "$pid" ]; then
+    kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
+  fi
+  if [ -n "$wpid" ]; then
+    kill -KILL -- "-$wpid" 2>/dev/null || kill -KILL "$wpid" 2>/dev/null
+  fi
   if [ -n "$fresh" ]; then
     git -C "$repo" worktree remove --force "$fresh" >/dev/null 2>&1
     rm -rf "$fresh" 2>/dev/null
@@ -171,18 +187,28 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 
 tool=""
 if [ -z "${CREW_GATE_NO_TIMEOUT_CMD:-}" ]; then
-  if command -v timeout >/dev/null 2>&1; then
-    tool=timeout
-  elif command -v gtimeout >/dev/null 2>&1; then
-    tool=gtimeout
-  fi
+  # Probe it: Windows' own timeout.exe takes other arguments.
+  for t in timeout gtimeout; do
+    if command -v "$t" >/dev/null 2>&1 && "$t" -k 1 5 true >/dev/null 2>&1; then
+      tool="$t"
+      break
+    fi
+  done
 fi
 
 start=$SECONDS
 timed_out=0
 if [ -n "$tool" ]; then
-  (cd "$dir" && exec "$tool" -k 10 "$secs" bash -c "$cmd") </dev/null >"$out" 2>&1
+  # In the background so a TERM to the gate is handled at once (wait is
+  # interruptible, a foreground child is not); job control gives it its own
+  # process group for cleanup.
+  set -m
+  (cd "$dir" && exec "$tool" -k 10 "$secs" bash -c "$cmd") </dev/null >"$out" 2>&1 &
+  pid=$!
+  wait "$pid" 2>/dev/null
   rc=$?
+  pid=""
+  set +m
   elapsed=$((SECONDS - start))
   case "$rc" in
     124) timed_out=1 ;;
@@ -204,8 +230,13 @@ else
   wpid=$!
   wait "$pid" 2>/dev/null
   rc=$?
+  # After a timeout, finish the watchdog's job at once: KILL anything left
+  # in the command's group (a descendant that ignored TERM).
+  [ -e "$flag" ] && { kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null; }
   kill -TERM -- "-$wpid" 2>/dev/null || kill -TERM "$wpid" 2>/dev/null
   wait "$wpid" 2>/dev/null
+  pid=""
+  wpid=""
   set +m
   elapsed=$((SECONDS - start))
   [ -e "$flag" ] && timed_out=1
@@ -214,11 +245,12 @@ fi
 log_header
 cat "$out" >>"$log" 2>/dev/null
 
-# The last line that looks like a failure, colour codes and CRs stripped,
-# trimmed to 200 characters; else the last non-blank line.
+# The last line that looks like a failure (a "0 failed" summary does not),
+# colour codes and CRs stripped, trimmed to 200 characters; else the last
+# non-blank line. LC_ALL=C: BSD sed stops on invalid UTF-8 otherwise.
 esc="$(printf '\033')"
 clean() {
-  sed "s/$esc\\[[0-9;]*[A-Za-z]//g" "$out" 2>/dev/null | tr -d '\r'
+  LC_ALL=C sed "s/$esc\\[[0-9;?]*[A-Za-z]//g" "$out" 2>/dev/null | LC_ALL=C tr -d '\r'
 }
 trim() {
   local s="$1"
@@ -228,7 +260,7 @@ trim() {
 }
 detail=""
 if [ "$timed_out" = 1 ] || [ "$rc" -ne 0 ]; then
-  fl="$(clean | grep -E 'FAIL|Error|failed' | tail -n 1)"
+  fl="$(clean | LC_ALL=C grep -E 'FAIL|Error|ERROR|error:|failed' | LC_ALL=C grep -vE '(^|[^0-9])0 failed' | tail -n 1)"
   if [ -n "$fl" ]; then
     detail="; last failure line: $(trim "$fl")"
   else
