@@ -189,7 +189,7 @@ tool=""
 if [ -z "${CREW_GATE_NO_TIMEOUT_CMD:-}" ]; then
   # Probe it: Windows' own timeout.exe takes other arguments.
   for t in timeout gtimeout; do
-    if command -v "$t" >/dev/null 2>&1 && "$t" -k 1 5 true >/dev/null 2>&1; then
+    if command -v "$t" >/dev/null 2>&1 && "$t" -k 1 5 true </dev/null >/dev/null 2>&1; then
       tool="$t"
       break
     fi
@@ -207,6 +207,9 @@ if [ -n "$tool" ]; then
   pid=$!
   wait "$pid" 2>/dev/null
   rc=$?
+  # The tool stops once its own child dies; sweep the group for descendants
+  # that ignored TERM (or a stopped job) before the checkout goes.
+  kill -KILL -- "-$pid" 2>/dev/null
   pid=""
   set +m
   elapsed=$((SECONDS - start))
@@ -230,9 +233,9 @@ else
   wpid=$!
   wait "$pid" 2>/dev/null
   rc=$?
-  # After a timeout, finish the watchdog's job at once: KILL anything left
-  # in the command's group (a descendant that ignored TERM).
-  [ -e "$flag" ] && { kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null; }
+  # Sweep the command's group: a descendant that ignored TERM after a
+  # timeout, or a stopped job, goes before the checkout does.
+  kill -KILL -- "-$pid" 2>/dev/null
   kill -TERM -- "-$wpid" 2>/dev/null || kill -TERM "$wpid" 2>/dev/null
   wait "$wpid" 2>/dev/null
   pid=""
@@ -264,7 +267,7 @@ if [ "$timed_out" = 1 ] || [ "$rc" -ne 0 ]; then
   if [ -n "$fl" ]; then
     detail="; last failure line: $(trim "$fl")"
   else
-    fl="$(clean | grep -v '^[[:space:]]*$' | tail -n 1)"
+    fl="$(clean | LC_ALL=C grep -v '^[[:space:]]*$' | tail -n 1)"
     [ -n "$fl" ] && detail="; last output line: $(trim "$fl")"
   fi
 fi

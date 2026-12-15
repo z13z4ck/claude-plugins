@@ -2230,6 +2230,8 @@ else
 fi
 if case "$DE" in *"run the gate once more with \`--on-base\` added"*"the same failure there sends the DONE to the exception below"*"a pass or a different failure there leaves it on the ladder"*"the same missing-tool error there makes the gate inconclusive"*) true ;; *) false ;; esac &&
   case "$DE" in *"is not a code failure: resume the worker once to commit or clean up"*"never climb for it"*) true ;; *) false ;; esac &&
+  case "$DE" in *"\`no such base\` or \`could not create a fresh checkout\` is the call's or the gate's own problem"*"no resume, no climb"*) true ;; *) false ;; esac &&
+  has_phrase "$O2" "(for a gate FAIL, only when the \`--on-base\` run hits the same one)" &&
   has_phrase "$O2" "that its \`--on-base\` run confirms" &&
   case "$DE" in *"\`gate re-ran <command>: PASS\`"*) true ;; *) false ;; esac &&
   ! case "$DE" in *"you did not re-run it"*) true ;; *) false ;; esac &&
@@ -2482,9 +2484,9 @@ case "$GOUT" in
   *) gp=0 ;;
 esac
 if [ "$gp" = 1 ] && [ "$GRC" -eq 1 ] && ! git -C "$GR" worktree list --porcelain | grep -q 'crew-gate/'; then
-  ok "gate: --on-base re-runs the command at the base head in a fresh checkout"
+  ok "gate: --on-base re-runs the command on the base in a fresh checkout"
 else
-  no "gate: --on-base re-runs the command at the base head in a fresh checkout" "rc=$GRC out=$GOUT"
+  no "gate: --on-base re-runs the command on the base in a fresh checkout" "rc=$GRC out=$GOUT"
 fi
 
 bad=""
@@ -2534,22 +2536,59 @@ if [ "$gp" = 1 ] && [ "$(gshort main)" != "$fp" ]; then
 else
   no "gate: --on-base runs at the branch's fork point from the base" "fp=$fp out=$GOUT"
 fi
-# A gate stopped by TERM (fallback timer) kills the command's process group
-# and removes its fresh checkout.
-SLP="47.$$"
-( cd "$GR" && CREW_GATE_NO_TIMEOUT_CMD=1 CREW_GATE_LOG_ROOT="$GLOGS" TMPDIR="$GTMP" exec bash "$GATE" --branch crew/g-fresh --base main -- "sleep $SLP" >/dev/null 2>&1 ) &
-gpid=$!
-sleep 2
-kill -TERM "$gpid" 2>/dev/null
-wait "$gpid" 2>/dev/null
-sleep 1
-if ! pgrep -f "sleep $SLP" >/dev/null 2>&1 && ! git -C "$GR" worktree list --porcelain | grep -q 'crew-gate/' &&
-  [ -z "$(ls "$GTMP/crew-gate" 2>/dev/null)" ]; then
-  ok "gate: TERM to the gate kills the running command and removes the fresh checkout"
-else
-  no "gate: TERM to the gate kills the running command and removes the fresh checkout" "$(pgrep -fl "sleep $SLP"; git -C "$GR" worktree list)"
-  pkill -f "sleep $SLP" 2>/dev/null
+# A gate stopped by TERM kills the command's process group and removes its
+# fresh checkout, on both timer paths. A PATH shim around the timeout tool
+# proves the tool path ran.
+TSHIM="$TMP/gate-tshim"
+mkdir -p "$TSHIM"
+RT="$(command -v timeout || command -v gtimeout)"
+if [ -n "$RT" ]; then
+  printf '#!/usr/bin/env bash\n: >"%s/gate-tool-used"\nexec "%s" "$@"\n' "$TMP" "$RT" >"$TSHIM/timeout"
+  chmod +x "$TSHIM/timeout"
 fi
+for mode in timeout fallback; do
+  if [ "$mode" = timeout ] && [ -z "$RT" ]; then
+    no "gate: TERM to the gate kills the running command and removes the fresh checkout (timeout)" "no timeout or gtimeout installed"
+    continue
+  fi
+  SLP="47.$$${#mode}"
+  rm -f "$TMP/gate-tool-used"
+  if [ "$mode" = fallback ]; then
+    ( cd "$GR" && CREW_GATE_NO_TIMEOUT_CMD=1 CREW_GATE_LOG_ROOT="$GLOGS" TMPDIR="$GTMP" exec bash "$GATE" --branch crew/g-fresh --base main -- "sleep $SLP" >/dev/null 2>&1 ) &
+  else
+    ( cd "$GR" && PATH="$TSHIM:$PATH" CREW_GATE_LOG_ROOT="$GLOGS" TMPDIR="$GTMP" exec bash "$GATE" --branch crew/g-fresh --base main -- "sleep $SLP" >/dev/null 2>&1 ) &
+  fi
+  gpid=$!
+  sleep 2
+  kill -TERM "$gpid" 2>/dev/null
+  wait "$gpid" 2>/dev/null
+  sleep 1
+  if ! pgrep -f "sleep $SLP" >/dev/null 2>&1 && ! git -C "$GR" worktree list --porcelain | grep -q 'crew-gate/' &&
+    [ -z "$(ls "$GTMP/crew-gate" 2>/dev/null)" ] &&
+    { [ "$mode" = fallback ] || [ -e "$TMP/gate-tool-used" ]; }; then
+    ok "gate: TERM to the gate kills the running command and removes the fresh checkout ($mode)"
+  else
+    no "gate: TERM to the gate kills the running command and removes the fresh checkout ($mode)" "$(pgrep -fl "sleep $SLP"; git -C "$GR" worktree list; ls "$TMP/gate-tool-used" 2>&1)"
+    pkill -f "sleep $SLP" 2>/dev/null
+  fi
+done
+# After a timeout, a descendant that ignores TERM is killed too, on both paths.
+for mode in timeout fallback; do
+  [ "$mode" = timeout ] && [ -z "$RT" ] && continue
+  SLP="48.$$${#mode}"
+  if [ "$mode" = fallback ]; then
+    GOUT="$(cd "$GR" && CREW_GATE_NO_TIMEOUT_CMD=1 CREW_GATE_LOG_ROOT="$GLOGS" TMPDIR="$GTMP" bash "$GATE" --branch crew/g-ok --base main --timeout 1 -- "(trap '' TERM; sleep $SLP); true" 2>&1)"
+  else
+    GOUT="$(cd "$GR" && PATH="$TSHIM:$PATH" CREW_GATE_LOG_ROOT="$GLOGS" TMPDIR="$GTMP" bash "$GATE" --branch crew/g-ok --base main --timeout 1 -- "(trap '' TERM; sleep $SLP); true" 2>&1)"
+  fi
+  sleep 1
+  if ! pgrep -f "sleep $SLP" >/dev/null 2>&1 && case "$GOUT" in "GATE: FAIL crew/g-ok @ $h: timed out after 1s"*) true ;; *) false ;; esac; then
+    ok "gate: after a timeout no descendant of the command survives ($mode)"
+  else
+    no "gate: after a timeout no descendant of the command survives ($mode)" "$GOUT $(pgrep -fl "sleep $SLP")"
+    pkill -f "sleep $SLP" 2>/dev/null
+  fi
+done
 
 if grep -qF '| `bin/crew-gate.sh` |' "$PLUGIN/README.md" && grep -qF -- '- **0.15.0** — A deterministic DONE gate.' "$PLUGIN/README.md" &&
   has_phrase "$PLUGIN/README.md" "the main session runs \`bin/crew-gate.sh\` (since 0.15.0)"; then

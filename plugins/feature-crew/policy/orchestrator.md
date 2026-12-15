@@ -262,7 +262,8 @@ which takes the feature off Code Mode for good.
   --branch <branch> --base <base> --timeout 540 -- '<full verify command>'`
   (`<branch>` as named in the DONE block, `<base>` as under "Check the
   worker's review on DONE"; the command is one quoted argument, several
-  full commands joined with ` && ` inside it). It re-runs that command
+  full commands joined with ` && ` inside it, a single quote in it written
+  as `'\''`). It re-runs that command
   itself at the branch's committed head, in the worker's worktree (or a
   temporary fresh checkout if none exists), and prints one line: `GATE:
   PASS` or `GATE: FAIL` with the reason, the changed-file count vs `<base>`
@@ -273,7 +274,10 @@ which takes the feature off Code Mode for good.
   A FAIL for uncommitted changes, a worktree not at the branch head or no
   such branch is not a code failure: resume the worker once to commit or
   clean up (a wrong branch name in the call you fix yourself), then ask;
-  never climb for it. A gate timeout is
+  never climb for it. `no such base` or `could not create a fresh
+  checkout` is the call's or the gate's own problem: fix the call, or say
+  "gate inconclusive: <why>" and use the header check below; no resume, no
+  climb. A gate timeout is
   handled like any failed run, in a Code Mode session too (the Code Mode
   verify timeout rule is about the worker's own runs). Pre-existing: if
   the worker's `verified:` line says a failure was already in its baseline
@@ -395,7 +399,8 @@ which takes the feature off Code Mode for good.
     baseline run on the feature's original base (and, when the gate ran,
     that its `--on-base` run confirms) and that the brief did not
     ask it to fix, or a check blocked by a missing tool, dependency or
-    credential, is pre-existing. No worker can fix it: handle the DONE as a
+    credential (for a gate FAIL, only when the `--on-base` run hits the
+    same one), is pre-existing. No worker can fix it: handle the DONE as a
     normal DONE (advisor check included), calling the failure out to the
     user. A failure the brief asked the worker to fix is never
     pre-existing.
