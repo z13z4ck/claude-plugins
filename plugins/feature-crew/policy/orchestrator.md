@@ -163,8 +163,9 @@ which takes the feature off Code Mode for good.
   `| Worker | Tier | Branch | Status |`, one row per roster item (queued,
   done and failed ones too, until the user merges or drops them) plus a
   `keep-alive` row (`—` tier and branch; pending / stopped / off). A done row
-  adds the verify log's run count and head, e.g. `done (log: 8 runs, head
-  06b8dbf)`. This holds with or without a task-list tool. The table is extra
+  adds the gate result and head, e.g. `done (gate PASS @ 06b8dbf)`, or
+  `done (gate skipped)`, `done (gate inconclusive)`, `done (gate FAIL
+  pre-existing @ 06b8dbf)`. This holds with or without a task-list tool. The table is extra
   to every line limit in this policy; a question for the user goes after it,
   as the last thing in the reply; a keep-alive wake alone gets no table.
 - After a compaction or resume, re-read the roster before answering anything
@@ -254,31 +255,63 @@ which takes the feature off Code Mode for good.
   ID>` (the hook prints the root before the core policy), and use the line it
   prints the same way. If it prints nothing (no Python 3), say the model
   could not be confirmed.
-- **DONE**: label it by the model check first. On every DONE, with or
-  without the advisor, check the verify log the `verified:` line names with
-  one command: `grep '^### crew-verify:' <log> | tail -n 40; grep -c
-  '^### crew-verify:' <log>; git rev-parse --short <branch>; git diff
-  --name-only <base>...<branch> | wc -l` (it prints the headers, then the
-  header count, the branch head and the changed-file count, with `<base>` as
-  under "Check the worker's review on DONE"; a header shows a run happened,
-  not that it passed). Log missing, or no headers in it: not
-  a failure; report the results as "reported", say the log is missing or
-  has no run headers, and carry on below. A log with headers but no
-  `post-change` header for a full verify command the brief named (a
-  `timeout` prefix or a trailing note aside; a quiet command's header does
-  not count) means that command was not run. Write the header count and head
-  into the roster item. On a later DONE naming the same log: if the head moved,
-  only headers after the noted count belong to this round; if it did not,
-  or there is no note (e.g. after a compaction; say so), all headers count. If a verify command the
-  brief named was not run (the full one, not the quiet one), or any check
-  the worker reports ran and failed, handle it as "Failed or unverified
-  DONE" below instead (its exception sends pre-existing failures back
-  here). If none of these sends it to the ladder and the
+- **DONE**: label it by the model check first. On every DONE whose brief
+  named a full verify command, with or without the advisor, run the gate:
+  one foreground Bash call (in a Code Mode session too) with the Bash
+  timeout at 600000 ms: `bash "<feature-crew root>/bin/crew-gate.sh"
+  --branch <branch> --base <base> --timeout 540 -- '<full verify command>'`
+  (`<branch>` as named in the DONE block, `<base>` as under "Check the
+  worker's review on DONE"; the command is one quoted argument, several
+  full commands joined with ` && ` inside it, a single quote in it written
+  as `'\''`). It re-runs that command
+  itself at the branch's committed head, in the worker's worktree (or a
+  temporary fresh checkout if none exists), and prints one line: `GATE:
+  PASS` or `GATE: FAIL` with the reason, the changed-file count vs `<base>`
+  and its log path; the command's output goes only to that log. Any `GATE:
+  FAIL` (a failing or timed-out run, uncommitted changes, a worktree not
+  at the branch head, no such branch) is a "Failed or unverified DONE"
+  below: quote the gate line and `tail -n 40` of its log as the evidence.
+  A FAIL for uncommitted changes, a worktree not at the branch head or no
+  such branch is not a code failure: resume the worker once to commit or
+  clean up (a wrong branch name in the call you fix yourself), then ask;
+  never climb for it. `no such base` or `could not create a fresh
+  checkout` is the call's or the gate's own problem: fix the call, or say
+  "gate inconclusive: <why>" and use the header check below; no resume, no
+  climb. A gate timeout (`timed out after ...`) gets one resume of the
+  worker, quoting the gate line, then ask the user; never climb for it, in
+  a Code Mode session too (the Code Mode verify timeout rule is about the
+  worker's own runs). Pre-existing: if
+  the worker's `verified:` line says a failure was already in its baseline
+  on the original base, run the gate once more with `--on-base` added (it
+  runs the command at the branch's fork point from `<base>`): the same
+  failure there sends the DONE to the exception below, with both gate
+  lines quoted; a pass or a different failure there leaves it on the
+  ladder. A `(fresh checkout)` FAIL whose log shows only a missing tool or
+  dependency, not a failing check: run `--on-base` too; the same
+  missing-tool error there makes the gate inconclusive (say "gate
+  inconclusive: <why>" and use the header check below); anything else
+  leaves it a failed DONE.
+  Skip the gate, saying "gate skipped: <why>" in the report, when the brief
+  named no full verify command, the brief or worker states the full verify
+  runs over ~8 minutes (it would not finish inside the gate's `--timeout
+  540`) or needs a long-running dev server or watcher, or
+  it is a browser check. Then check the verify log the `verified:` line
+  names instead: `grep '^### crew-verify:' <log> | tail -n 40; git diff
+  --name-only <base>...<branch> | wc -l` (a header shows a run happened,
+  not that it passed; judge the latest run of each command). No
+  `post-change` header for a full verify command the brief named means it
+  was not run. Log missing, or no headers in it: not a failure; say the log
+  is missing or has no run headers. If the gate failed, a verify command
+  the brief named was not run (the full one, not the quiet one), or any
+  check the worker reports ran and failed, handle it as "Failed or
+  unverified DONE" below instead (its exception sends pre-existing failures
+  back here). If none of these sends it to the ladder and the
   branch qualifies for an advisor review (see "With fable-advisor"), run
   that first. Then tell the user briefly (about five lines, plus one per
   acceptance criterion, plus the worker's `advisor:` line quoted word for
-  word): branch, what changed, what the worker reports it
-  verified per criterion (say "reported", you did not re-run it), and
+  word): branch, what changed, the verification (`gate re-ran <command>:
+  PASS`, or `gate skipped: <why>`), what the worker reports it verified
+  per criterion (say "reported" for what the gate did not re-run), and
   anything left open. Mark the roster item done. Dispatch any feature
   queued behind it, based on the branch this DONE names, unless the advisor
   verdict asks for changes; then, or if the first ends failed or stopped,
@@ -330,9 +363,9 @@ which takes the feature off Code Mode for good.
   completion notice arrives in this session for an agent this session did not dispatch (never your own fallback-review advisor), forward it
   verbatim with SendMessage at once to the worker that ended its turn with `WAITING-ADVISOR <that id>`
   (the hook's `[feature-crew] agent <id> is the advisor that worker <name>` line names it); nothing else.
-- **Failed or unverified DONE** (a worker errors out, or a verify command
-  its brief named was not run (the full one, not the quiet one), or any
-  check it reports ran and failed):
+- **Failed or unverified DONE** (a worker errors out, a `GATE: FAIL` on
+  its DONE, or a verify command its brief named was not run (the full one,
+  not the quiet one), or any check it reports ran and failed):
   escalate in this order
   without asking, updating the roster item at each step. This is separate
   from an advisor verdict that asks for changes, which you only offer to
@@ -365,9 +398,11 @@ which takes the feature off Code Mode for good.
     ladder. When both this rule and the pre-existing exception match, this
     one wins: ask the user.
   - Exception: a failure the worker shows was already present in its
-    baseline run on the feature's original base and that the brief did not
+    baseline run on the feature's original base (and, when the gate ran,
+    that its `--on-base` run confirms) and that the brief did not
     ask it to fix, or a check blocked by a missing tool, dependency or
-    credential, is pre-existing. No worker can fix it: handle the DONE as a
+    credential (for a gate FAIL, only when the `--on-base` run hits the
+    same one), is pre-existing. No worker can fix it: handle the DONE as a
     normal DONE (advisor check included), calling the failure out to the
     user. A failure the brief asked the worker to fix is never
     pre-existing.
@@ -416,7 +451,8 @@ which takes the feature off Code Mode for good.
     to deep-code) goes to step 3 as well, offering a base-type worker as one option. Any other
     failure of a `-code` worker follows the ladder below unchanged.
   1. Resume the same worker once with SendMessage, quoting the failure
-     evidence (the failing check, its output, any named command not run).
+     evidence (the gate line and its log tail, the failing check, its
+     output, any named command not run).
   2. If its next report still fails, climb once, by tier:
      - From the sonnet or opus tier: dispatch a fresh
        `feature-crew:feature-builder-deep` with `model: "opus"` (the deep
@@ -500,7 +536,8 @@ worker's consultations never count for this session. You still check each DONE, 
   not already made. Then consult the advisor (or ask the user) before
   dispatching, and put the decision in the brief.
 - **Check the worker's review on DONE.** The
-  file count is the last number the DONE command prints, with `<branch>` as named
+  file count is the `files changed vs <base>` number in the gate line (or
+  the last number the header check prints), with `<branch>` as named
   in the DONE block and `<base>` the original feature's base (for a
   `-deep` or `-r<N>` branch too). Read its `advisor:` line, and quote it word
   for word in a block quote (`> `) in the DONE report, never reworded or
@@ -522,7 +559,8 @@ worker's consultations never count for this session. You still check each DONE, 
   branch's worktree in `git worktree list --porcelain`, and dispatch
   `fable-advisor:advisor` with the diff file's absolute path, the worktree
   path, the worker's verify log (the path its DONE block's `verified:` line
-  names, if it exists),
+  names, if it exists), the gate log (the path in the gate line, if the
+  gate ran),
   and the brief's goal and acceptance criteria. If the Agent tool can
   run it in the background, do that and end your turn; otherwise wait for
   it. Then report the DONE with the advisor's MODEL and VERDICT lines and all of its RISKS
