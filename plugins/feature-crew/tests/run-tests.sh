@@ -964,7 +964,8 @@ fi
 # 0.6.2: worker scratch files live in literal /tmp/crew/<slug>/ (the worktree
 # guard refused writes into .git/worktrees/<name>); the three agent files share
 # one prompt body, nothing tells a worker to use <gitdir>, and the path is
-# spelled only in the worker prompts.
+# spelled only in the worker prompts (0.15.0: the gate's own crew-gate.log
+# there is the one exception).
 body() { sed '1,/^---$/d' "$1" | sed '1,/^---$/d'; }
 bad=""
 for f in "$PLUGIN"/agents/*.md; do [ "$(body "$W")" = "$(body "$f")" ] || bad="$bad $(basename "$f")"; done
@@ -976,7 +977,7 @@ fi
 if ! grep -l 'absolute-git-dir\|<gitdir>' "$PLUGIN"/agents/*.md >/dev/null &&
   has_phrase "$W" "mkdir -p /tmp/crew/<slug>" && has_phrase "$W" "check script goes in \`/tmp/crew/<slug>/\`" &&
   has_phrase "$W" "then the log path, /tmp/crew/<slug>/crew-verify.log" &&
-  [ -z "$(grep -rl '/tmp/crew/' "$PLUGIN" --exclude-dir=agents --exclude=run-tests.sh)" ]; then
+  [ -z "$(grep -rn '/tmp/crew/' "$PLUGIN" --exclude-dir=agents --exclude=run-tests.sh | grep -v 'crew-gate')" ]; then
   ok "worker scratch files go to /tmp/crew/<slug>/, spelled only in the worker prompts"
 else
   no "worker scratch files go to /tmp/crew/<slug>/, spelled only in the worker prompts" "$(grep -rn 'absolute-git-dir\|<gitdir>' "$PLUGIN"/agents; grep -rl '/tmp/crew/' "$PLUGIN" --exclude-dir=agents --exclude=run-tests.sh)"
