@@ -349,12 +349,12 @@ else
   no "hooks.json registers the UserPromptSubmit model check through bash, no SubagentStop"
 fi
 
-if grep -q '"version": "0.14.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
+if grep -q '"version": "0.15.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'on Fable' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'Fable worker' "$PLUGIN/.claude-plugin/plugin.json"; then
-  ok "plugin.json is 0.14.0 and no longer says workers run on Fable"
+  ok "plugin.json is 0.15.0 and no longer says workers run on Fable"
 else
-  no "plugin.json is 0.14.0 and no longer says workers run on Fable"
+  no "plugin.json is 0.15.0 and no longer says workers run on Fable"
 fi
 
 # 0.6.0: Fable is the advisor only. No worker agent pins it, no dispatch
@@ -2215,29 +2215,56 @@ for f in "$PLUGIN"/agents/feature-builder*.md; do
   fi
 done
 DE="${FB#*"**DONE**: label it"}"; DE="${DE%%"**NEEDS-ANSWER**"*}"
-if grep -qF '### crew-verify:' "$O2" &&
-  case "$DE" in *"with or without the advisor"*"grep '^### crew-verify:' <log> | tail -n 40"*"a header shows a run happened, not that it passed"*"Log missing, or no headers in it: not a failure"*"post-change"*"a \`timeout\` prefix"*"a quiet command's header does not count"*"Failed or unverified DONE"*"If none of these sends it to the ladder"*) true ;; *) false ;; esac; then
-  ok "full policy: every DONE greps the verify log's ### crew-verify: headers, missing log is only reported"
+# 0.15.0: every DONE runs bin/crew-gate.sh (the full verify re-run at the
+# branch head); the header grep is only the fallback when the gate is skipped.
+if case "$DE" in *"On every DONE whose brief named a full verify command, with or without the advisor, run the gate"*"Bash timeout at 600000 ms"*"bash \"<feature-crew root>/bin/crew-gate.sh\" --branch <branch> --base <base> --timeout 540 -- <full verify command>"*"Any \`GATE: FAIL\`"*"is a \"Failed or unverified DONE\" below: quote the gate line and \`tail -n 40\` of its log as the evidence"*"A gate timeout is handled like any failed run, in a Code Mode session too"*) true ;; *) false ;; esac; then
+  ok "full policy: every DONE with a named full verify command runs the gate; GATE: FAIL goes to the ladder with the gate line and log tail"
 else
-  no "full policy: every DONE greps the verify log's ### crew-verify: headers, missing log is only reported"
+  no "full policy: every DONE with a named full verify command runs the gate; GATE: FAIL goes to the ladder with the gate line and log tail"
 fi
-if case "$DE" in *"grep -c '^### crew-verify:' <log>; git rev-parse --short <branch>; git diff --name-only <base>...<branch> | wc -l"*"it prints the headers, then the header count, the branch head and the changed-file count"*"Write the header count and head into the roster item"*"On a later DONE naming the same log"*"if the head moved, only headers after the noted count belong to this round"*"if it did not, or there is no note (e.g. after a compaction; say so), all headers count"*) true ;; *) false ;; esac; then
-  ok "full policy: a later DONE judges only headers after the noted count when the branch head moved"
+if case "$DE" in *"Skip the gate, saying \"gate skipped: <why>\""*"named no full verify command"*"runs over ~10 minutes or needs a long-running dev server or watcher"*"or it is a browser check"*"grep '^### crew-verify:' <log> | tail -n 40; git diff --name-only <base>...<branch> | wc -l"*"a header shows a run happened, not that it passed"*"post-change"*"Log missing, or no headers in it: not a failure"*"Failed or unverified DONE"*"If none of these sends it to the ladder"*) true ;; *) false ;; esac; then
+  ok "full policy: the gate's skip cases fall back to the ### crew-verify: header grep, a missing log is only reported"
 else
-  no "full policy: a later DONE judges only headers after the noted count when the branch head moved"
+  no "full policy: the gate's skip cases fall back to the ### crew-verify: header grep, a missing log is only reported"
 fi
-if has_phrase "$PLUGIN/policy/orchestrator.md" "file count is the last number the DONE command prints" &&
-  ! has_phrase "$PLUGIN/policy/orchestrator.md" "Count \`git diff --name-only <base>...<branch> | wc -l\`"; then
-  ok "full policy: the review check takes the file count from the DONE command, no separate count"
+if case "$DE" in *"run the gate once more with \`--on-base\` added"*"the same failure there sends the DONE to the exception below"*) true ;; *) false ;; esac &&
+  has_phrase "$O2" "that its \`--on-base\` run confirms" &&
+  case "$DE" in *"\`gate re-ran <command>: PASS\`"*) true ;; *) false ;; esac &&
+  ! case "$DE" in *"you did not re-run it"*) true ;; *) false ;; esac &&
+  has_phrase "$O2" "\`done (gate PASS @ 06b8dbf)\`"; then
+  ok "full policy: a pre-existing failure is confirmed with --on-base; the report says gate re-ran <command>: PASS; roster done (gate PASS @ head)"
 else
-  no "full policy: the review check takes the file count from the DONE command, no separate count"
+  no "full policy: a pre-existing failure is confirmed with --on-base; the report says gate re-ran <command>: PASS; roster done (gate PASS @ head)"
 fi
-if has_phrase "$PLUGIN/policy/orchestrator-core.md" "full policy's one DONE command ends with the changed-file count" &&
-  ! has_phrase "$PLUGIN/policy/orchestrator-core.md" "count \`git diff --name-only"; then
-  ok "core policy: DONE file count comes from the one DONE command, no separate count"
+if ! has_phrase "$O2" "noted count" && ! has_phrase "$O2" "header count" && ! has_phrase "$O2" "log: 8 runs" &&
+  ! has_phrase "$O2" "On a later DONE naming the same log"; then
+  ok "full policy: no header-count bookkeeping left"
 else
-  no "core policy: DONE file count comes from the one DONE command, no separate count"
+  no "full policy: no header-count bookkeeping left"
 fi
+if has_phrase "$O2" "file count is the \`files changed vs <base>\` number in the gate line" &&
+  ! has_phrase "$O2" "Count \`git diff --name-only <base>...<branch> | wc -l\`" &&
+  has_phrase "$O2" "the gate log (the path in the gate line, if the gate ran)"; then
+  ok "full policy: the review check takes the file count from the gate line; the fallback review gets the gate log"
+else
+  no "full policy: the review check takes the file count from the gate line; the fallback review gets the gate log"
+fi
+if has_phrase "$C2" "**DONE**: run the gate (\`bin/crew-gate.sh\`), or say \"gate skipped: <why>\" in its skip cases" &&
+  has_phrase "$C2" "\`GATE: FAIL\` → failed DONE" && has_phrase "$C2" "then report branch, changes, \"gate re-ran <command>: PASS\"" &&
+  has_phrase "$C2" "File count: the gate line's (or header check's) vs the original feature's base" &&
+  has_phrase "$C2" "(verify log: the path in its DONE block; gate log)" &&
+  ! has_phrase "$C2" "one DONE command" && ! has_phrase "$C2" "count \`git diff --name-only"; then
+  ok "core policy: DONE runs the gate, FAIL is a failed DONE, skips named, file count from the gate line"
+else
+  no "core policy: DONE runs the gate, FAIL is a failed DONE, skips named, file count from the gate line"
+fi
+for f in "$PLUGIN"/agents/feature-builder*.md; do
+  if has_phrase "$f" "On DONE the orchestrator re-runs the brief's full verify command at your branch's committed head, so commit everything before your final full run, and never report a run on a dirty tree as the final one."; then
+    ok "$(basename "$f") commits before the final full run the gate re-runs"
+  else
+    no "$(basename "$f") commits before the final full run the gate re-runs"
+  fi
+done
 if case "$DE" in *"say the log is missing or has no run headers"*"Dispatch any feature queued behind it"*"unless the advisor verdict asks for changes"*"ask the user, naming what is queued"*) true ;; *) false ;; esac &&
   case "$DG" in *"its brief gets its own scan round then, reading that branch"*) true ;; *) false ;; esac; then
   ok "full policy: queued features are dispatched only on a clean DONE, with their own scan round"
@@ -2469,6 +2496,13 @@ if [ -z "$bad" ]; then
   ok "gate: usage errors exit 2 with one line"
 else
   no "gate: usage errors exit 2 with one line" "$bad"
+fi
+
+if grep -qF '| `bin/crew-gate.sh` |' "$PLUGIN/README.md" && grep -qF -- '- **0.15.0** — A deterministic DONE gate.' "$PLUGIN/README.md" &&
+  has_phrase "$PLUGIN/README.md" "the main session runs \`bin/crew-gate.sh\` (since 0.15.0)"; then
+  ok "README documents the gate in the components table, the verify-log section and the changelog"
+else
+  no "README documents the gate in the components table, the verify-log section and the changelog"
 fi
 
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"

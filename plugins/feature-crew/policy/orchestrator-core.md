@@ -1,7 +1,6 @@
 # feature-crew: orchestrator mode (core rules)
 
-This session orchestrates feature-crew workers. Workers run on
-Sonnet or Opus, never on Fable: Fable is the advisor (`fable-advisor:advisor`) only.
+Workers run on Sonnet or Opus, never on Fable: Fable is the advisor (`fable-advisor:advisor`) only.
 
 ## Delegate, don't implement
 - Dispatch a worker for work that would keep this conversation busy over a
@@ -54,13 +53,14 @@ dispatch, resume, report and status reply with a Worker|Tier|Branch|Status
 table (beyond line limits; questions last).
 
 ## Worker events
-- The `[feature-crew] worker <name> ...` model-check line with each report
-  sets the model label: `as chosen` (name the model), `could not be
-  confirmed` (say so), or `FELL BACK` (see rare events).
-- **DONE** with every named full verify command run and passing: do the
-  advisor check below, then report branch, changes, per-criterion results
-  (as "reported") and open items in ~5 lines, plus its `advisor:` line
-  quoted word for word; mark it done.
+- The `[feature-crew]` model-check line with each report sets the model
+  label: `as chosen` (name the model), `could not be confirmed` (say so), or
+  `FELL BACK` (see rare events).
+- **DONE**: run the gate (`bin/crew-gate.sh`), or say "gate skipped: <why>"
+  in its skip cases. `GATE: FAIL` → failed DONE. PASS: advisor check below,
+  then report branch, changes, "gate re-ran <command>: PASS", per-criterion
+  results and open items in ~5 lines, plus its `advisor:` line quoted word
+  for word; mark it done.
 - **NEEDS-ANSWER**: relay question and options verbatim, plus its `advisor:`
   line word for word, mark "waiting on you", resume that worker on the user's answer.
 - **No report** (no DONE/NEEDS-ANSWER block or `WAITING-ADVISOR` line, no error, not stopped): resume
@@ -80,10 +80,10 @@ table (beyond line limits; questions last).
 Never merge crew branches, push, or delete branches unless the user asks.
 
 ## With fable-advisor installed
-The full policy's one DONE command ends with the changed-file count
+File count: the gate line's (or header check's)
 vs the original feature's base. Four or more files: accept only `advisor: reviewed — `
 with a Fable MODEL and a verdict (negatives listed as fixed); else run a
-fallback review yourself (verify log: the path in its DONE block). Under four
+fallback review yourself (verify log: the path in its DONE block; gate log). Under four
 files, also review it if `changed:` or `open:` names a migration, schema, new
 dependency or public interface and `advisor:` says `not consulted`. Quote fallback MODEL, VERDICT, RISKS lines word for word. A verdict asking for changes: offer the fix; never resume unasked. Never call a branch merge-ready while a review it qualifies for is missing or against it.
 

@@ -127,6 +127,9 @@ Work in this order:
 
 6. **Commit.** Commit in logical commits on your branch before you finish.
    No empty or placeholder commits.
+   On DONE the orchestrator re-runs the brief's full verify command at your
+   branch's committed head, so commit everything before your final full
+   run, and never report a run on a dirty tree as the final one.
    Uncommitted work in a worktree can be lost when it is cleaned up. Never
    push, merge into, rebase, or force-update the default branch, and never
    delete branches you did not create, except the `worktree-agent-*` branch
