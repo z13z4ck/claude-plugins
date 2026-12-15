@@ -2218,12 +2218,12 @@ done
 DE="${FB#*"**DONE**: label it"}"; DE="${DE%%"**NEEDS-ANSWER**"*}"
 # 0.15.0: every DONE runs bin/crew-gate.sh (the full verify re-run at the
 # branch head); the header grep is only the fallback when the gate is skipped.
-if case "$DE" in *"On every DONE whose brief named a full verify command, with or without the advisor, run the gate"*"Bash timeout at 600000 ms"*"bash \"<feature-crew root>/bin/crew-gate.sh\" --branch <branch> --base <base> --timeout 540 -- '<full verify command>'"*"the command is one quoted argument, several full commands joined with \` && \` inside it"*"Any \`GATE: FAIL\`"*"is a \"Failed or unverified DONE\" below: quote the gate line and \`tail -n 40\` of its log as the evidence"*"A gate timeout is handled like any failed run, in a Code Mode session too"*) true ;; *) false ;; esac; then
+if case "$DE" in *"On every DONE whose brief named a full verify command, with or without the advisor, run the gate"*"Bash timeout at 600000 ms"*"bash \"<feature-crew root>/bin/crew-gate.sh\" --branch <branch> --base <base> --timeout 540 -- '<full verify command>'"*"the command is one quoted argument, several full commands joined with \` && \` inside it"*"Any \`GATE: FAIL\`"*"is a \"Failed or unverified DONE\" below: quote the gate line and \`tail -n 40\` of its log as the evidence"*"A gate timeout (\`timed out after ...\`) gets one resume of the worker, quoting the gate line, then ask the user; never climb for it, in a Code Mode session too"*) true ;; *) false ;; esac; then
   ok "full policy: every DONE with a named full verify command runs the gate; GATE: FAIL goes to the ladder with the gate line and log tail"
 else
   no "full policy: every DONE with a named full verify command runs the gate; GATE: FAIL goes to the ladder with the gate line and log tail"
 fi
-if case "$DE" in *"Skip the gate, saying \"gate skipped: <why>\""*"named no full verify command"*"runs over ~10 minutes or needs a long-running dev server or watcher"*"or it is a browser check"*"grep '^### crew-verify:' <log> | tail -n 40; git diff --name-only <base>...<branch> | wc -l"*"a header shows a run happened, not that it passed"*"post-change"*"Log missing, or no headers in it: not a failure"*"Failed or unverified DONE"*"If none of these sends it to the ladder"*) true ;; *) false ;; esac; then
+if case "$DE" in *"Skip the gate, saying \"gate skipped: <why>\""*"named no full verify command"*"runs over ~8 minutes (it would not finish inside the gate's \`--timeout 540\`) or needs a long-running dev server or watcher"*"or it is a browser check"*"grep '^### crew-verify:' <log> | tail -n 40; git diff --name-only <base>...<branch> | wc -l"*"a header shows a run happened, not that it passed"*"post-change"*"Log missing, or no headers in it: not a failure"*"Failed or unverified DONE"*"If none of these sends it to the ladder"*) true ;; *) false ;; esac; then
   ok "full policy: the gate's skip cases fall back to the ### crew-verify: header grep, a missing log is only reported"
 else
   no "full policy: the gate's skip cases fall back to the ### crew-verify: header grep, a missing log is only reported"
@@ -2590,6 +2590,14 @@ for mode in timeout fallback; do
   fi
 done
 
+if has_phrase "$PLUGIN/README.md" "the full verify runs over ~8 minutes or needs a long-running dev server or watcher" &&
+  has_phrase "$PLUGIN/README.md" "a gate timeout gets one resume, then the user" &&
+  ! grep -F -- '- **0.15.0**' "$PLUGIN/README.md" | grep -qF '~10 minutes' &&
+  grep -F -- '- **0.15.0**' "$PLUGIN/README.md" | grep -qF 'over ~8 minutes'; then
+  ok "README: the gate is skipped over ~8 minutes; a gate timeout gets one resume, no climb"
+else
+  no "README: the gate is skipped over ~8 minutes; a gate timeout gets one resume, no climb"
+fi
 if grep -qF '| `bin/crew-gate.sh` |' "$PLUGIN/README.md" && grep -qF -- '- **0.15.0** — A deterministic DONE gate.' "$PLUGIN/README.md" &&
   has_phrase "$PLUGIN/README.md" "the main session runs \`bin/crew-gate.sh\` (since 0.15.0)"; then
   ok "README documents the gate in the components table, the verify-log section and the changelog"

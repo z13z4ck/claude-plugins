@@ -277,9 +277,10 @@ which takes the feature off Code Mode for good.
   never climb for it. `no such base` or `could not create a fresh
   checkout` is the call's or the gate's own problem: fix the call, or say
   "gate inconclusive: <why>" and use the header check below; no resume, no
-  climb. A gate timeout is
-  handled like any failed run, in a Code Mode session too (the Code Mode
-  verify timeout rule is about the worker's own runs). Pre-existing: if
+  climb. A gate timeout (`timed out after ...`) gets one resume of the
+  worker, quoting the gate line, then ask the user; never climb for it, in
+  a Code Mode session too (the Code Mode verify timeout rule is about the
+  worker's own runs). Pre-existing: if
   the worker's `verified:` line says a failure was already in its baseline
   on the original base, run the gate once more with `--on-base` added (it
   runs the command at the branch's fork point from `<base>`): the same
@@ -292,7 +293,8 @@ which takes the feature off Code Mode for good.
   leaves it a failed DONE.
   Skip the gate, saying "gate skipped: <why>" in the report, when the brief
   named no full verify command, the brief or worker states the full verify
-  runs over ~10 minutes or needs a long-running dev server or watcher, or
+  runs over ~8 minutes (it would not finish inside the gate's `--timeout
+  540`) or needs a long-running dev server or watcher, or
   it is a browser check. Then check the verify log the `verified:` line
   names instead: `grep '^### crew-verify:' <log> | tail -n 40; git diff
   --name-only <base>...<branch> | wc -l` (a header shows a run happened,
