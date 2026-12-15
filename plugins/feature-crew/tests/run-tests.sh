@@ -2257,5 +2257,219 @@ else
   no "roster table: full and core require it on dispatch, resume, reports and status answers"
 fi
 
+echo
+echo "crew-gate"
+# 0.15.0: bin/crew-gate.sh re-runs the brief's full verify command at the
+# branch's committed head and prints exactly one GATE line; the command's own
+# output goes only to the gate log. Logs and fresh checkouts go under $TMP.
+GATE="$PLUGIN/bin/crew-gate.sh"
+GR="$TMP/gate-repo"
+GLOGS="$TMP/gate-logs"
+GTMP="$TMP/gate-tmp"
+mkdir -p "$GR" "$GTMP"
+git_quiet -C "$GR" init
+printf 'ignored.txt\n' >"$GR/.gitignore"
+printf 'a\n' >"$GR/a.txt"
+git_quiet -C "$GR" add -A
+git_quiet -C "$GR" commit -m "init"
+# crew/g-ok: a worker worktree, two files changed vs main, clean.
+git_quiet -C "$GR" worktree add "$TMP/gate-wt-ok" -b crew/g-ok
+printf 'b\n' >"$TMP/gate-wt-ok/b.txt"
+printf 'a2\n' >"$TMP/gate-wt-ok/a.txt"
+git_quiet -C "$TMP/gate-wt-ok" add -A
+git_quiet -C "$TMP/gate-wt-ok" commit -m "ok"
+# crew/g-dirty: a worktree with an uncommitted tracked change.
+git_quiet -C "$GR" worktree add "$TMP/gate-wt-dirty" -b crew/g-dirty
+printf 'changed\n' >"$TMP/gate-wt-dirty/a.txt"
+# crew/g-untracked: a worktree with an untracked (not ignored) file.
+git_quiet -C "$GR" worktree add "$TMP/gate-wt-untracked" -b crew/g-untracked
+printf 'new\n' >"$TMP/gate-wt-untracked/new.txt"
+# crew/g-ignored: a worktree with only an ignored file: clean.
+git_quiet -C "$GR" worktree add "$TMP/gate-wt-ignored" -b crew/g-ignored
+printf 'x\n' >"$TMP/gate-wt-ignored/ignored.txt"
+# crew/g-fresh: a branch with no worktree, three files changed vs main.
+git_quiet -C "$GR" checkout -q -b crew/g-fresh
+printf '1\n' >"$GR/f1.txt"; printf '2\n' >"$GR/f2.txt"; printf '3\n' >"$GR/f3.txt"
+git_quiet -C "$GR" add -A
+git_quiet -C "$GR" commit -m "fresh"
+git_quiet -C "$GR" checkout -q main
+
+# gate <args...>: run the gate from the main checkout. Sets GOUT (stdout and
+# stderr together), GRC, GLINES (line count of that output).
+GOUT=""; GRC=0; GLINES=0
+gate() {
+  GOUT="$(cd "$GR" && CREW_GATE_LOG_ROOT="$GLOGS" TMPDIR="$GTMP" bash "$GATE" "$@" 2>&1)"
+  GRC=$?
+  GLINES="$(printf '%s\n' "$GOUT" | grep -c '')"
+  [ -z "$GOUT" ] && GLINES=0
+  return 0
+}
+gshort() { git -C "$GR" rev-parse --short "$1"; }
+gcount() { git -C "$GR" diff --name-only "main...$1" | wc -l | tr -d ' '; }
+
+if [ -f "$GATE" ]; then
+  ok "crew-gate.sh exists"
+else
+  no "crew-gate.sh exists"
+fi
+
+MARK="gate-output-marker-$$"
+gate --branch crew/g-ok --base main -- "echo $MARK; pwd; echo done"
+h="$(gshort crew/g-ok)"
+want="GATE: PASS crew/g-ok @ $h: exit 0 in "
+case "$GOUT" in
+  "$want"[0-9]*"s; files changed vs main: $(gcount crew/g-ok); log $GLOGS/g-ok/crew-gate.log") gp=1 ;;
+  *) gp=0 ;;
+esac
+if [ "$gp" = 1 ] && [ "$GRC" -eq 0 ] && [ "$GLINES" -eq 1 ] && [ "$(gcount crew/g-ok)" = 2 ]; then
+  ok "gate: PASS in the worker's clean worktree, one line, exit 0, files changed = git diff --name-only count"
+else
+  no "gate: PASS in the worker's clean worktree, one line, exit 0, files changed = git diff --name-only count" "rc=$GRC lines=$GLINES out=$GOUT"
+fi
+GLOG="$GLOGS/g-ok/crew-gate.log"
+if [ -f "$GLOG" ] && grep -qF "$MARK" "$GLOG" && ! case "$GOUT" in *"$MARK"*) true ;; *) false ;; esac &&
+  grep -qxF "### crew-gate: @ $h :: echo $MARK; pwd; echo done" "$GLOG" &&
+  grep -q 'gate-wt-ok$' "$GLOG"; then
+  ok "gate: command output goes to the gate log under a ### crew-gate: header, never to stdout; it ran in the worker's worktree"
+else
+  no "gate: command output goes to the gate log under a ### crew-gate: header, never to stdout; it ran in the worker's worktree" "$(cat "$GLOG" 2>/dev/null | head -5)"
+fi
+
+gate --branch crew/g-ok --base main -- "seq 1 5000; echo 'some Error: boom happened here'; echo trailing; exit 3"
+case "$GOUT" in
+  "GATE: FAIL crew/g-ok @ $h: exit 3 in "[0-9]*"s; files changed vs main: 2; log $GLOGS/g-ok/crew-gate.log; last failure line: some Error: boom happened here") gp=1 ;;
+  *) gp=0 ;;
+esac
+if [ "$gp" = 1 ] && [ "$GRC" -eq 1 ] && [ "$GLINES" -eq 1 ] && [ "$(grep -c '^### crew-gate:' "$GLOG")" -eq 2 ]; then
+  ok "gate: FAIL names the exit code and the last failure line, one line over 5,000 output lines, exit 1, log appended"
+else
+  no "gate: FAIL names the exit code and the last failure line, one line over 5,000 output lines, exit 1, log appended" "rc=$GRC lines=$GLINES out=$GOUT"
+fi
+long="$(printf 'x%.0s' $(seq 1 300))"
+gate --branch crew/g-ok --base main -- "printf '\\033[31mFAIL\\033[0m $long\\n'; exit 1"
+lf="${GOUT#*last failure line: }"
+if [ "$GRC" -eq 1 ] && [ "${#lf}" -eq 200 ] && case "$lf" in "FAIL xxx"*) true ;; *) false ;; esac; then
+  ok "gate: last failure line is stripped of colour codes and trimmed to 200 characters"
+else
+  no "gate: last failure line is stripped of colour codes and trimmed to 200 characters" "len ${#lf}: $lf"
+fi
+
+for mode in timeout fallback; do
+  t0=$SECONDS
+  if [ "$mode" = fallback ]; then
+    GOUT="$(cd "$GR" && CREW_GATE_NO_TIMEOUT_CMD=1 CREW_GATE_LOG_ROOT="$GLOGS" TMPDIR="$GTMP" bash "$GATE" --branch crew/g-ok --base main --timeout 2 -- "echo started; sleep 30; echo $MARK-late" 2>&1)"
+    GRC=$?
+  else
+    gate --branch crew/g-ok --base main --timeout 2 -- "echo started; sleep 30; echo $MARK-late"
+  fi
+  dt=$((SECONDS - t0))
+  case "$GOUT" in
+    "GATE: FAIL crew/g-ok @ $h: timed out after 2s; files changed vs main: 2; log $GLOGS/g-ok/crew-gate.log"*) gp=1 ;;
+    *) gp=0 ;;
+  esac
+  if [ "$gp" = 1 ] && [ "$GRC" -eq 1 ] && [ "$dt" -lt 15 ] && [ "$(printf '%s\n' "$GOUT" | grep -c '')" -eq 1 ]; then
+    ok "gate: a command over --timeout is killed and reported as timed out, exit 1 ($mode, ${dt}s)"
+  else
+    no "gate: a command over --timeout is killed and reported as timed out, exit 1 ($mode, ${dt}s)" "rc=$GRC out=$GOUT"
+  fi
+done
+
+for b in g-dirty g-untracked; do
+  rm -f "$TMP/gate-ran-$b"
+  gate --branch "crew/$b" --base main -- "touch '$TMP/gate-ran-$b'"
+  case "$GOUT" in
+    "GATE: FAIL crew/$b @ $(gshort "crew/$b"): uncommitted changes; files changed vs main: 0; log $GLOGS/$b/crew-gate.log") gp=1 ;;
+    *) gp=0 ;;
+  esac
+  if [ "$gp" = 1 ] && [ "$GRC" -eq 1 ] && [ ! -e "$TMP/gate-ran-$b" ]; then
+    ok "gate: $b worktree fails with uncommitted changes and does not run the command"
+  else
+    no "gate: $b worktree fails with uncommitted changes and does not run the command" "rc=$GRC out=$GOUT"
+  fi
+done
+gate --branch crew/g-ignored --base main -- "true"
+if [ "$GRC" -eq 0 ] && case "$GOUT" in "GATE: PASS crew/g-ignored @ "*) true ;; *) false ;; esac; then
+  ok "gate: an ignored file does not count as uncommitted"
+else
+  no "gate: an ignored file does not count as uncommitted" "rc=$GRC out=$GOUT"
+fi
+
+# A worktree whose HEAD is not the branch head: git keeps the two in step, so
+# a git shim stands in for a commit landing between the two reads.
+SHIM="$TMP/gate-shim"
+mkdir -p "$SHIM"
+REALGIT="$(command -v git)"
+cat >"$SHIM/git" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = -C ] && case "\$2" in */gate-wt-ok) true ;; *) false ;; esac && [ "\$3" = rev-parse ] && [ "\${@: -1}" = HEAD ]; then
+  echo 0123456789012345678901234567890123456789; exit 0
+fi
+exec "$REALGIT" "\$@"
+EOF
+chmod +x "$SHIM/git"
+GOUT="$(cd "$GR" && PATH="$SHIM:$PATH" CREW_GATE_LOG_ROOT="$GLOGS" TMPDIR="$GTMP" bash "$GATE" --branch crew/g-ok --base main -- "touch '$TMP/gate-ran-head'" 2>&1)"
+GRC=$?
+if [ "$GRC" -eq 1 ] && [ ! -e "$TMP/gate-ran-head" ] &&
+  case "$GOUT" in "GATE: FAIL crew/g-ok @ $h: worktree not at branch head; files changed vs main: 2; log $GLOGS/g-ok/crew-gate.log") true ;; *) false ;; esac; then
+  ok "gate: a worktree not at the branch head fails without running the command"
+else
+  no "gate: a worktree not at the branch head fails without running the command" "rc=$GRC out=$GOUT"
+fi
+
+gate --branch crew/nope --base main -- "true"
+if [ "$GRC" -eq 1 ] && [ "$GLINES" -eq 1 ] && case "$GOUT" in "GATE: FAIL crew/nope: no such branch"*) true ;; *) false ;; esac; then
+  ok "gate: an unknown branch fails with no such branch, exit 1"
+else
+  no "gate: an unknown branch fails with no such branch, exit 1" "rc=$GRC out=$GOUT"
+fi
+gate --branch crew/g-ok --base nope-base -- "true"
+if [ "$GRC" -eq 1 ] && [ "$GLINES" -eq 1 ] && case "$GOUT" in "GATE: FAIL crew/g-ok @ $h: no such base nope-base"*) true ;; *) false ;; esac; then
+  ok "gate: an unknown base fails with no such base, exit 1"
+else
+  no "gate: an unknown base fails with no such base, exit 1" "rc=$GRC out=$GOUT"
+fi
+
+hf="$(gshort crew/g-fresh)"
+gate --branch crew/g-fresh --base main -- "pwd; ls f1.txt f2.txt f3.txt"
+FLOG="$GLOGS/g-fresh/crew-gate.log"
+fdir="$(grep "/crew-gate/g-fresh-$hf" "$FLOG" 2>/dev/null | grep -v '^### ' | head -1)"
+case "$GOUT" in
+  "GATE: PASS crew/g-fresh @ $hf (fresh checkout): exit 0 in "[0-9]*"s; files changed vs main: $(gcount crew/g-fresh); log $FLOG") gp=1 ;;
+  *) gp=0 ;;
+esac
+if [ "$gp" = 1 ] && [ "$GRC" -eq 0 ] && [ "$(gcount crew/g-fresh)" = 3 ] &&
+  case "$fdir" in *"/crew-gate/g-fresh-$hf"*) true ;; *) false ;; esac && [ ! -e "$fdir" ] &&
+  ! git -C "$GR" worktree list --porcelain | grep -q 'crew-gate/'; then
+  ok "gate: a branch with no worktree runs in a temporary detached checkout, says fresh checkout, removes it after"
+else
+  no "gate: a branch with no worktree runs in a temporary detached checkout, says fresh checkout, removes it after" "rc=$GRC dir=$fdir out=$GOUT"
+fi
+
+# --on-base: the same command at the base's head, in a fresh checkout, to
+# confirm a failure was already there.
+gate --branch crew/g-ok --base main --on-base -- "test -f b.txt || { echo 'b.txt failed to exist'; exit 4; }"
+case "$GOUT" in
+  "GATE: FAIL main (base of crew/g-ok) @ $(gshort main) (fresh checkout): exit 4 in "[0-9]*"s; log $GLOGS/g-ok/crew-gate.log; last failure line: b.txt failed to exist") gp=1 ;;
+  *) gp=0 ;;
+esac
+if [ "$gp" = 1 ] && [ "$GRC" -eq 1 ] && ! git -C "$GR" worktree list --porcelain | grep -q 'crew-gate/'; then
+  ok "gate: --on-base re-runs the command at the base head in a fresh checkout"
+else
+  no "gate: --on-base re-runs the command at the base head in a fresh checkout" "rc=$GRC out=$GOUT"
+fi
+
+bad=""
+gate --branch crew/g-ok --base main; [ "$GRC" -eq 2 ] && [ "$GLINES" -eq 1 ] || bad="$bad no-command"
+gate --base main -- true; [ "$GRC" -eq 2 ] && [ "$GLINES" -eq 1 ] || bad="$bad no-branch"
+gate --branch crew/g-ok -- true; [ "$GRC" -eq 2 ] && [ "$GLINES" -eq 1 ] || bad="$bad no-base"
+gate --branch crew/g-ok --base main --timeout 0 -- true; [ "$GRC" -eq 2 ] || bad="$bad timeout0"
+gate --branch crew/g-ok --base main --timeout abc -- true; [ "$GRC" -eq 2 ] || bad="$bad timeout-abc"
+gate --branch crew/g-ok --base main --bogus -- true; [ "$GRC" -eq 2 ] || bad="$bad unknown-flag"
+if [ -z "$bad" ]; then
+  ok "gate: usage errors exit 2 with one line"
+else
+  no "gate: usage errors exit 2 with one line" "$bad"
+fi
+
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
