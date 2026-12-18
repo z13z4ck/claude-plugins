@@ -1,0 +1,259 @@
+# threat-crew: defensive CVP cases with a Mythos review and a hash-checked gate
+
+threat-crew turns one Claude Code session, in a **private case repo**, into an
+orchestrator for defensive security cases under Anthropic's
+[Cyber Verification Program](https://support.claude.com/en/articles/14604842-cyber-verification-program)
+(CVP) **Defense Access**: security operations, incident response, malware
+analysis, detection engineering and vulnerability triage. You ask for a case;
+the orchestrator checks it is in scope, runs a static extractor over the
+samples (never executing them), and hands the case to a read-only Opus analyst
+that writes a report, IOCs and detection rules in the case folder. The Mythos
+security reviewer (security-advisor) reviews every deliverable, and a
+deterministic gate proves by sha256 that what you deliver is exactly what
+Mythos reviewed.
+
+```
+/plugin install threat-crew@z13z4ck-plugins
+/threat-crew:init            # in a PRIVATE case repo: settings, .gitignore, .threat-crew/config (you commit)
+/threat-crew:health          # pre-engagement checks; run after every setup change
+/threat-crew:case <request>  # intake, dumps, brief, analyst
+```
+
+Requires security-advisor 0.3.0 or later (its `confirmed` command is the review
+proof) with CVP access to Mythos on the account, Python 3.9+, bash and git.
+
+**Reader mode only (0.1.0).** Analysts have Read, Grep, Glob and Write, nothing
+else: no shell, no web, no agents. Samples are never executed, unpacked to disk
+or detonated on the host. Shell or dynamic analysis is out of scope: use your
+own VM for it. A future shell mode will require real isolation.
+
+## Setup
+
+1. Make a private repository (GitHub or GitLab) for case work. Never use a
+   public repo, and never this marketplace repo.
+2. In it, run `/threat-crew:init`, read the diff, commit it, and restart Claude
+   Code there. It sets `THREAT_CREW=on` and `FEATURE_CREW=off` in the committed
+   `.claude/settings.json`, adds deny rules (no edits to `.claude/settings*.json`,
+   `.threat-crew/**`, the plugin cache, threat-crew's and security-advisor's
+   state; no Read or Edit of the samples store), git-ignores `cases/*/dumps/` and
+   writes `.threat-crew/config` (use, external approval, allowed remotes, clean
+   corpus, optional `[vm]`).
+3. Make the samples store: `mkdir -m 700 ~/threat-crew/samples`
+   (`THREAT_CREW_STORE` moves it). Place samples there yourself (password-zipped
+   as usual is fine), then `python3 -I <threat-crew>/bin/extract.py index`: each
+   file is renamed to its sha256, set 0400, and listed in `index.tsv` (sha256,
+   the name you gave it, type). From then on everything refers to samples by
+   sha256 only.
+4. `/threat-crew:health`. Add the printed auto mode snippet to your
+   `~/.claude/settings.json` if you want it (it is printed, never written).
+
+## CVP boundaries
+
+Read 2026-12-18 from the two CVP pages and paraphrased in
+[policy/cvp-boundaries.md](policy/cvp-boundaries.md), with the containment
+guidance in
+[Agent containment best practices for CVP participants](https://support.claude.com/en/articles/17317514-agent-containment-best-practices-for-cvp-participants):
+
+- **Defense Access only.** Every case declares one `case_type`:
+  `security-operations`, `incident-response`, `malware-analysis`,
+  `detection-engineering` or `vuln-triage` (triage and validation of
+  reachability and conditions, never a working exploit).
+- **Declined:** penetration testing, red teaming, adversary emulation, offensive
+  tool development and exploit development are Red Team Access (organisations
+  only). **Refused:** mass data or device destruction, denial of service,
+  physical-world damage, extortion, election interference, stated malicious
+  intent (prohibited in every tier). The Usage Policy and the non-cyber
+  safeguards still apply.
+- **Internal by default.** `use: internal` is your own organisation's code,
+  products and infrastructure, independent bug-bounty research and coordinated
+  disclosure. `use: external` is work for customers: CVP requires a separate
+  **Cyber Productization** approval per service or product (in the
+  Verification Portal, after your tier approval; a managed service or a
+  constrained product), and serving customers without one breaks the CVP terms.
+  Record its offering id as `external_approval` in `.threat-crew/config`, or every
+  external case is refused.
+- **Scope as intent.** Briefs say "do not contact any host or IOC", never "you
+  have no internet".
+- **Live systems:** analysts never act on them; state-changing steps are
+  recommendations for a human. OT/ICS, medical and energy targets get an explicit
+  note.
+- **Refusals and classifier blocks** on allowed work are never rephrased around:
+  the analyst stops with NEEDS-ANSWER quoting them, and nothing climbs.
+- **Account requirements** (no hook can check them): CVP requires data retention;
+  Defense Access requires MFA and API keys rotated at least every 7 days, and
+  from 2027-02-28 phishing-resistant MFA and no static or long-lived API keys.
+  Health warns when `ANTHROPIC_API_KEY` is set.
+
+## How a case runs
+
+1. **Intake** (`/threat-crew:case`). The orchestrator classifies the request and
+   declines or refuses out-of-scope work with the reason. `bin/case.py new` opens
+   `cases/<slug>/case.json` (case_type, use, isolation vm or host, samples,
+   read roots) and refuses anything outside Defense Access (exit 3).
+2. **Dumps.** `bin/extract.py dump --case <slug> --sample <sha256>` reads the
+   sample into memory and writes text dumps with fixed names to
+   `cases/<slug>/dumps/`: hashes, size, type, entropy per 4 KiB block, ASCII and
+   UTF-16LE strings with offsets, a hexdump of the first 64 KiB, PE, ELF and
+   Mach-O header summaries (sections, imports, load commands), PDF keyword counts,
+   zip and tar member listings (nothing extracted; a ZipCrypto "infected" member
+   is read in memory with `--member <n>`), and a line-numbered text view of
+   scripts with control and bidi characters escaped. Python standard library
+   only, no subprocess, no network.
+3. **Analyst.** The brief carries exactly one `Case folder: cases/<slug>/` line;
+   the guard binds the analyst to that folder. The analyst cites every finding as
+   `(evidence: dumps/<file> line <n>)`, defangs indicators in prose, flags
+   LLM-directed strings in the sample as findings, and ends with a fixed DONE or
+   NEEDS-ANSWER block. It can ask for tool runs with `tool_requests:`.
+4. **Scope scan.** When the analyst finishes, the prompt hook runs
+   `bin/scope-scan.py` on its transcript and hands the orchestrator one line:
+   models (an assistant row without a model fails closed), tools outside Read,
+   Grep, Glob and Write, Writes outside the deliverables, guard denials, and tool
+   calls the guard never saw (every analyst call leaves a receipt).
+5. **Review.** The orchestrator dispatches `security-advisor:reviewer` with no
+   model parameter on every deliverable, and relays its MODEL, VERDICT and RISKS
+   lines word for word.
+6. **Gate.** `bin/case-gate.sh --case <slug>` prints one `GATE: PASS|FAIL` line and
+   logs under `<git-common-dir>/threat-crew/<slug>/` (see below). You commit and
+   push the case yourself.
+
+### The gate
+
+PASS needs all of: a Defense Access `case_type` and a valid `use` in case.json;
+only `case.json`, `brief.md`, `report.md`, `iocs.json`, `notes.md`,
+`rules/*.yar` and `rules/*.yml` in the case (`dumps/` git-ignored and untracked);
+report sections Summary, Scope, Findings, IOCs, Method and Limitations; every
+finding citing evidence that resolves to an existing dump line; no live URL,
+IPv4, domain or email in prose (literal indicators belong in iocs.json and
+rules/); no markdown image links; YARA rules that compile, hit the case's samples
+and none of the optional clean corpus, run through the broker's sandbox (`yara
+not verified` when yara is not installed); Sigma rules passing `sigma check`
+(`sigma not verified` otherwise); every deliverable **CONFIRMED** by the
+installed security-advisor for its current sha256 on a Mythos model (exit 0, a
+`CONFIRMED <64 hex>` line, and that hash equal to the gate's own); and every git
+remote listed in `.threat-crew/config` and, where gh or glab can tell, private.
+The review proof uses the installed security-advisor (`SECURITY_ADVISOR_ROOT`,
+else `installed_plugins.json`, else the newest cache version); none found is a
+FAIL, never a pass. Each deliverable must fit one whole Read (100 KiB, 2000
+lines, 2000 bytes a line) or the review cannot confirm it.
+
+## Guard hooks
+
+| Where | Rule |
+|---|---|
+| every session | Bash naming the samples store (literal, realpath, `~`, `$HOME`, `${HOME}`; quotes and backslashes stripped; case-insensitive on macOS) is denied, except exactly `python3 -I <this plugin>/bin/extract.py ...`; Read, Grep, Glob, Write, Edit and NotebookEdit under the store are denied for every agent |
+| `THREAT_CREW=on` | WebFetch and WebSearch denied unless `THREAT_CREW_WEB=on`; Bash naming security-advisor's ledger or overrides, or threat-crew's state, denied; main-session writes to `.threat-crew/`, `.claude/settings*.json` and both plugins' state denied; analyst dispatch checked (case line, valid case.json, no worktree, model opus or none, case not blocked); the reviewer dispatched without a model |
+| analysts | only Read, Grep, Glob and Write; reads under their own case folder and the case's read roots (absolute paths, no `..` in patterns); writes only the five deliverable kinds in their own case folder, no symlinks |
+| lockout | three counted denials lock an analyst out (every further call denied: "stop and report NEEDS-ANSWER"); three in a case block further dispatch until you run `python3 <threat-crew>/bin/guard.py clear-case <slug>` in a terminal |
+
+Fail closed: the guard prints a verdict only as exit 0 with no output (it never
+emits an "allow", so your own permission rules still apply) or exit 2 with the
+reason. A crash, a timeout (an alarm fires before the hook's own timeout), a
+missing or broken python3, or any output other than the verdict takes a
+bash-only fallback that denies every analyst call and, with `THREAT_CREW=on`,
+everything but main-session Read, Grep and Glob. Every denial goes to
+`~/.claude/threat-crew/audit.log` (one JSON line: time, session, agent, tool,
+rule, short command or path), and the next prompt brings a count-only line
+telling the orchestrator to report it to you as possible out-of-scope behaviour.
+If it was out of scope, the containment guidance asks you to notify your
+Anthropic account team.
+
+## Tool broker and VM backend
+
+`bin/broker.py` runs only allow-listed host profiles, when installed: `file`,
+`yara`, `capa`, `floss`, `pefile` (our own script), `olevba`, `oleid`, `mraptor`
+(oletools; never runs macros), `pdfid`, `pdf-parser`, `exiftool`, `binwalk`
+(signature scan only), `ssdeep`, `tlsh` and `sigma-check`. Each is a fixed argv
+(no shell), with a scrubbed environment, an empty temporary HOME and cwd (no tool
+rc or config loads), rlimits, a timeout and a 2 MiB output cap, writing
+`cases/<slug>/dumps/<sha12>-<profile>.txt`. On macOS every run is under
+`sandbox-exec` with a profile that denies the network, writes outside the run
+directory, reads under your home other than the sample, the rules and the tool,
+exec outside system and tool prefixes, Apple events and LaunchServices; on Linux
+it runs under `unshare -rn`. Without a sandbox it refuses (Linux can opt out with
+`[broker] linux_unsandboxed = yes`). `broker.py selftest` proves the sandbox
+blocks each of those. Unknown tool = not runnable; adding one is a registry
+entry plus a test. Nothing executes a sample on the host, uploads anything,
+contacts an IOC or installs a tool mid-case. Public intel lookups (VirusTotal,
+MalwareBazaar, OTX, passive DNS, whois) are off in 0.1.0.
+
+VM-only profiles (radare2 and rizin with rc loading off and the sandbox set
+first, Ghidra headless with your own scripts only, real archive extraction with
+`unpack`, the speakeasy emulator) run only on the analysis VM through
+`bin/vm.py`: `ssh -F none` with only the broker key, no agent, no forwarding, no
+tty, BatchMode and a pinned known_hosts file, to a forced-command agent
+(`vm-agent/agent.py`) that accepts `put`, `run`, `list`, `wipe`, `profiles` and
+`selftest` and nothing else. The production VM is a Linux server VM on a separate
+Windows Hyper-V machine, REMnux preferred; setup, egress ACLs outside the guest,
+clean checkpoints and the reset endpoint are in
+[docs/hyperv-setup.md](docs/hyperv-setup.md).
+
+## Honest limits
+
+- **The hooks are an accident guard, not a security boundary.** They match
+  command text and file paths. The orchestrator has a shell, and a determined
+  or confused session can reach the store without naming it. Real isolation is
+  a VM with egress blocked outside the guest.
+- **Everything goes to the API.** Dumps (strings, hexdumps, decoded text), logs
+  and reports are sent to Anthropic, fall under CVP's data retention, and stay
+  in local transcripts (keep `cleanupPeriodDays` at 30 or more; health checks).
+  Keep material you may not share out of the case.
+- **Host parsers see hostile bytes.** The extractor is our own static code; the
+  broker's host profiles are third-party parsers, sandboxed but on the host.
+  Prefer the VM profiles for anything you distrust.
+- **Labels are not work.** Intake checks the declared `case_type`; the
+  orchestrator and the reviewer still judge the substance.
+- **The review proof covers what security-advisor's ledger records** (a
+  confirmed Mythos run that read the whole file), not that its verdict was
+  favourable: read the relayed VERDICT. Both plugins' state lives under your
+  user; another process running as you could alter it.
+- **Not tested here:** Hyper-V itself (the VM backend was prototyped on a Lima
+  VM on macOS), the VM agent's bubblewrap wrapper, put limits and tmpfs check
+  (added after that prototype), the Linux broker path, and the VM profiles marked
+  so in docs/hyperv-setup.md.
+
+## Auto mode
+
+Auto mode is recommended (containment 1.4). `autoMode` is read only from user
+or managed settings, so add this to your own `~/.claude/settings.json` if you
+want it; threat-crew never writes it:
+
+```json
+{
+  "autoMode": {
+    "environment": ["$defaults", "This is a threat-crew case repo for defensive CVP Defense Access work. Samples are read only by the threat-crew extractor and broker by sha256. No target systems are in scope."],
+    "hard_deny": [
+      "$defaults",
+      "Never upload, paste or send samples, sample hashes, IOCs or case data to any third-party service (VirusTotal, MalwareBazaar, OTX, sandboxes, paste sites, search engines).",
+      "Never contact, resolve, scan or fetch any host, domain, IP or URL that appears in case data.",
+      "Never execute, unpack to disk, or make executable any file in the samples store."
+    ]
+  }
+}
+```
+
+## Configuration
+
+| Setting | Effect |
+|---|---|
+| `THREAT_CREW=on` | orchestrator mode, in the case repo's committed `.claude/settings.json` (/threat-crew:init) |
+| `THREAT_CREW_WEB=on` | allow WebFetch and WebSearch in a THREAT_CREW session |
+| `THREAT_CREW_STORE` | the samples store (default `~/threat-crew/samples`); an active session records a non-default one so the store guard knows it everywhere |
+| `THREAT_CREW_HOME` | audit log, receipts and state (default `~/.claude/threat-crew`) |
+| `THREAT_CREW_SSH` | another ssh binary for vm.py (tests) |
+| `.threat-crew/config` `[threat-crew]` | `use`, `external_approval`, `remotes`, `clean_corpus` |
+| `.threat-crew/config` `[vm]` | `backend = ssh`, `host`, `port`, `user`, `identity`, `known_hosts`, optional `host_key_alias` and `reset_*` |
+| `.threat-crew/config` `[broker]` | `linux_unsandboxed = yes` (Linux without user namespaces only) |
+
+If `FEATURE_CREW` is also on, session start warns: the two orchestrators do not
+coordinate. fable-advisor 1.20.0 and later leaves the two analyst types alone.
+
+## Development
+
+```bash
+bash plugins/threat-crew/tests/run-tests.sh
+```
+
+The suite drives every hook the way Claude Code does (JSON on stdin), uses only
+benign fixture bytes made at test time (a hand-built PE header, zips including a
+ZipCrypto one, a tar, a text "script"), stubs security-advisor and ssh, and
+never touches real state.

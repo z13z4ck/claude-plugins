@@ -24,6 +24,7 @@ workspaces that any agent can walk.
 | [pause-resume](plugins/pause-resume/README.md) | Freeze a running agent between tool calls and thaw it later with context intact — for moving locations, losing connectivity, or sleeping the laptop mid-task |
 | [security-advisor](plugins/security-advisor/README.md) | Routes security code review and vulnerability analysis to a read-only reviewer pinned to Mythos (needs CVP access), while normal development keeps its usual advisor; a hook labels any review not provably run on Mythos NOT CROSS-CHECKED, and without access the plugin stands down |
 | [icm-architect](plugins/icm-architect/README.md) | The [icm-architect](https://github.com/RinDig/icm-architect) skill (MIT), vendored: designs a process or body of knowledge into an ICM workspace (folder structure as agent architecture) or restructures a folder, repo or vault into one; no hooks, loaded when a request matches it |
+| [threat-crew](plugins/threat-crew/README.md) | Defensive security cases under CVP Defense Access in a private case repo: intake refuses out-of-scope work, a static extractor dumps samples it never runs, read-only Opus analysts write the report and rules, the Mythos reviewer reviews every deliverable, and a gate proves by sha256 that what you deliver is what Mythos reviewed; hooks guard samples, writes and web access (an accident guard, not containment) |
 
 **How they fit together.** fable-advisor and feature-crew are built to run
 side by side: the orchestrator hands features to workers, each worker
