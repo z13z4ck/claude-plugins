@@ -125,12 +125,14 @@ only `case.json`, `brief.md`, `report.md`, `iocs.json`, `notes.md`,
 `rules/*.yar` and `rules/*.yml` in the case (`dumps/` git-ignored and untracked);
 report sections Summary, Scope, Findings, IOCs, Method and Limitations; every
 finding citing evidence that resolves to an existing dump line; no live URL,
-IPv6, IPv4, domain or email in prose, `//host` included (literal indicators
+IPv6, IPv4, domain or email in prose (checked after decoding HTML entities and
+markdown escapes; any `scheme:/` other than a defanged `hxxp`, `//host` with any
+number of slashes, and `www.` hosts count as URLs) (literal indicators
 belong in iocs.json and rules/; a pattern heuristic, not a parser: IPv6
 candidates are validated, domains need a TLD from a fixed list that leaves out
 file-extension clashes such as `.zip` and `.sh`); no markdown
-or HTML images, no HTML tag with a fetching attribute (`src`, `poster`, `href`, ...)
-and no link reference definitions; YARA rules that compile, hit the case's samples
+or HTML images, no raw HTML tag carrying an attribute, no `<style>`, `<script>`,
+`<meta>`, `<link>`, `<iframe>` and similar, and no link reference definitions; YARA rules that compile, hit the case's samples
 and none of the optional clean corpus, run through the broker's sandbox (`yara
 not verified` when yara is not installed); Sigma rules passing `sigma check`
 (`sigma not verified` otherwise); every deliverable **CONFIRMED** by the
@@ -178,14 +180,16 @@ exec outside system and tool prefixes, Apple events and LaunchServices; on Linux
 it runs under `unshare -rn`, which isolates the network only. Without a sandbox it
 refuses (Linux can opt out with `[broker] linux_unsandboxed = yes`), and it
 refuses a tool whose install root is `/`, contains your home directory or is a
-folder directly in it (`~/.local`, `~/.cargo`). The profile also denies
-name-resolution, pasteboard, keychain and URL-session services, preferences,
-IOKit, and signals to or inspection of other processes; it is still allow-by-
-default, not a full allow-list.
+folder directly in it (`~/.local`, `~/.cargo`). The profile also denies, by
+service name, the name-resolution, pasteboard, keychain and URL-session mach
+services, preferences, IOKit, and signals to or inspection of other processes;
+only name resolution and signals are probed. It is still allow-by-default with
+denials, not a full allow-list.
 `broker.py selftest` probes from inside the sandbox: on macOS the network, a
 write outside the run directory, reads under your home, of the store and of
-`/private/tmp`, name resolution, and exec of `open` and `launchctl` must all be
-blocked; on Linux
+`/private/tmp`, name resolution, a signal to its parent, and exec of `open` and
+`launchctl` must all be blocked (a control run outside the sandbox flags an
+offline host, where "network blocked" proves nothing); on Linux
 the network. It does not prove that every other escape route is closed. Unknown tool = not runnable; adding one is a registry
 entry plus a test. Nothing executes a sample on the host, uploads anything,
 contacts an IOC or installs a tool mid-case. Public intel lookups (VirusTotal,

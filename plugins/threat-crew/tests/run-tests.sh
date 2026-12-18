@@ -915,5 +915,44 @@ OUT="$(cd "$REPO" && THREAT_CREW_SSH="$WORK/ssh-stub2" "$PY" -I "$BIN/vm.py" sel
 ! contains "$OUT" "IGNORE" && contains "$OUT" "tool r2-info: installed" && contains "$OUT" "selftest: PASS" && ! contains "$OUT" "dropped" &&
   ok "vm.py reduces the VM's selftest to fixed words" || no "vm selftest text" "$OUT"
 
+# =============================================================================
+section "second re-review fixes"
+gate_fail_text() { # gate_fail_text <name> <line appended to the report>
+  write_report
+  printf '%s\n' "$2" >>"$CASE/report.md"
+  OUT="$(G)"
+  if contains "$OUT" "GATE: FAIL demo"; then ok "$1"; else no "$1" "$OUT"; fi
+}
+gate_pass_text() {
+  write_report
+  printf '%s\n' "$2" >>"$CASE/report.md"
+  OUT="$(G)"
+  if contains "$OUT" "GATE: PASS demo"; then ok "$1"; else no "$1" "$OUT"; fi
+}
+gate_fail_text "a compressed IPv6 address ending a sentence fails" "It talks to fe80::1."
+gate_fail_text "...followed by a colon fails" "It talks to 2001:db8::1: then stops."
+gate_fail_text "...glued to a word: prefix fails" "Seen as dst:2001:db8::1 in the log."
+gate_fail_text "an underscore-wrapped URL fails" "See _https://evil.example.com/_ now."
+gate_fail_text "a link with a scheme outside the old list fails" "Query <ldap://evil.example.com/x> then."
+gate_fail_text "an entity-encoded link destination fails" "[x](https&#58;&#47;&#47;evil.example.com/a)"
+gate_fail_text "a www. host with a mixed-case TLD fails" "Visit www.Evil.Com now."
+gate_fail_text "three leading slashes fail" "Fetches ///evil.example.com/x daily."
+gate_fail_text "an HTML style attribute fails" '<p style="background:url(x)">x</p>'
+gate_fail_text "a meta refresh tag fails" '<meta http-equiv="refresh" content="0">'
+gate_pass_text "std::vector, //comment and plain prose still pass" "It uses std::vector and a //comment marker; a <b> tag."
+export THREAT_CREW=on
+gp core Bash "{\"command\":\"python3 $BIN/guard.py clea\\\"\\\"r-case lock\"}"
+check "a clear-case command with quotes spliced in is denied" denied
+unset THREAT_CREW
+if [ "$(uname -s)" = Darwin ]; then
+  B selftest >"$WORK/b.out" 2>&1
+  grep -q 'signal-parent blocked' "$WORK/b.out" && grep -q 'PASS' "$WORK/b.out" &&
+    ok "the broker selftest proves signals to other processes are blocked" || no "signal probe" "$(cat "$WORK/b.out")"
+fi
+mkdir -p "$WORK/repolike/.git"
+: >"$WORK/repolike/.threat-crew-store"
+THREAT_CREW_STORE="$WORK/repolike" "$PY" -I "$BIN/extract.py" index >/dev/null 2>&1
+[ $? = 2 ] && ok "index still refuses a git work tree even when it carries the marker" || no "index ran in a marked git tree"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

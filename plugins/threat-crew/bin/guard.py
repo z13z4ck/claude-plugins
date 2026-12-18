@@ -231,8 +231,14 @@ def store_forms():
     return sorted({norm(f.rstrip("/")) for f in forms if f})
 
 
+def flat(cmd):
+    """Command text with quotes and backslashes removed and slashes collapsed,
+    lower-cased on macOS: what the text rules compare against."""
+    return norm(re.sub(r"/{2,}", "/", cmd.replace("'", "").replace('"', "").replace("\\", "")))
+
+
 def text_names_store(cmd):
-    t = norm(re.sub(r"/{2,}", "/", cmd.replace("'", "").replace('"', "").replace("\\", "")))
+    t = flat(cmd)
     return any(f in t for f in store_forms())
 
 
@@ -474,12 +480,12 @@ def main_session(inp, tool, ti):
             raise Deny("store", "this command names the samples store: samples are read only by "
                                 "python3 -I <threat-crew>/bin/extract.py and broker.py, by sha256", cmd)
         if act:
-            low = cmd.lower()
+            t = flat(cmd)
+            low = t.lower()
             if any(k in low for k in ("security_advisor_root=", "security_advisor_home=", "confirmations.jsonl",
                                       "security_advisor_model=")):
                 raise Deny("tamper", "this command touches security-advisor's review ledger or overrides", cmd)
             th = norm(os.path.realpath(tc.home()))
-            t = norm(cmd)
             if th in t or "/.claude/threat-crew" in t or "clear-case" in t:
                 raise Deny("tamper", "this command touches threat-crew's audit log, state or case blocks (only the "
                                      "user clears a block, in their own terminal)", cmd)

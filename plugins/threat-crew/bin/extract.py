@@ -639,6 +639,9 @@ def cmd_index():
     if not os.path.isdir(sd):
         raise Bad("no samples store at %s (create it and place samples there; THREAT_CREW_STORE overrides)" % sd)
     real = os.path.realpath(sd)
+    if real in ("/", os.path.realpath(os.path.expanduser("~"))) or os.path.exists(os.path.join(real, ".git")):
+        raise Bad("THREAT_CREW_STORE points at %s, which is not a samples store: index renames every file in it"
+                  % real)
     if not os.path.isfile(os.path.join(real, MARKER)):
         raise Bad("%s has no %s marker. index renames every file in the store, so it runs only in a directory "
                   "you marked as one: touch %s" % (real, MARKER, os.path.join(real, MARKER)))

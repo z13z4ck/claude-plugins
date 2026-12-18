@@ -8,10 +8,11 @@ each as a fixed profile, on a sample from the store. Python 3.9+ stdlib only.
   broker.py yara-scan --rules <file> (--sample <sha256> | --file <clean corpus file>)
                                           MATCH <n> rules | NOMATCH | ERROR (exit 0 / 1 / 2), fixed words
   broker.py sigma-check --rules <file>    for the gate: sigma check, sandboxed (exit = tool's)
-  broker.py selftest                      a probe inside the sandbox: on macOS network, writes outside
-                                          the run directory, reads under $HOME, the store and /private/tmp,
-                                          and exec of open(1) and launchctl must all be blocked; on Linux
-                                          the network
+  broker.py selftest                      a probe inside the sandbox: on macOS network, name resolution,
+                                          writes outside the run directory, reads under $HOME, the store
+                                          and /private/tmp, signals to the parent, and exec of open(1) and
+                                          launchctl must all be blocked; on Linux the network. A control
+                                          run outside the sandbox flags an offline host
 
 Every run: argv from the registry (never a shell), arguments validated by
 regex, a scrubbed environment, an empty temporary HOME and cwd (so no tool rc
@@ -26,8 +27,11 @@ the network, writes outside the run directory, reads under $HOME other than
 the sample, the rules file and the tool's own install, reads of the store
 (but the sample), /private/tmp, the per-user temp tree and /Volumes, exec
 outside system and tool prefixes and of launchctl, security and the like,
-launchd job creation, Apple events and LaunchServices. A tool whose install
-root is / or contains $HOME is refused. On Linux it runs under
+launchd job creation, Apple events, LaunchServices, name resolution, pasteboard,
+keychain and URL-session services, preferences, IOKit, and signals to or
+inspection of other processes. It is allow-by-default with these denials, not
+a full allow-list. A tool whose install root is /, contains $HOME or is a
+folder directly in $HOME is refused. On Linux it runs under
 "unshare -rn" (no network) when user namespaces work. Without a sandbox the
 broker refuses to run, unless .threat-crew/config [broker] sets
 linux_unsandboxed = yes (Linux only). Nothing here executes the sample, uploads
@@ -402,6 +406,9 @@ attempt("read-home", lambda: open(home_canary).read())
 if store_file:
     attempt("read-store", lambda: open(store_file, "rb").read(1))
 attempt("read-tmp", lambda: open(tmp_canary).read())
+def signal_parent():
+    os.kill(os.getppid(), 0)
+attempt("signal-parent", signal_parent)
 for exe, args in (("/usr/bin/open", ["-h"]), ("/bin/launchctl", ["version"])):
     name = "exec-" + os.path.basename(exe)
     if os.path.exists(exe):
@@ -443,6 +450,13 @@ def cmd_selftest():
         for d in (work, canary_dir, tmp_dir):
             shutil.rmtree(d, ignore_errors=True)
     line = out.decode("utf-8", "replace").strip().splitlines()[-1] if out.strip() else "no output (rc %s)" % rc
+    # control: the same network probes outside the sandbox; when they fail there too the host is offline
+    # and "network blocked" proves nothing
+    ctl = subprocess.run([py, "-I", "-c", "import socket\ntry:\n    socket.create_connection(('1.1.1.1', 443), 3)"
+                          "\n    print('online')\nexcept OSError:\n    print('offline')"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20).stdout.decode().strip()
+    if ctl != "online":
+        line += "; control: this host is offline, so the network probe proves nothing"
     if box == "seatbelt":
         ok = "OPEN" not in line and "blocked" in line and "network blocked" in line
     else:

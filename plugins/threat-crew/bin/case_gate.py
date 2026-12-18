@@ -10,6 +10,7 @@ runs; the line names the first failures. It never writes into the case.
 
 import glob
 import hashlib
+import html
 import ipaddress
 import json
 import os
@@ -28,8 +29,12 @@ WHOLE_LINES, WHOLE_LINE_BYTES, WHOLE_BYTES = 2000, 2000, 100 * 1024  # security-
 DUMP_RE = r"dumps/[A-Za-z0-9][A-Za-z0-9._-]{0,120}"
 CITE_RE = re.compile(r"\(evidence:\s*(" + DUMP_RE + r"\s+line\s+\d+(?:\s*[;,]\s*" + DUMP_RE + r"\s+line\s+\d+)*)\)")
 ONE_CITE_RE = re.compile(r"(" + DUMP_RE + r")\s+line\s+(\d+)")
-# a scheme, or a scheme-relative //host.tld
-URL_RE = re.compile(r"(?i)\b(?:https?|ftps?|sftp|wss?|file|smb):[/\\]|(?<![A-Za-z0-9:/])//[A-Za-z0-9.\[\]:-]+")
+# any scheme followed by / or a backslash (defanged schemes aside), //host (any number of slashes) with a
+# dotted or bracketed host, and www. hosts in any case
+URL_RE = re.compile(r"(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9+.-]{1,15}):[/\\]"
+                    r"|(?<![A-Za-z0-9:])/{2,}(?:\[|[A-Za-z0-9-]+\.[A-Za-z0-9.-]*[A-Za-z0-9])"
+                    r"|(?i:(?<![A-Za-z0-9])www\.[A-Za-z0-9-]+\.[A-Za-z]{2,})")
+DEFANGED_SCHEMES = ("hxxp", "hxxps", "fxp", "fxps")
 IPV4_RE = re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\.?\d)")
 TLDS = ("com|net|org|info|biz|io|ru|cn|su|top|xyz|online|site|club|pw|cc|tk|ml|ga|cf|gq|us|uk|de|fr|nl|br|in|me|ai|to|gg|vip|"
         "tv|ws|onion|co|live|shop|app|dev|cloud|link|click|icu|space|website|store|tech|lol|today|ir|kp|ua|by|kz|"
@@ -38,17 +43,18 @@ TLDS = ("com|net|org|info|biz|io|ru|cn|su|top|xyz|online|site|club|pw|cc|tk|ml|g
 # (TLD "Net") are not domains, nor are the few names in NOT_DOMAINS
 DOMAIN_RE = re.compile(r"(?<![A-Za-z0-9_\-.@/])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:" + TLDS +
                        "|" + TLDS.upper() + r")(?![A-Za-z0-9_\-])(?!\.[A-Za-z])")
-NOT_DOMAINS = ("ASP.NET", "VB.NET", "ADO.NET")
-# candidates: runs of hex and colons with two or more colons; validated with ipaddress
-IPV6_RE = re.compile(r"(?<![0-9A-Za-z:.])[0-9A-Fa-f:]*:[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*(?![0-9A-Za-z:])")
-HTML_FETCH_RE = re.compile(r"(?i)<[a-z][^>]*\b(?:src|srcset|poster|href|background|data|action|formaction)\s*=")
+NOT_DOMAINS = ("ASP.NET", "VB.NET", "ADO.NET")  # exact case only: asp.net is a real domain
+# IPv6 candidates: maximal runs of hex digits, colons and dots (ipv6_hits validates them)
+HEXRUN_RE = re.compile(r"[0-9A-Fa-f:.]+")
+# raw HTML that can fetch on view: any tag carrying an attribute, and tags that fetch or load by nature
+HTML_FETCH_RE = re.compile(r"(?i)<(?:style|script|meta|link|base|iframe|frame|object|embed|svg|video|audio|source"
+                           r"|track|picture|form)\b|<[a-z][a-z0-9-]*[ \t]+[a-z][a-z0-9:-]*[ \t]*=")
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 # inline and reference-style images, HTML images, and link reference definitions
 IMAGE_RE = re.compile(r"(?im)!\[[^\]]*\]\s*[(\[]|<img\b|^[ ]{0,3}\[[^\]\n]+\]:[ \t]*<?(?:[a-z][a-z0-9+.-]*:|//|www\.)")
 
 
 def is_ipv6(s):
-    s = s.strip(".:") if s.count("::") == 0 else s
     if re.match(r"^(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\Z", s):
         return False  # a MAC address
     try:
@@ -57,10 +63,42 @@ def is_ipv6(s):
         return False
 
 
+def ipv6_hits(text):
+    """IPv6 addresses in text: each maximal run of hex digits, colons and dots
+    with two or more colons, a sentence dot or a single colon trimmed at either
+    end, and a run glued to a word kept only when it starts or ends at a colon
+    (dst:2001:db8::1, but not std::vector). Linear: no backtracking."""
+    hits = []
+    for m in HEXRUN_RE.finditer(text):
+        s = m.group(0)
+        if s.count(":") < 2 or len(s) > 80:
+            continue
+        left = text[m.start() - 1] if m.start() else ""
+        right = text[m.end()] if m.end() < len(text) else ""
+        s = s.strip(".")
+        if s.startswith(":") and not s.startswith("::"):
+            s = s[1:]
+        elif left and (left.isalnum() or left == "_"):
+            continue
+        if s.endswith(":") and not s.endswith("::"):
+            s = s[:-1]
+        elif right and (right.isalnum() or right == "_"):
+            continue
+        if is_ipv6(s):
+            hits.append(s)
+    return hits
+
+
+def normalised(text):
+    """Entities decoded and markdown backslash escapes before punctuation removed,
+    so an escaped or encoded link is seen as it renders."""
+    return re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", html.unescape(text))
+
+
 def tld_ok(domain):
     """The TLD is all lower or all upper case (System.Net is a type, not a domain)."""
     tld = domain.rsplit(".", 1)[-1]
-    return (tld.islower() or tld.isupper()) and domain.upper() not in NOT_DOMAINS
+    return (tld.islower() or tld.isupper()) and domain not in NOT_DOMAINS
 
 
 def safe(s, n=80):
@@ -192,12 +230,21 @@ class Gate:
             if rel not in PROSE:
                 continue
             text = self.read(rel)
-            for name, rx in (("URL", URL_RE), ("IPv4", IPV4_RE), ("IPv6", IPV6_RE), ("domain", DOMAIN_RE),
+            if len(text) > WHOLE_BYTES:
+                self.log("%s is over the whole-Read limit: indicator checks skipped (the review check fails it)"
+                         % rel)
+                continue
+            text = normalised(text)
+            for name, rx in (("URL", URL_RE), ("IPv4", IPV4_RE), ("IPv6", None), ("domain", DOMAIN_RE),
                              ("email", EMAIL_RE)):
-                hits = rx.findall(text)
-                if name == "IPv6":
-                    hits = [h for h in hits if is_ipv6(h)]
-                if name == "domain" and rx is DOMAIN_RE:
+                if rx is None:
+                    hits = ipv6_hits(text)
+                elif rx is URL_RE:
+                    hits = [m.group(0) for m in rx.finditer(text)
+                            if not (m.group(1) and m.group(1).lower() in DEFANGED_SCHEMES)]
+                else:
+                    hits = rx.findall(text)
+                if name == "domain":
                     hits = [h for h in hits if tld_ok(h)]
                 if hits:
                     live += len(hits)
@@ -211,9 +258,12 @@ class Gate:
             if rel == "case.json":
                 continue
             text = self.read(rel)
+            if len(text) > WHOLE_BYTES:
+                continue  # the review check fails it
+            text = normalised(text)
             if IMAGE_RE.search(text) or (rel in PROSE and HTML_FETCH_RE.search(text)):
-                self.fail("%s has a markdown image, an <img> or a link reference definition (it could fetch from "
-                          "the network when viewed)" % rel)
+                self.fail("%s has a markdown image, raw HTML with attributes or a fetching tag, or a link reference "
+                          "definition (it could fetch from the network when viewed)" % rel)
 
     def iocs(self, rels):
         if "iocs.json" in rels:

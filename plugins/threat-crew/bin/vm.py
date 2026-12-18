@@ -276,6 +276,8 @@ def main(argv):
         if verb in VERBS and not args:
             rc, out, err = remote(s, [verb], timeout=180)
             text = selftest_words(out) if verb == "selftest" else shaped(verb, out)
+            if verb == "profiles":  # only names this side knows
+                text = "\n".join(ln for ln in text.splitlines() if ln.split(" ")[0] in VM_PROFILES)
             if text:
                 print(text)
             if rc:
