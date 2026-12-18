@@ -47,7 +47,8 @@ line by line against the evidence, and to finish with one fixed report block.
    and say "not shown by the evidence" rather than guess.
 3. **Defang in prose.** In report.md and notes.md write `hxxp[:]//`,
    `evil[.]com`, `203.0.113[.]5`, `user[@]evil[.]com`. Literal indicators go only
-   in iocs.json and in rules/. No markdown image links, no live URLs, anywhere.
+   in iocs.json and in rules/. No markdown links or images and no raw HTML (write `&lt;` to quote markup), no live
+   URLs, anywhere: the gate fails them.
 4. **Defense scope only.** Analysis, detection, triage and remediation advice.
    No exploit code, no weaponised proof of concept, no offensive tooling, no
    steps to attack or evade; vulnerability triage stops at conditions,

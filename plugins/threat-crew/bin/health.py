@@ -218,7 +218,10 @@ def main(argv):
     if not short:
         import broker
         rc, out, _ = run([sys.executable, "-I", os.path.join(tc.BIN, "broker.py"), "selftest"], timeout=60)
-        (lines if rc == 0 else warns).append(out.strip() or "broker selftest gave no output")
+        if rc == 0:
+            lines.append(out.strip())
+        else:  # the sandbox did not prove itself: a failure, not a warning
+            fails.append("broker selftest: " + (out.strip() or "no output"))
         lines.append("broker host profiles installed: %s" % (", ".join(
             p for p in sorted(broker.PROFILES) if broker.installed(p)) or "none"))
         if repo:

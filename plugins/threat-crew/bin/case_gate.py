@@ -29,11 +29,16 @@ WHOLE_LINES, WHOLE_LINE_BYTES, WHOLE_BYTES = 2000, 2000, 100 * 1024  # security-
 DUMP_RE = r"dumps/[A-Za-z0-9][A-Za-z0-9._-]{0,120}"
 CITE_RE = re.compile(r"\(evidence:\s*(" + DUMP_RE + r"\s+line\s+\d+(?:\s*[;,]\s*" + DUMP_RE + r"\s+line\s+\d+)*)\)")
 ONE_CITE_RE = re.compile(r"(" + DUMP_RE + r")\s+line\s+(\d+)")
-# any scheme followed by / or a backslash (defanged schemes aside), //host (any number of slashes) with a
-# dotted or bracketed host, and www. hosts in any case
+# URLs, denied as constructs: any scheme followed by / or a backslash (defanged schemes aside); a
+# web scheme followed by anything but a space (https:host/x, https:3221225985/x); two or more
+# slashes or backslashes, not glued to a word, a drive letter or a defanged "[:]", followed by a digit, a non-ASCII
+# character, "[" or a dotted label (any dot-like character); and www. plus anything
+DOT = "[.\u3002\uff0e\uff61]"
 URL_RE = re.compile(r"(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9+.-]{1,15}):[/\\]"
-                    r"|(?<![A-Za-z0-9:])/{2,}(?:\[|[A-Za-z0-9-]+\.[A-Za-z0-9.-]*[A-Za-z0-9])"
-                    r"|(?i:(?<![A-Za-z0-9])www\.[A-Za-z0-9-]+\.[A-Za-z]{2,})")
+                    r"|(?i:(?<![A-Za-z0-9])(?:https?|ftps?|sftp|wss?|file|smb):[^\s/\\])"
+                    r"|(?<![A-Za-z0-9_:/\\\]])[/\\]{2,}(?:\d|[^\x00-\x7f]|\[|[A-Za-z0-9_-]+" + DOT +
+                    r"[A-Za-z0-9_\u0080-\uffff])"
+                    r"|(?i:(?<![A-Za-z0-9_])www" + DOT + r"\S)")
 DEFANGED_SCHEMES = ("hxxp", "hxxps", "fxp", "fxps")
 IPV4_RE = re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\.?\d)")
 TLDS = ("com|net|org|info|biz|io|ru|cn|su|top|xyz|online|site|club|pw|cc|tk|ml|ga|cf|gq|us|uk|de|fr|nl|br|in|me|ai|to|gg|vip|"
@@ -46,12 +51,16 @@ DOMAIN_RE = re.compile(r"(?<![A-Za-z0-9_\-.@/])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,6
 NOT_DOMAINS = ("ASP.NET", "VB.NET", "ADO.NET")  # exact case only: asp.net is a real domain
 # IPv6 candidates: maximal runs of hex digits, colons and dots (ipv6_hits validates them)
 HEXRUN_RE = re.compile(r"[0-9A-Fa-f:.]+")
-# raw HTML that can fetch on view: any tag carrying an attribute, and tags that fetch or load by nature
-HTML_FETCH_RE = re.compile(r"(?i)<(?:style|script|meta|link|base|iframe|frame|object|embed|svg|video|audio|source"
-                           r"|track|picture|form)\b|<[a-z][a-z0-9-]*[ \t]+[a-z][a-z0-9:-]*[ \t]*=")
+# raw HTML, denied as a construct: any "<" followed by a letter, "/", "!" or "?" (a tag, a comment,
+# an autolink) unless the whole tag is one of a few bare formatting tags. Checked on the raw text:
+# an entity-escaped &lt;tag&gt; renders as text, so it is the way to quote markup.
+TAG_START_RE = re.compile(r"<[A-Za-z/!?]")
+BARE_TAG_RE = re.compile(r"</?(?:b|i|em|strong|code|br|sub|sup|kbd|pre|p|hr|ul|ol|li|del|s|u|small|mark)[ \t]*/?>",
+                         re.I)
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
-# inline and reference-style images, HTML images, and link reference definitions
-IMAGE_RE = re.compile(r"(?im)!\[[^\]]*\]\s*[(\[]|<img\b|^[ ]{0,3}\[[^\]\n]+\]:[ \t]*<?(?:[a-z][a-z0-9+.-]*:|//|www\.)")
+# markdown links and images, denied as constructs (deliverables carry no hyperlinks): "![", "](",
+# "][", and any [label]: definition, also inside blockquotes and lists
+LINK_RE = re.compile(r"(?m)!\[|\]\(|\]\[|^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*\[[^\]\n]*\][ \t]*:")
 
 
 def is_ipv6(s):
@@ -87,6 +96,11 @@ def ipv6_hits(text):
         if is_ipv6(s):
             hits.append(s)
     return hits
+
+
+def raw_html(text):
+    """True when text has a tag start that is not one of the bare formatting tags."""
+    return any(not BARE_TAG_RE.match(text, m.start()) for m in TAG_START_RE.finditer(text))
 
 
 def normalised(text):
@@ -231,21 +245,23 @@ class Gate:
                 continue
             text = self.read(rel)
             if len(text) > WHOLE_BYTES:
-                self.log("%s is over the whole-Read limit: indicator checks skipped (the review check fails it)"
-                         % rel)
+                self.fail("%s is over 100 KiB, too long to check: shorten or split it" % rel)
                 continue
+            raw = text
             text = normalised(text)
             for name, rx in (("URL", URL_RE), ("IPv4", IPV4_RE), ("IPv6", None), ("domain", DOMAIN_RE),
                              ("email", EMAIL_RE)):
-                if rx is None:
-                    hits = ipv6_hits(text)
-                elif rx is URL_RE:
-                    hits = [m.group(0) for m in rx.finditer(text)
-                            if not (m.group(1) and m.group(1).lower() in DEFANGED_SCHEMES)]
-                else:
-                    hits = rx.findall(text)
-                if name == "domain":
-                    hits = [h for h in hits if tld_ok(h)]
+                def found(t):
+                    if rx is None:
+                        return ipv6_hits(t)
+                    if rx is URL_RE:
+                        return [m.group(0) for m in rx.finditer(t)
+                                if not (m.group(1) and m.group(1).lower() in DEFANGED_SCHEMES)]
+                    if rx is DOMAIN_RE:
+                        return [h for h in rx.findall(t) if tld_ok(h)]
+                    return rx.findall(t)
+                # as rendered (entities and escapes decoded), else as written
+                hits = found(text) or found(raw)
                 if hits:
                     live += len(hits)
                     self.fail("%s has %d live %s indicator%s (defang prose: hxxp, 203.0.113[.]5, evil[.]com, "
@@ -254,16 +270,19 @@ class Gate:
         self.facts["defanged"] = live == 0
 
     def images(self, rels):
+        """Links, images and raw HTML in prose files (rules and iocs.json are not rendered)."""
         for rel in rels:
-            if rel == "case.json":
+            if rel not in PROSE:
                 continue
             text = self.read(rel)
             if len(text) > WHOLE_BYTES:
-                continue  # the review check fails it
-            text = normalised(text)
-            if IMAGE_RE.search(text) or (rel in PROSE and HTML_FETCH_RE.search(text)):
-                self.fail("%s has a markdown image, raw HTML with attributes or a fetching tag, or a link reference "
-                          "definition (it could fetch from the network when viewed)" % rel)
+                continue  # failed as too long by defanged()
+            if LINK_RE.search(text) or LINK_RE.search(normalised(text)):
+                self.fail("%s has a markdown link, image or link definition: deliverables carry no hyperlinks "
+                          "(write sources as defanged text)" % rel)
+            if raw_html(text):
+                self.fail("%s has raw HTML or an autolink (a '<' followed by a letter, /, ! or ?): write &lt; "
+                          "to quote markup" % rel)
 
     def iocs(self, rels):
         if "iocs.json" in rels:

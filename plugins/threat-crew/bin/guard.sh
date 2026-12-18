@@ -10,13 +10,16 @@
 # guard.py prints one line, "PASS" or "DENY <reason>". PASS is exit 0 with no
 # output: this hook never emits "allow", so the user's permission rules still
 # apply. DENY is exit 2 with the reason on stderr (Claude Code blocks the call
-# and shows the reason). No verdict at all (python3 missing or broken, a crash,
-# a kill, a timeout) takes the bash-only fallback below, which denies by
-# default. A trap denies on any other way out of this script.
+# and shows the reason). No verdict from python3 on PATH (missing, a broken
+# pyenv or asdf shim, a crash, a kill, a timeout) is retried once with
+# RETRY_PY; still no verdict takes the bash-only fallback below, which denies
+# by default. A trap denies on any other way out of this script. hooks.json
+# gives the hook 20 s: two 8 s attempts at most.
 set -u
 
 DIR="$(cd "${BASH_SOURCE[0]%/*}" && pwd)"
 mode="${1:-}"
+RETRY_PY=/usr/bin/python3
 
 deny() {
   trap - EXIT
@@ -31,17 +34,17 @@ trap 'deny "guard wrapper error: denied (fail closed)"' EXIT
 
 input="$(cat 2>/dev/null)" || input=""
 
-run_py() {
+run_py() { # run_py <interpreter> <mode>
   # -I: no PYTHONPATH, user site or script-directory shadowing of the stdlib.
   local t=""
   command -v timeout >/dev/null 2>&1 && t="timeout 8"
   # shellcheck disable=SC2086 # $t is a command prefix or empty
-  printf '%s' "$input" | $t python3 -I "$DIR/guard.py" "$1" 2>/dev/null
+  printf '%s' "$input" | $t "$1" -I "$DIR/guard.py" "$2" 2>/dev/null
 }
 
 if [ "$mode" = prompt ]; then
   trap - EXIT
-  out="$(run_py prompt)" && [ -n "$out" ] && printf '%s\n' "$out"
+  out="$(run_py python3 prompt)" && [ -n "$out" ] && printf '%s\n' "$out"
   exit 0
 fi
 
@@ -59,11 +62,14 @@ case "$mode" in
   *) deny "guard called without a mode" ;;
 esac
 
-verdict="$(run_py "$mode")"
-case "$verdict" in
-  PASS) pass ;;
-  "DENY "*) deny "${verdict#DENY }" ;;
-esac
+for py in python3 "$RETRY_PY"; do
+  [ "$py" = python3 ] || [ -x "$py" ] || continue
+  verdict="$(run_py "$py" "$mode")"
+  case "$verdict" in
+    PASS) pass ;;
+    "DENY "*) deny "${verdict#DENY }" ;;
+  esac
+done
 
 # --- fallback: no verdict from guard.py ---------------------------------------
 # Text rules only, in the safe direction: anything that might be an analyst
@@ -92,7 +98,50 @@ only_reads() {
   printf '%s\n' "$names" | grep -qvE '^(Read|Grep|Glob)$' && return 1
   return 0
 }
+store_paths() {
+  # every store the python guard knows, as written and resolved
+  local s
+  for s in "${THREAT_CREW_STORE:-}" "$(cat "${THREAT_CREW_HOME:-$HOME/.claude/threat-crew}/store-path" 2>/dev/null)"; do
+    [ -n "$s" ] && printf '%s\n' "$s"
+  done
+  [ -d "$HOME/threat-crew/samples" ] && printf '%s\n' "$HOME/threat-crew/samples"
+  for s in "${THREAT_CREW_STORE:-}" "$HOME/threat-crew/samples"; do
+    [ -n "$s" ] && [ -d "$s" ] && (cd "$s" 2>/dev/null && pwd -P)
+  done
+}
+search_above_store() {
+  # true for a Grep or Glob whose search root (each path, else the cwd)
+  # contains a store; an unknown root counts as containing one
+  local names roots cwd h r s
+  names="$(printf '%s' "$input" | grep -o '"tool_name"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')"
+  printf '%s\n' "$names" | grep -qE '^(Grep|Glob)$' || return 1
+  cwd="$(printf '%s' "$input" | grep -o '"cwd"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')"
+  roots="$(printf '%s' "$input" | grep -o '"path"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')"
+  [ -n "$roots" ] || roots="$cwd"
+  [ -n "$roots" ] || return 0
+  h="${HOME:-/nonexistent}"
+  while IFS= read -r r; do
+    case "$r" in
+      "~"*) r="$h${r#\~}" ;;
+      /*) ;;
+      *) r="$cwd/$r" ;;
+    esac
+    r="$(lc "$r" | sed 's#//*#/#g; s#/$##')"
+    [ -n "$r" ] || return 0 # the root directory holds every store
+    while IFS= read -r s; do
+      [ -n "$s" ] || continue
+      s="$(lc "$s" | sed 's#//*#/#g; s#/$##')"
+      case "$s/" in "$r/"*) return 0 ;; esac
+    done <<STORES
+$(store_paths)
+STORES
+  done <<ROOTS
+$roots
+ROOTS
+  return 1
+}
 names_store && deny "python3 is unavailable, so the guard cannot check this call, and it names the samples store: denied"
+search_above_store && deny "python3 is unavailable, and this search is rooted at a directory that contains the samples store: denied"
 if [ "$active" = 1 ]; then
   case "$input" in *'"agent_id"'*) deny "python3 is unavailable, so analyst calls cannot be checked: denied. Stop and report NEEDS-ANSWER." ;; esac
   only_reads && pass

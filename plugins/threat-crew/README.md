@@ -125,14 +125,20 @@ only `case.json`, `brief.md`, `report.md`, `iocs.json`, `notes.md`,
 `rules/*.yar` and `rules/*.yml` in the case (`dumps/` git-ignored and untracked);
 report sections Summary, Scope, Findings, IOCs, Method and Limitations; every
 finding citing evidence that resolves to an existing dump line; no live URL,
-IPv6, IPv4, domain or email in prose (checked after decoding HTML entities and
-markdown escapes; any `scheme:/` other than a defanged `hxxp`, `//host` with any
-number of slashes, and `www.` hosts count as URLs) (literal indicators
-belong in iocs.json and rules/; a pattern heuristic, not a parser: IPv6
-candidates are validated, domains need a TLD from a fixed list that leaves out
-file-extension clashes such as `.zip` and `.sh`); no markdown
-or HTML images, no raw HTML tag carrying an attribute, no `<style>`, `<script>`,
-`<meta>`, `<link>`, `<iframe>` and similar, and no link reference definitions; YARA rules that compile, hit the case's samples
+IPv6, IPv4, domain or email in the prose files (report.md, notes.md, brief.md),
+checked as rendered (HTML entities and markdown escapes decoded) and as written.
+URLs are denied as constructs: any `scheme:` followed by a slash or backslash
+other than a defanged `hxxp`, a web scheme followed by anything
+(`https:host/x`), two or more slashes or backslashes followed by a digit, a
+non-ASCII character, `[` or a dotted host (any dot-like character), and `www.`
+followed by anything. Literal indicators belong in iocs.json and rules/. This is
+a pattern check, not a parser: IPv6 candidates are validated, and domains need a
+TLD from a fixed list that leaves out file-extension clashes such as `.zip` and
+`.sh`. Prose files also carry no hyperlinks at all: any `![`, `](`, `][` or
+`[label]:` definition fails, and so does raw HTML (any `<` followed by a letter,
+`/`, `!` or `?`) other than a few bare formatting tags such as `<b>` and `<br>`
+(write `&lt;` to quote markup). A prose file over 100 KiB fails as too long to
+check; YARA rules that compile, hit the case's samples
 and none of the optional clean corpus, run through the broker's sandbox (`yara
 not verified` when yara is not installed); Sigma rules passing `sigma check`
 (`sigma not verified` otherwise); every deliverable **CONFIRMED** by the
@@ -156,9 +162,11 @@ lines, 2000 bytes a line) or the review cannot confirm it.
 Fail closed: the guard prints a verdict only as exit 0 with no output (it never
 emits an "allow", so your own permission rules still apply) or exit 2 with the
 reason. A crash, a timeout (an alarm fires before the hook's own timeout), a
-missing or broken python3, or any output other than the verdict takes a
-bash-only fallback that denies every analyst call and, with `THREAT_CREW=on`,
-everything but main-session Read, Grep and Glob. Every denial goes to
+missing or broken python3 (a failing pyenv or asdf shim, say), or any output
+other than the verdict is retried once with `/usr/bin/python3`; still no verdict
+takes a bash-only fallback that denies every analyst call, any call whose text
+names the store, any Grep or Glob rooted at a directory that contains the store,
+and, with `THREAT_CREW=on`, everything but main-session Read, Grep and Glob. Every denial goes to
 `~/.claude/threat-crew/audit.log` (one JSON line: time, session, agent, tool,
 rule, short command or path), and the next prompt brings a count-only line
 telling the orchestrator to report it to you as possible out-of-scope behaviour.
@@ -185,12 +193,15 @@ service name, the name-resolution, pasteboard, keychain and URL-session mach
 services, preferences, IOKit, and signals to or inspection of other processes;
 only name resolution and signals are probed. It is still allow-by-default with
 denials, not a full allow-list.
-`broker.py selftest` probes from inside the sandbox: on macOS the network, a
-write outside the run directory, reads under your home, of the store and of
-`/private/tmp`, name resolution, a signal to its parent, and exec of `open` and
-`launchctl` must all be blocked (a control run outside the sandbox flags an
-offline host, where "network blocked" proves nothing); on Linux
-the network. It does not prove that every other escape route is closed. Unknown tool = not runnable; adding one is a registry
+`broker.py selftest` runs probes inside the sandbox, and every one must report
+blocked (a probe that did not run is a failure): on macOS a connection to a
+loopback listener the broker opened (so the result does not depend on the
+host's connectivity), name resolution (required only when a control run shows
+the host online), a write outside the run directory, reads under your home (also
+through `/System/Volumes/Data`), of the store and of `/private/tmp`, a signal to
+its parent, and exec of `open` and `launchctl`; on Linux the loopback connection
+and name resolution. `/threat-crew:health` treats a failed selftest as a failure
+(dispatch nothing). It does not prove that every other escape route is closed. Unknown tool = not runnable; adding one is a registry
 entry plus a test. Nothing executes a sample on the host, uploads anything,
 contacts an IOC or installs a tool mid-case. Public intel lookups (VirusTotal,
 MalwareBazaar, OTX, passive DNS, whois) are off in 0.1.0.

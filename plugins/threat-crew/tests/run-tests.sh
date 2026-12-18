@@ -332,12 +332,17 @@ mkdir -p "$WORK/nopy"
 for t in bash cat tr grep sed head timeout env; do
   p="$(command -v "$t")" && ln -sf "$p" "$WORK/nopy/$t"
 done
+# a copy of bin/ whose /usr/bin/python3 retry points nowhere, so the bash fallback is reached
+NOPYBIN="$WORK/nopybin"
+mkdir -p "$NOPYBIN"
+cp -R "$BIN/." "$NOPYBIN/"
+sed -i.bak 's#^RETRY_PY=.*#RETRY_PY=/nonexistent/python3#' "$NOPYBIN/guard.sh" && rm -f "$NOPYBIN/guard.sh.bak"
 nopy() { # nopy <mode> <THREAT_CREW value> <payload args...>
   local m="$1" tc="$2" p
   shift 2
   N=$((N + 1))
   p="$(payload "$@")"
-  OUT="$(printf '%s' "$p" | env PATH="$WORK/nopy" THREAT_CREW="$tc" bash "$BIN/guard.sh" "$m" 2>"$WORK/err")"
+  OUT="$(printf '%s' "$p" | env PATH="$WORK/nopy" THREAT_CREW="$tc" bash "$NOPYBIN/guard.sh" "$m" 2>"$WORK/err")"
   RC=$?
   ERR="$(cat "$WORK/err")"
 }
@@ -360,13 +365,13 @@ cp -R "$WORK/nopy/." "$WORK/badpy/"
 printf '#!/bin/sh\necho "Traceback (most recent call last)"\nexit 1\n' >"$WORK/badpy/python3"
 chmod +x "$WORK/badpy/python3"
 P="$(payload Bash '{"command":"ls /tmp"}')"
-OUT="$(printf '%s' "$P" | env PATH="$WORK/badpy" THREAT_CREW=on bash "$BIN/guard.sh" core 2>"$WORK/err")"
+OUT="$(printf '%s' "$P" | env PATH="$WORK/badpy" THREAT_CREW=on bash "$NOPYBIN/guard.sh" core 2>"$WORK/err")"
 RC=$?
 ERR="$(cat "$WORK/err")"
 check "a python3 that crashes gives no verdict: the bash fallback denies (THREAT_CREW=on)" denied
 printf '#!/bin/sh\necho PASS; echo extra\n' >"$WORK/badpy/python3"
 P="$(payload Bash "{\"command\":\"cat $THREAT_CREW_STORE/x\"}")"
-OUT="$(printf '%s' "$P" | env PATH="$WORK/badpy" bash "$BIN/guard.sh" core 2>"$WORK/err")"
+OUT="$(printf '%s' "$P" | env PATH="$WORK/badpy" bash "$NOPYBIN/guard.sh" core 2>"$WORK/err")"
 RC=$?
 ERR="$(cat "$WORK/err")"
 check "a verdict that is not exactly PASS or DENY is no verdict (fallback denies the store command)" denied
@@ -428,7 +433,7 @@ if [ "$(uname -s)" = Darwin ]; then
   B run file --case demo --sample "$PE" >"$WORK/b.out" 2>&1
   grep -q 'PE32' "$DUMPS/$P12-file.txt" 2>/dev/null && grep -q 'sandbox=seatbelt' "$DUMPS/$P12-file.txt" &&
     ok "the file profile runs sandboxed and writes dumps/<sha12>-file.txt" || no "broker run failed" "$(cat "$WORK/b.out")"
-  B selftest >"$WORK/b.out" 2>&1 && grep -q 'broker sandbox (seatbelt): PASS: ' "$WORK/b.out" && grep -q 'network blocked' "$WORK/b.out" &&
+  B selftest >"$WORK/b.out" 2>&1 && grep -q 'broker sandbox (seatbelt): PASS: ' "$WORK/b.out" && grep -q 'network-loopback blocked' "$WORK/b.out" &&
     grep -q 'write-outside blocked' "$WORK/b.out" && grep -q 'read-home blocked' "$WORK/b.out" && grep -q 'exec-open blocked' "$WORK/b.out" &&
     ok "the broker sandbox blocks network, outside writes, home reads and open(1)" || no "broker selftest" "$(cat "$WORK/b.out")"
 fi
@@ -633,7 +638,7 @@ OUT="$(G)"
 contains "$OUT" "1 live domain indicator" && ok "an undefanged domain in prose fails, a .NET type name does not" || no "domain check" "$OUT"
 write_report
 printf '![x](https://evil.example.com/p.png)\n' >>"$CASE/report.md"
-gate_fails "a markdown image link fails" "markdown image"
+gate_fails "a markdown image link fails" "markdown link, image"
 write_report
 printf 'echo hi\n' >"$CASE/run.sh"
 gate_fails "a file outside the deliverable allow-list fails" "unexpected file in the case: run.sh"
@@ -849,7 +854,7 @@ printf 'See //evil.example.com/x for more.\n' >>"$CASE/report.md"
 OUT="$(G)"; contains "$OUT" "GATE: FAIL demo" && ok "a scheme-relative //host URL in prose fails" || no "//host passed" "$OUT"
 write_report
 printf '![a][r]\n\n[r]: //evil.example.com/p.png\n' >>"$CASE/report.md"
-OUT="$(G)"; contains "$OUT" "markdown image" && ok "a reference-style image fails" || no "reference image passed" "$OUT"
+OUT="$(G)"; contains "$OUT" "markdown link, image" && ok "a reference-style image fails" || no "reference image passed" "$OUT"
 write_report
 printf 'It beacons to UPDATE.EVIL-CDN.COM daily.\n' >>"$CASE/report.md"
 OUT="$(G)"; contains "$OUT" "GATE: FAIL demo" && ok "an uppercase domain in prose fails" || no "uppercase domain passed" "$OUT"
@@ -953,6 +958,78 @@ mkdir -p "$WORK/repolike/.git"
 : >"$WORK/repolike/.threat-crew-store"
 THREAT_CREW_STORE="$WORK/repolike" "$PY" -I "$BIN/extract.py" index >/dev/null 2>&1
 [ $? = 2 ] && ok "index still refuses a git work tree even when it carries the marker" || no "index ran in a marked git tree"
+
+# =============================================================================
+section "third review fixes"
+# early-signal strings from the review: both must fail the gate
+gate_fail_text "early signal: a div with a valueless attribute and a style url fails" '<div x style="background:url(x)">'
+gate_fail_text "early signal: an image with an escaped bracket and an integer-IPv4 host fails" '![a\]b](//3221225985/x.png)'
+gate_fail_text "a tag with a newline before its attribute fails" "$(printf '<div\nstyle="background:url(x)">')"
+gate_fail_text "a CSS-escaped url in a style attribute fails" '<p x style="background:url(https\3a\2f\2f host\2e com/x)">'
+gate_fail_text "an input type=image fails" '<input x type=image src=x>'
+gate_fail_text "an anchor with a valueless first attribute fails" '<a x href=y>z</a>'
+gate_fail_text "an image with a nested bracket fails" '![a [b]](x.png)'
+gate_fail_text "a shortcut image with a definition in a blockquote fails" "$(printf '![foo]\n\n> [foo]: x.png')"
+gate_fail_text "a plain markdown link fails (deliverables carry no hyperlinks)" '[advisory](x)'
+gate_fail_text "a link definition after a list marker fails" '- [r]: x'
+gate_fail_text "a web scheme with no slash fails" 'It fetches https:host.zip/x daily.'
+gate_fail_text "...or with an integer host fails" 'It fetches https:3221225985/x daily.'
+gate_fail_text "//integer host fails" 'It fetches //3221225985/x.png daily.'
+gate_fail_text "// with an ideographic-dot host fails" 'It fetches //evil。com/x daily.'
+gate_fail_text "// with a non-ASCII host fails" 'It fetches //例え.テスト/x daily.'
+gate_fail_text "www. with an underscore label fails" 'Visit www.a_b.host.com now.'
+gate_pass_text "a defanged URL with an IP host passes" 'It beacons to hxxp[:]//203.0.113[.]5/x and hxxps://evil[.]com/y.'
+gate_pass_text "bold tags, a < b and an escaped &lt;script&gt; still pass" 'It is <b>bold</b>, a < b, and quotes &lt;script&gt;; path C:\\Users\\x\\a.exe; a //comment.'
+write_report
+"$PY" -I -c 'import sys; open(sys.argv[1], "w").write("Case folder: cases/demo/\n" + "padding line\n" * 12000)' "$CASE/brief.md"
+OUT="$(G)"; contains "$OUT" "GATE: FAIL demo" && contains "$OUT" "brief.md" && ok "a brief over 100 KiB fails instead of skipping its checks" || no "oversized brief skipped" "$OUT"
+rm -f "$CASE/brief.md"
+write_report
+# guard fallback: a copy of bin/ whose retry interpreter does not exist
+BINX="$WORK/binx"
+mkdir -p "$BINX"
+cp -R "$BIN/." "$BINX/"
+sed -i.bak 's#^RETRY_PY=.*#RETRY_PY=/nonexistent/python3#' "$BINX/guard.sh" && rm -f "$BINX/guard.sh.bak"
+STORE_PARENT="$(dirname "$THREAT_CREW_STORE")"
+N=$((N + 1))
+P="$(payload Grep "{\"pattern\":\"x\",\"path\":\"$STORE_PARENT\"}")"
+OUT="$(printf '%s' "$P" | env PATH="$WORK/nopy" THREAT_CREW= bash "$BINX/guard.sh" core 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
+check "no python3: a Grep rooted above the store is denied by the bash fallback" denied
+N=$((N + 1))
+P="$(payload Grep "{\"pattern\":\"x\",\"path\":\"$REPO\"}")"
+OUT="$(printf '%s' "$P" | env PATH="$WORK/nopy" THREAT_CREW= bash "$BINX/guard.sh" core 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
+check "no python3: a Grep elsewhere still passes" passed
+printf '#!/bin/sh\necho "Traceback (most recent call last)"\nexit 1\n' >"$WORK/badpy/python3"
+chmod +x "$WORK/badpy/python3"
+N=$((N + 1))
+P="$(payload Bash '{"command":"ls /tmp"}')"
+OUT="$(printf '%s' "$P" | env PATH="$WORK/badpy" THREAT_CREW=on bash "$BIN/guard.sh" core 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
+check "a broken python3 on PATH is retried as /usr/bin/python3, which gives the verdict" passed
+# broker selftest: every named probe must report blocked
+"$PY" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import broker
+full = "; ".join(p + " blocked" for p in broker.SELFTEST_PROBES["seatbelt"])
+assert broker.selftest_verdict(full, "seatbelt", True)
+assert not broker.selftest_verdict(full.replace("read-home-data blocked; ", ""), "seatbelt", True)
+assert not broker.selftest_verdict(full.replace("network-loopback blocked", "network-loopback OPEN"), "seatbelt", True)
+assert broker.selftest_verdict(full.replace("dns blocked; ", ""), "seatbelt", False)
+' "$BIN" && ok "the selftest verdict needs every named probe blocked (dns only when the host is online)" || no "selftest verdict"
+if [ "$(uname -s)" = Darwin ]; then
+  B selftest >"$WORK/b.out" 2>&1
+  grep -q 'network-loopback blocked' "$WORK/b.out" && grep -q 'read-home-data blocked' "$WORK/b.out" && grep -q ': PASS: ' "$WORK/b.out" &&
+    ok "the live selftest probes a loopback listener and the /System/Volumes/Data alias" || no "live selftest probes" "$(cat "$WORK/b.out")"
+fi
+(cd "$REPO" && "$PY" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import health
+real = health.run
+def fake(argv, *a, **k):
+    if any(str(x).endswith("broker.py") for x in argv):
+        return 1, "broker sandbox (seatbelt): FAIL: network-loopback OPEN", ""
+    if any(str(x).endswith("vm.py") for x in argv):
+        return 0, "VM: PASS", ""
+    return real(argv, *a, **k)
+health.run = fake
+sys.exit(health.main(["health.py", "--repo", sys.argv[2]]))' "$BIN" "$REPO") >"$WORK/h.out" 2>&1
+RC=$?
+[ $RC = 1 ] && grep -q '^HEALTH: FAIL' "$WORK/h.out" && ok "a failing broker selftest makes health FAIL, not a warning" || no "health selftest failure" "$(tail -3 "$WORK/h.out")"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

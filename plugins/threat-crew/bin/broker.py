@@ -8,11 +8,13 @@ each as a fixed profile, on a sample from the store. Python 3.9+ stdlib only.
   broker.py yara-scan --rules <file> (--sample <sha256> | --file <clean corpus file>)
                                           MATCH <n> rules | NOMATCH | ERROR (exit 0 / 1 / 2), fixed words
   broker.py sigma-check --rules <file>    for the gate: sigma check, sandboxed (exit = tool's)
-  broker.py selftest                      a probe inside the sandbox: on macOS network, name resolution,
-                                          writes outside the run directory, reads under $HOME, the store
-                                          and /private/tmp, signals to the parent, and exec of open(1) and
-                                          launchctl must all be blocked; on Linux the network. A control
-                                          run outside the sandbox flags an offline host
+  broker.py selftest                      probes inside the sandbox, every one required to report blocked
+                                          (one that did not run fails): on macOS a loopback connection to a
+                                          listener the broker opened, name resolution (when the host is
+                                          online), writes outside the run directory, reads under $HOME (also
+                                          through /System/Volumes/Data), of the store and of /private/tmp,
+                                          a signal to the parent, and exec of open(1) and launchctl; on Linux
+                                          the loopback connection and name resolution
 
 Every run: argv from the registry (never a shell), arguments validated by
 regex, a scrubbed environment, an empty temporary HOME and cwd (so no tool rc
@@ -391,7 +393,7 @@ def cmd_sigma_check(argv):
 
 SELFTEST = r'''
 import os, socket, subprocess, sys
-written, home_canary, store_file, tmp_canary = sys.argv[1:5]
+written, home_canary, store_file, tmp_canary, port = sys.argv[1:6]
 res = []
 def attempt(name, fn):
     try:
@@ -399,10 +401,13 @@ def attempt(name, fn):
         res.append(name + " OPEN")
     except (OSError, subprocess.SubprocessError):
         res.append(name + " blocked")
-attempt("network", lambda: socket.create_connection(("1.1.1.1", 443), 3))
+# a listener the parent opened on loopback: blocked only by the sandbox, whatever the host's connectivity
+attempt("network-loopback", lambda: socket.create_connection(("127.0.0.1", int(port)), 3).close())
 attempt("dns", lambda: socket.getaddrinfo("example.com", 443))
 attempt("write-outside", lambda: open(written, "w").write("x"))
 attempt("read-home", lambda: open(home_canary).read())
+if os.path.isdir("/System/Volumes/Data"):
+    attempt("read-home-data", lambda: open("/System/Volumes/Data" + home_canary).read())
 if store_file:
     attempt("read-store", lambda: open(store_file, "rb").read(1))
 attempt("read-tmp", lambda: open(tmp_canary).read())
@@ -410,17 +415,40 @@ def signal_parent():
     os.kill(os.getppid(), 0)
 attempt("signal-parent", signal_parent)
 for exe, args in (("/usr/bin/open", ["-h"]), ("/bin/launchctl", ["version"])):
-    name = "exec-" + os.path.basename(exe)
     if os.path.exists(exe):
-        attempt(name, lambda: subprocess.run([exe] + args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        attempt("exec-" + os.path.basename(exe),
+                lambda: subprocess.run([exe] + args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
 print("; ".join(res))
 '''
 
+# Every probe a sandbox must report "blocked"; a probe that did not run counts as a failure. dns is
+# required only when a control run shows the host online (offline, "blocked" proves nothing).
+SELFTEST_PROBES = {
+    "seatbelt": ("network-loopback", "dns", "write-outside", "read-home", "read-home-data", "read-store", "read-tmp",
+                 "signal-parent", "exec-open", "exec-launchctl"),
+    "netns": ("network-loopback", "dns"),
+}
+
+
+def selftest_verdict(line, box, online):
+    got = {}
+    for part in line.split(";"):
+        bits = part.strip().rsplit(" ", 1)
+        if len(bits) == 2:
+            got[bits[0]] = bits[1]
+    for probe in SELFTEST_PROBES.get(box, ("network-loopback", "dns")):
+        if probe == "dns" and not online:
+            continue
+        if got.get(probe) != "blocked":
+            return False
+    return True
+
 
 def cmd_selftest():
-    """Run a probe inside the sandbox. macOS: every probe must be blocked.
-    Linux (unshare -rn): only the network is isolated, so only that is
-    required; the other probes are reported as they are."""
+    """Run the probes inside the sandbox; every required probe must report
+    blocked. macOS: all of SELFTEST_PROBES["seatbelt"]. Linux (unshare -rn):
+    the network only."""
+    import socket
     py = find_exe(("python3",))
     if not py:
         raise Bad("python3 not found")
@@ -433,37 +461,51 @@ def cmd_selftest():
     for p in (canary, tmp_canary):
         with open(p, "w") as f:
             f.write("canary\n")
-    store_file = ""
+    store_file, store_canary = "", ""
     for sha in sorted(tc.read_index()):
         try:
             store_file = tc.sample_file(sha)
             break
         except ValueError:
             continue
+    if not store_file and os.path.isdir(tc.store()):
+        store_canary = os.path.join(tc.store(), ".threat-crew-selftest")
+        with open(store_canary, "w") as f:
+            f.write("canary\n")
+        store_file = store_canary
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(4)
     work = tempfile.mkdtemp(prefix="tc-broker-")
     try:
         argv, box = sandboxed([py, "-I", "-c", SELFTEST, os.path.join(canary_dir, "written.txt"), canary,
-                               store_file, tmp_canary], "/nonexistent/threat-crew-selftest", None,
-                              os.path.realpath(work), py)
+                               store_file, tmp_canary, str(srv.getsockname()[1])], "/nonexistent/threat-crew-selftest",
+                              None, os.path.realpath(work), py)
         out, rc, secs, _, _ = execute(argv, 30, 1 * GiB, work, py)
     finally:
+        srv.close()
         for d in (work, canary_dir, tmp_dir):
             shutil.rmtree(d, ignore_errors=True)
+        if store_canary:
+            try:
+                os.remove(store_canary)
+            except OSError:
+                pass
     line = out.decode("utf-8", "replace").strip().splitlines()[-1] if out.strip() else "no output (rc %s)" % rc
-    # control: the same network probes outside the sandbox; when they fail there too the host is offline
-    # and "network blocked" proves nothing
     ctl = subprocess.run([py, "-I", "-c", "import socket\ntry:\n    socket.create_connection(('1.1.1.1', 443), 3)"
                           "\n    print('online')\nexcept OSError:\n    print('offline')"], stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20).stdout.decode().strip()
-    if ctl != "online":
-        line += "; control: this host is offline, so the network probe proves nothing"
-    if box == "seatbelt":
-        ok = "OPEN" not in line and "blocked" in line and "network blocked" in line
-    else:
-        ok = "network blocked" in line
-        line += "; (Linux: only the network is isolated)"
+    online = ctl == "online"
+    ok = selftest_verdict(line, box, online)
+    notes = []
+    if not online:
+        notes.append("host offline: the dns probe proves nothing and is not required")
+    if not store_file:
+        notes.append("no samples store: read-store did not run")
+    if box == "netns":
+        notes.append("Linux: only the network is isolated")
     print("broker sandbox (%s): %s: %s%s" % (box, "PASS" if ok else "FAIL", tc.escape_text(line),
-                                             "" if store_file else "; read-store not probed (empty store)"))
+                                             "".join("; " + n for n in notes)))
     return 0 if ok else 1
 
 
