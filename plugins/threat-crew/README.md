@@ -1,5 +1,9 @@
 # threat-crew: defensive CVP cases with a Mythos review and a hash-checked gate
 
+<p align="center">
+  <img src="../../assets/threat-crew.svg" alt="Intake, a static extractor that never runs the sample, a read-only Opus analyst in its own case folder, the Mythos reviewer on every deliverable, and a case gate that checks each file's sha256 against what Mythos reviewed; guard hooks around it are an accident guard, not containment" width="100%">
+</p>
+
 threat-crew turns one Claude Code session, in a **private case repo**, into an
 orchestrator for defensive security cases under Anthropic's
 [Cyber Verification Program](https://support.claude.com/en/articles/14604842-cyber-verification-program)

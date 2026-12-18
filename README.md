@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="z13z4ck-plugins: Claude Code plugins for second opinions, background feature work, pausing agents mid-task, security review on Mythos, and ICM workspaces" width="100%">
+  <img src="assets/banner.svg" alt="z13z4ck-plugins: Claude Code plugins for second opinions, background feature work, pausing agents mid-task, security review on Mythos, ICM workspaces and defensive threat cases" width="100%">
 </p>
 
 # z13z4ck-plugins — Claude Code plugin marketplace
@@ -38,6 +38,10 @@ Mythos reviewer (on accounts with CVP access to Mythos), and everything else
 keeps the advisor it already had. icm-architect is a plain skill with no
 hooks: use it on its own to map a large repo or structure a repeating
 pipeline, and a feature-crew brief can point workers at the map it builds.
+threat-crew needs security-advisor: its gate accepts a deliverable only once
+that Mythos reviewer has confirmed the file's exact sha256. Run it in its own
+private case repo, not alongside feature-crew (the two orchestrators do not
+coordinate); fable-advisor 1.20.0 and later leaves its analysts alone.
 
 # fable-advisor — a Fable second opinion the harness makes you use
 
@@ -256,6 +260,38 @@ The [icm-architect](https://github.com/RinDig/icm-architect) skill (MIT, copyrig
 
 Best fits: mapping a large repo you don't hold in your head, and repeating non-code pipelines. It is not a feature-crew default. Details, the adopted upstream fixes and the local patches: [plugins/icm-architect](plugins/icm-architect/README.md).
 
+# threat-crew — defensive CVP cases, reviewed on Mythos
+
+<p align="center">
+  <img src="assets/threat-crew.svg" alt="A defensive case runs left to right: intake declines anything outside CVP Defense Access; a static extractor turns a sample, named by sha256 and never executed, into text dumps; a read-only Opus analyst writes the report, IOCs and rules in its own case folder; the Mythos reviewer reviews every deliverable; the case gate passes only when evidence resolves, prose has no live indicators, rules compile and hit, each sha256 matches what Mythos reviewed and remotes are private. Guard hooks deny the samples store and the web, bind analysts to their case folder and lock them out after three denials: an accident guard, not containment" width="100%">
+</p>
+
+Turn one session, in a **private case repo**, into an orchestrator for
+defensive work under CVP **Defense Access**: security operations, incident
+response, malware analysis, detection engineering and vulnerability triage.
+Intake declines Red Team work and refuses prohibited work. A static extractor
+dumps each sample (strings, hexdump, headers, archive listings) without ever
+running it, and a reader-mode Opus analyst (Read, Grep, Glob and Write only,
+bound to its own case folder) writes the report, IOCs and YARA or Sigma rules,
+citing a dump line for every finding.
+
+```
+/plugin install threat-crew@z13z4ck-plugins
+/threat-crew:init            # in a PRIVATE case repo; read the diff and commit it
+/threat-crew:health          # pre-engagement checks
+/threat-crew:case <request>  # intake, dumps, brief, analyst
+```
+
+security-advisor's Mythos reviewer reviews every deliverable, and
+`bin/case-gate.sh` prints `GATE: PASS` only when the evidence resolves, the
+prose carries no live indicator or link, the rules compile and hit, every file's
+sha256 equals the one Mythos confirmed, and every git remote is listed and
+private. Guard hooks keep every agent away from the samples store, turn web
+access off and lock an analyst out after three denials; they are an accident
+guard, not a security boundary, so dynamic work belongs on your own VM (an
+optional ssh broker reaches one). Setup, the CVP boundaries, the gate rules and
+the honest limits: [plugins/threat-crew](plugins/threat-crew/README.md).
+
 ## Requirements
 
 - Claude Code 2.1.321 or later for Fable 5.2 through the `fable` alias
@@ -263,6 +299,10 @@ Best fits: mapping a large repo you don't hold in your head, and repeating non-c
   load at session start.
 - security-advisor needs CVP access to Mythos on the account; without it
   the plugin stands down and hands nothing over.
+- threat-crew needs security-advisor 0.3.0 or later with that CVP access
+  (Defense Access tier), Python 3.9+, bash and git, and a private case repo.
+  Its broker's optional host tools (yara, capa, oletools and others) run only
+  when installed; the VM backend needs your own analysis VM reachable over ssh.
 - fable-advisor's and security-advisor's hooks need Python 3 on `PATH` (`python3`, or `python` /
   `py -3` on Windows); without it they are a silent no-op.
 - feature-crew needs a git repository; its hook needs only bash and git.
@@ -294,7 +334,9 @@ real session state, and icm-architect has one for its vendored scripts and
 bash plugins/fable-advisor/tests/run-tests.sh
 bash plugins/feature-crew/tests/run-tests.sh
 bash plugins/pause-resume/tests/run-tests.sh
+bash plugins/security-advisor/tests/run-tests.sh
 bash plugins/icm-architect/tests/run-tests.sh
+bash plugins/threat-crew/tests/run-tests.sh
 ```
 
 `claude plugin validate .` checks the marketplace manifest, and
