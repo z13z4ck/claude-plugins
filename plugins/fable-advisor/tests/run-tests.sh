@@ -2332,6 +2332,7 @@ for f in a.py b.py c.py d.py; do
   worker_hook post-tool asl3o "other-plugin:analyst" "\"tool_name\":\"Write\",\"prompt_id\":\"turn-o\",\"tool_input\":{\"file_path\":\"$f\"}"
 done
 grep -q '"d.py"' "$FABLE_ADVISOR_HOME/state/$SID.json" 2>/dev/null && ok "silent: other-plugin:analyst stays inherit (edits count for the parent)" || no "other-plugin:analyst silenced"
+new_worker sl3c asl3c
 t_prompt "go"
 for f in a.py b.py c.py d.py; do
   FABLE_ADVISOR_SILENT_AGENTS="my:quiet" worker_hook post-tool asl3 "$AN" "\"tool_name\":\"Write\",\"prompt_id\":\"turn-c\",\"tool_input\":{\"file_path\":\"$f\"}"

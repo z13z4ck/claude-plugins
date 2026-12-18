@@ -376,7 +376,7 @@ satisfies the stop audit for that turn. If that cadence is too much for a
 given project, `FABLE_ADVISOR_ENFORCE=nudge` keeps the reminders and drops
 the gates.
 
-1.20.0 adds `FABLE_ADVISOR_SILENT_AGENTS` (default `threat-crew:analyst,threat-crew:analyst-deep`): subagent types the hooks leave alone, with no worker policy, holds or nudges, and edits and dispatches that count for nobody; silent wins over `FABLE_ADVISOR_SUBAGENTS`. `/fable-advisor:status` shows the list. No change for any other agent type or for the main session.
+1.20.0 adds `FABLE_ADVISOR_SILENT_AGENTS` (default `threat-crew:analyst,threat-crew:analyst-deep`, matched exactly): subagent types the hooks leave alone, with no worker policy, holds or nudges, and edits and dispatches that count for nobody; silent wins over `FABLE_ADVISOR_SUBAGENTS`. `/fable-advisor:status` shows the list. No change for any other agent type or for the main session.
 
 1.19.2 adds `bin/consult_triggers.py`, a read-only report that splits the consults in `events.log` into gated (within 15 minutes after a stop hold, worker hold or plan gate in the same session; `--window` changes it) and voluntary, with the verdicts per group. No hook, policy or agent change.
 
