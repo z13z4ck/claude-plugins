@@ -130,19 +130,26 @@ search_above_store() {
   cwd="$(printf '%s' "$input" | grep -o '"cwd"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')"
   roots="$(printf '%s' "$input" | grep -o '"path"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')"
   [ -n "$roots" ] || roots="$cwd"
-  # an absolute or ~ Glob pattern is a root too: its literal directory prefix
-  pat="$(printf '%s' "$input" | grep -o '"pattern"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')"
+  # a Glob pattern that is absolute or starts with ~ is a root too: its literal
+  # directory prefix ("/" when the first wildcard is in the first segment)
+  pat=""
+  printf '%s\n' "$names" | grep -qx Glob &&
+    pat="$(printf '%s' "$input" | grep -o '"pattern"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')"
   while IFS= read -r p; do
     case "$p" in
       /* | "~"*)
         p="${p%%[*?[{]*}"
+        p="${p%/*}"
+        [ -n "$p" ] || p="/"
         roots="$roots
-${p%/*}"
+$p"
         ;;
     esac
   done <<PATS
 $pat
 PATS
+  # a value holding a backslash (an escaped quote, say) was not read whole: unknown
+  case "$roots$pat" in *\\*) return 0 ;; esac
   [ -n "$roots" ] || return 0
   h="${HOME:-/nonexistent}"
   while IFS= read -r r; do
@@ -159,6 +166,7 @@ PATS
       [ -n "$form" ] || continue
       form="$(lc "$form" | sed 's#//*#/#g; s#/$##')"
       [ -n "$form" ] || return 0 # the root directory holds every store
+      [ "$form" = /system/volumes/data ] && return 0
       while IFS= read -r s; do
         [ -n "$s" ] || continue
         s="$(lc "$s" | sed 's#//*#/#g; s#/$##')"

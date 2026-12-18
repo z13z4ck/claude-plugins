@@ -1081,5 +1081,29 @@ gate_fail_text "//userinfo@host fails" 'It fetches //user:@evil.example.com/x da
 gate_fail_text "//host with a percent-encoded dot fails" 'It fetches //evil%2ecom/x daily.'
 write_report
 
+# =============================================================================
+section "fifth review fixes"
+"$PY" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import broker
+netns = "network-loopback error; network-external blocked; dns blocked; write-outside OPEN; read-home OPEN; read-tmp OPEN; signal-parent OPEN"
+assert broker.selftest_verdict(netns, "netns", True), "a realistic Linux line"
+assert not broker.selftest_verdict(netns.replace("network-external blocked", "network-external OPEN"), "netns", True), "ext"
+assert not broker.selftest_verdict(netns.replace("network-loopback error", "network-loopback OPEN"), "netns", True), "lo"
+' "$BIN" && ok "on Linux the verdict judges the network probes only" || no "netns verdict"
+"$PY" -I -c 'import subprocess, sys; sys.path.insert(0, sys.argv[1]); import broker
+def boom(*a, **k):
+    raise subprocess.TimeoutExpired("x", 20)
+broker.subprocess.run = boom
+sys.exit(0 if broker.resolves_outside("/usr/bin/python3") is False else 1)' "$BIN" && ok "a control lookup that times out reads as does-not-resolve" || no "control timeout"
+N=$((N + 1)); P="$(payload Glob '{"pattern":"/*/*/x"}')"; fb "$P"
+check "fallback: a Glob pattern anchored at / with an early wildcard is denied" denied
+N=$((N + 1)); P="$(payload Grep '{"pattern":"x","path":"/tmp/a\"b/../.."}')"; fb "$P"
+check "fallback: a root with an escaped quote is treated as unknown and denied" denied
+N=$((N + 1)); P="$(payload Grep "{\"pattern\":\"$STORE_PARENT/x\",\"path\":\"$REPO\"}")"; fb "$P"
+check "fallback: a Grep regex that looks like a path is not taken for a root" passed
+write_report
+"$PY" -I -c 'import sys; open(sys.argv[1], "wb").write("[r]: x.html\nnotes\n".encode("utf-16"))' "$CASE/notes.md"
+OUT="$(G)"; contains "$OUT" "GATE: FAIL demo" && contains "$OUT" "notes.md" && ok "a UTF-16 notes.md fails (prose must be UTF-8 without NUL)" || no "UTF-16 notes passed" "$OUT"
+rm -f "$CASE/notes.md"
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

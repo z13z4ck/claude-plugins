@@ -173,8 +173,18 @@ class Gate:
                 if os.path.islink(p) or not os.path.isfile(p) or not tc.case_file_ok(rel):
                     self.fail("unexpected file in the case: %s (allowed: case.json, brief.md, report.md, iocs.json, "
                               "notes.md, rules/*.yar, rules/*.yml)" % safe(rel))
-                else:
-                    out.append(rel)
+                    continue
+                with open(p, "rb") as fh:
+                    data = fh.read()
+                try:
+                    data.decode("utf-8")
+                    plain = b"\0" not in data
+                except UnicodeDecodeError:
+                    plain = False
+                if not plain:
+                    self.fail("%s is not plain UTF-8 text (invalid UTF-8 or a NUL byte): the checks could not read "
+                              "it as it renders" % rel)
+                out.append(rel)
         return sorted(out)
 
     def git(self, *args):

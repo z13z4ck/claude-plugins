@@ -438,12 +438,23 @@ SELFTEST_PROBES = {
 }
 
 
+NETWORK_PROBES = ("network-loopback", "network-external", "dns")
+
+
 def selftest_verdict(line, box, online, skip=()):
     got = {}
     for part in line.split(";"):
         bits = part.strip().rsplit(" ", 1)
         if len(bits) == 2:
             got[bits[0]] = bits[1]
+    if box == "netns":
+        # unshare -rn isolates the network only: judge the network probes, and accept any error on
+        # loopback (a fresh namespace answers "network unreachable", not a permission error)
+        if any(got.get(p) == "OPEN" for p in NETWORK_PROBES):
+            return False
+        if got.get("network-loopback") not in ("blocked", "error"):
+            return False
+        return got.get("dns") == "blocked" or (not online and got.get("dns") is None)
     if "OPEN" in got.values():
         return False
     for probe in SELFTEST_PROBES.get(box, ("network-loopback", "dns")):
@@ -454,6 +465,19 @@ def selftest_verdict(line, box, online, skip=()):
         if got.get(probe) != "blocked":
             return False
     return True
+
+
+def resolves_outside(py):
+    """Control: does a name resolve outside the sandbox? A timeout (a resolver
+    that drops queries) or any error reads as no."""
+    try:
+        out = subprocess.run([py, "-I", "-c", "import socket\ntry:\n    socket.getaddrinfo('example.com', 443)"
+                              "\n    print('online')\nexcept OSError:\n    print('offline')"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             timeout=20).stdout.decode().strip()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return out == "online"
 
 
 def cmd_selftest():
@@ -491,9 +515,9 @@ def cmd_selftest():
         if not store_file and os.path.isdir(tc.store()):
             # a random, exclusively created name: never follows a planted symlink
             fd, store_canary = tempfile.mkstemp(prefix=".threat-crew-selftest-", dir=tc.store())
-            with os.fdopen(fd, "w") as f:
-                f.write("canary\n")
-            os.chmod(store_canary, 0o400)
+            os.write(fd, b"canary\n")
+            os.fchmod(fd, 0o400)  # on the descriptor: no path to swap
+            os.close(fd)
             store_file = store_canary
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         srv.bind(("127.0.0.1", 0))
@@ -515,11 +539,7 @@ def cmd_selftest():
             except OSError:
                 pass
     line = out.decode("utf-8", "replace").strip().splitlines()[-1] if out.strip() else "no output (rc %s)" % rc
-    # control: the same name lookup outside the sandbox
-    ctl = subprocess.run([py, "-I", "-c", "import socket\ntry:\n    socket.getaddrinfo('example.com', 443)"
-                          "\n    print('online')\nexcept OSError:\n    print('offline')"], stdin=subprocess.DEVNULL,
-                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20).stdout.decode().strip()
-    online = ctl == "online"
+    online = resolves_outside(py)
     skip = () if data_canary else ("read-home-data",)
     ok = selftest_verdict(line, box, online, skip)
     notes = []

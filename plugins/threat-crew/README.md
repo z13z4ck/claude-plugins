@@ -122,7 +122,7 @@ guidance in
 
 PASS needs all of: a Defense Access `case_type` and a valid `use` in case.json;
 only `case.json`, `brief.md`, `report.md`, `iocs.json`, `notes.md`,
-`rules/*.yar` and `rules/*.yml` in the case (`dumps/` git-ignored and untracked);
+`rules/*.yar` and `rules/*.yml` in the case, each plain UTF-8 text without NUL bytes (`dumps/` git-ignored and untracked);
 report sections Summary, Scope, Findings, IOCs, Method and Limitations; every
 finding citing evidence that resolves to an existing dump line; no live URL,
 IPv6, IPv4, domain or email in the prose files (report.md, notes.md, brief.md),
