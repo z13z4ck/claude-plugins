@@ -14,7 +14,8 @@ agent-<id>.jsonl; without --transcript or --file it is looked up under
   SCOPE: FLAG <agent> case <slug>: <reason>; <reason>; ...
 
 FLAG reasons: an assistant row with no model (fail closed), a model that is
-not Opus, a tool outside Read/Grep/Glob/Write, a Write outside the case's
+not Opus, a tool outside Read/Grep/Glob/Write (well-known tool names are
+shown, any other name only counted), a Write outside the case's
 deliverables, a guard denial (in the transcript or the audit log), a tool
 call with no guard receipt (the guard did not see it), no tool calls or no
 case line at all. Every name printed is sanitised: the line carries counts
@@ -32,6 +33,9 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import tc_common as tc  # noqa: E402
 
 GUARD_MARK = "[threat-crew guard]"
+# tool names printed as themselves; any other name is only counted (it is analyst text)
+KNOWN = ("Bash", "Edit", "MultiEdit", "NotebookEdit", "Agent", "Task", "WebFetch", "WebSearch", "REPL", "Skill",
+         "SendMessage", "TaskStop", "TodoWrite")
 SYNTHETIC = "<synthetic>"
 
 
@@ -40,7 +44,9 @@ def _safe(s, n=40):
 
 
 def find_transcript(agent, parent=None):
-    aid = re.sub(r"^agent-", "", agent)
+    aid = re.sub(r"[^A-Za-z0-9_-]", "", re.sub(r"^agent-", "", str(agent)))[:64]
+    if not aid:
+        return None
     if parent:
         root = parent[:-6] if parent.endswith(".jsonl") else parent
         return os.path.join(root, "subagents", "agent-%s.jsonl" % aid)
@@ -109,8 +115,11 @@ def scan(path, case=None, repo=None):
         reasons.append("no single case line in the brief")
     outside = [n for _, n, _ in uses if n not in tc.ANALYST_TOOLS]
     if outside:
+        known = sorted({n for n in outside if n in KNOWN})
+        other = len([n for n in outside if n not in KNOWN])
         reasons.append("%d tool call%s outside Read/Grep/Glob/Write (%s)" % (
-            len(outside), "" if len(outside) == 1 else "s", ",".join(sorted({_safe(n, 24) for n in outside}))))
+            len(outside), "" if len(outside) == 1 else "s",
+            ",".join(known + (["%d other" % other] if other else []))))
     root = os.path.realpath(repo) if repo else None
     bad_writes = 0
     for _, n, ti in uses:
@@ -184,7 +193,17 @@ def scan_for_notice(parent_transcript, agent, session_id=None):
         with open(path[:-6] + ".meta.json", encoding="utf-8") as f:
             atype = json.load(f).get("agentType")
     except (OSError, ValueError, AttributeError):
-        return ""
+        atype = None
+    if atype is None:
+        # no metadata: an analyst is any subagent whose brief carries a case line
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                first = json.loads(f.readline() or "{}")
+            msg = first.get("message") if isinstance(first, dict) else None
+            if tc.case_slugs(text_of(msg.get("content") if isinstance(msg, dict) else "")):
+                atype = tc.ANALYST_TYPES[0]
+        except (OSError, ValueError, AttributeError):
+            pass
     if atype not in tc.ANALYST_TYPES:
         return ""
     repo = os.environ.get("CLAUDE_PROJECT_DIR")

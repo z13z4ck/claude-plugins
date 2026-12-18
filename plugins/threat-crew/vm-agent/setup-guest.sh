@@ -20,6 +20,8 @@ STAGE="${1:?usage: setup-guest.sh <stage dir>}"
 for f in agent.py default.yar nftables.conf tc_broker.pub; do
   [ -f "$STAGE/$f" ] || { echo "missing $STAGE/$f" >&2; exit 1; }
 done
+# exactly one key: every line of the key file would become an unrestricted entry
+[ "$(grep -c . "$STAGE/tc_broker.pub")" = 1 ] || { echo "tc_broker.pub must hold exactly one public key" >&2; exit 1; }
 
 id tcbroker >/dev/null 2>&1 || useradd --system --create-home --home-dir /home/tcbroker --shell /bin/sh tcbroker
 passwd -l tcbroker

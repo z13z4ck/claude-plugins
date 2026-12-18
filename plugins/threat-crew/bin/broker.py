@@ -8,8 +8,10 @@ each as a fixed profile, on a sample from the store. Python 3.9+ stdlib only.
   broker.py yara-scan --rules <file> (--sample <sha256> | --file <clean corpus file>)
                                           for the gate: MATCH <n> <rules> | NOMATCH (exit 0 / 1)
   broker.py sigma-check --rules <file>    for the gate: sigma check, sandboxed (exit = tool's)
-  broker.py selftest                      the sandbox must block network, writes outside the run
-                                          directory, reads under $HOME and exec of /usr/bin/open
+  broker.py selftest                      a probe inside the sandbox: on macOS network, writes outside
+                                          the run directory, reads under $HOME, the store and /private/tmp,
+                                          and exec of open(1) and launchctl must all be blocked; on Linux
+                                          the network
 
 Every run: argv from the registry (never a shell), arguments validated by
 regex, a scrubbed environment, an empty temporary HOME and cwd (so no tool rc
@@ -21,8 +23,11 @@ executable (python3 -I extract.py index sets 0400).
 
 Sandbox: on macOS every run is under sandbox-exec with a profile that denies
 the network, writes outside the run directory, reads under $HOME other than
-the sample, the rules file and the tool's own install, exec outside system
-and tool prefixes, Apple events and LaunchServices. On Linux it runs under
+the sample, the rules file and the tool's own install, reads of the store
+(but the sample), /private/tmp, the per-user temp tree and /Volumes, exec
+outside system and tool prefixes and of launchctl, security and the like,
+launchd job creation, Apple events and LaunchServices. A tool whose install
+root is / or contains $HOME is refused. On Linux it runs under
 "unshare -rn" (no network) when user namespaces work. Without a sandbox the
 broker refuses to run, unless .threat-crew/config [broker] sets
 linux_unsandboxed = yes (Linux only). Nothing here executes the sample, uploads
@@ -48,7 +53,7 @@ import tc_common as tc  # noqa: E402
 MAX_OUT = 2 * 1024 * 1024
 FSIZE = 256 * 1024 * 1024
 GiB = 1024 ** 3
-PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}\Z")
 YARA_IMPORTS = ("pe", "elf", "macho", "math", "hash", "dotnet", "time", "string")
 
 # name -> (executable names to look for, argv template, timeout s, address space bytes)
@@ -89,6 +94,13 @@ SBPL = r'''(version 1)
 (deny process-exec (literal (param "SAMPLE")) (subpath (param "STORE")) (literal "/usr/bin/open")
   (literal "/usr/bin/osascript") (literal "/usr/bin/curl") (literal "/usr/bin/ssh") (literal "/usr/bin/nc")
   (literal "/usr/bin/scp") (literal "/usr/bin/sftp"))
+(deny file-read* (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders")
+  (subpath (param "STORE")))
+(allow file-read* (literal (param "SAMPLE")) (literal (param "RULES")) (subpath (param "WORK")))
+(deny process-exec (literal "/bin/launchctl") (literal "/usr/bin/security") (literal "/usr/bin/pbpaste")
+  (literal "/usr/bin/pbcopy") (literal "/usr/bin/sudo") (literal "/usr/bin/su") (literal "/usr/bin/defaults")
+  (literal "/usr/bin/ftp") (literal "/usr/bin/telnet") (literal "/usr/bin/wget"))
+(deny job-creation)
 (deny appleevent-send)
 (deny mach-lookup (global-name "com.apple.coreservices.launchservicesd") (global-name "com.apple.lsd.mapdb")
   (global-name "com.apple.lsd.modifydb"))
@@ -144,12 +156,16 @@ def linux_netns_ok():
 
 def sandboxed(argv, sample, rules, work, exe, repo=None):
     """(argv, label) for the platform's sandbox, or raise Bad."""
+    home = os.path.realpath(os.path.expanduser("~"))
+    root = tool_root(exe)
+    if root == "/" or tc.under(home, root):
+        raise Bad("the tool's install root %s is / or contains your home directory, which the sandbox would have "
+                  "to leave readable: install it under its own prefix (Homebrew, pipx)" % root)
     if sys.platform == "darwin":
         if not os.path.exists("/usr/bin/sandbox-exec"):
             raise Bad("sandbox-exec is missing: the broker does not run tools unsandboxed")
-        params = {"WORK": work, "HOME": os.path.realpath(os.path.expanduser("~")), "SAMPLE": sample,
-                  "RULES": rules or sample, "TOOLROOT": tool_root(exe), "PLUGIN": tc.ROOT,
-                  "STORE": os.path.realpath(tc.store())}
+        params = {"WORK": work, "HOME": home, "SAMPLE": sample, "RULES": rules or sample, "TOOLROOT": root,
+                  "PLUGIN": tc.ROOT, "STORE": os.path.realpath(tc.store())}
         out = ["/usr/bin/sandbox-exec", "-p", SBPL]
         for k, v in params.items():
             out += ["-D", "%s=%s" % (k, os.path.realpath(v))]
@@ -251,15 +267,18 @@ def sample_checked(sha):
 
 
 def check_yara_rules(path):
-    """Reject include and imports outside the allow-list (rules are analyst text)."""
+    """Reject include anywhere, and any import other than a quoted module from
+    the allow-list (rules are analyst text). Conservative on purpose: the words
+    are refused even inside comments or strings, and the message never echoes
+    the rule's text."""
     with open(path, encoding="utf-8", errors="replace") as f:
         text = f.read()
-    stripped = re.sub(r"/\*.*?\*/", "", re.sub(r"//[^\n]*", "", text), flags=re.S)
-    if re.search(r"(?m)^\s*include\b", stripped):
-        raise Bad("YARA include is not allowed in case rules")
-    for mod in re.findall(r'(?m)^\s*import\s+"([^"]*)"', stripped):
-        if mod not in YARA_IMPORTS:
-            raise Bad("YARA import %r is not allowed (allowed: %s)" % (mod, ", ".join(YARA_IMPORTS)))
+    if re.search(r"\binclude\b", text):
+        raise Bad("YARA include is not allowed in case rules (the word is refused anywhere in the file)")
+    mods = re.findall(r'\bimport\s*"([^"\n]*)"', text)
+    if len(mods) != len(re.findall(r"\bimport\b", text)) or any(m not in YARA_IMPORTS for m in mods):
+        raise Bad("a YARA import outside the allow-list (%s) is not allowed (the word import is refused anywhere "
+                  "else in the file)" % ", ".join(YARA_IMPORTS))
 
 
 def run_profile(profile, sample, rules, repo=None):
@@ -360,48 +379,68 @@ def cmd_sigma_check(argv):
 
 SELFTEST = r'''
 import os, socket, subprocess, sys
+written, home_canary, store_file, tmp_canary = sys.argv[1:5]
 res = []
-try:
-    socket.create_connection(("1.1.1.1", 443), 3); res.append("network OPEN")
-except OSError:
-    res.append("network blocked")
-try:
-    open(sys.argv[1], "w").write("x"); res.append("write-outside OPEN")
-except OSError:
-    res.append("write-outside blocked")
-try:
-    open(sys.argv[2]).read(); res.append("read-home OPEN")
-except OSError:
-    res.append("read-home blocked")
-try:
-    r = subprocess.run(["/usr/bin/open", "-h"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    res.append("exec-open OPEN" if os.path.exists("/usr/bin/open") else "exec-open blocked")
-except OSError:
-    res.append("exec-open blocked")
+def attempt(name, fn):
+    try:
+        fn()
+        res.append(name + " OPEN")
+    except (OSError, subprocess.SubprocessError):
+        res.append(name + " blocked")
+attempt("network", lambda: socket.create_connection(("1.1.1.1", 443), 3))
+attempt("write-outside", lambda: open(written, "w").write("x"))
+attempt("read-home", lambda: open(home_canary).read())
+if store_file:
+    attempt("read-store", lambda: open(store_file, "rb").read(1))
+attempt("read-tmp", lambda: open(tmp_canary).read())
+for exe, args in (("/usr/bin/open", ["-h"]), ("/bin/launchctl", ["version"])):
+    name = "exec-" + os.path.basename(exe)
+    if os.path.exists(exe):
+        attempt(name, lambda: subprocess.run([exe] + args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
 print("; ".join(res))
 '''
 
 
 def cmd_selftest():
+    """Run a probe inside the sandbox. macOS: every probe must be blocked.
+    Linux (unshare -rn): only the network is isolated, so only that is
+    required; the other probes are reported as they are."""
     py = find_exe(("python3",))
     if not py:
         raise Bad("python3 not found")
     home = os.path.realpath(os.path.expanduser("~"))
     canary_dir = tempfile.mkdtemp(prefix=".threat-crew-canary-", dir=home)
     canary = os.path.join(canary_dir, "canary.txt")
-    with open(canary, "w") as f:
-        f.write("canary\n")
+    tmp_dir = tempfile.mkdtemp(prefix="threat-crew-canary-", dir="/private/tmp" if os.path.isdir("/private/tmp")
+                               else "/tmp")
+    tmp_canary = os.path.join(tmp_dir, "canary.txt")
+    for p in (canary, tmp_canary):
+        with open(p, "w") as f:
+            f.write("canary\n")
+    store_file = ""
+    for sha in sorted(tc.read_index()):
+        try:
+            store_file = tc.sample_file(sha)
+            break
+        except ValueError:
+            continue
     work = tempfile.mkdtemp(prefix="tc-broker-")
     try:
-        argv, box = sandboxed([py, "-I", "-c", SELFTEST, os.path.join(canary_dir, "written.txt"), canary],
-                              "/nonexistent/threat-crew-selftest", None, os.path.realpath(work), py)
+        argv, box = sandboxed([py, "-I", "-c", SELFTEST, os.path.join(canary_dir, "written.txt"), canary,
+                               store_file, tmp_canary], "/nonexistent/threat-crew-selftest", None,
+                              os.path.realpath(work), py)
         out, rc, secs, _, _ = execute(argv, 30, 1 * GiB, work, py)
     finally:
-        shutil.rmtree(work, ignore_errors=True)
-        shutil.rmtree(canary_dir, ignore_errors=True)
+        for d in (work, canary_dir, tmp_dir):
+            shutil.rmtree(d, ignore_errors=True)
     line = out.decode("utf-8", "replace").strip().splitlines()[-1] if out.strip() else "no output (rc %s)" % rc
-    ok = "OPEN" not in line and line.count("blocked") == 4
-    print("broker sandbox (%s): %s: %s" % (box, "PASS" if ok else "FAIL", tc.escape_text(line)))
+    if box == "seatbelt":
+        ok = "OPEN" not in line and "blocked" in line and "network blocked" in line
+    else:
+        ok = "network blocked" in line
+        line += "; (Linux: only the network is isolated)"
+    print("broker sandbox (%s): %s: %s%s" % (box, "PASS" if ok else "FAIL", tc.escape_text(line),
+                                             "" if store_file else "; read-store not probed (empty store)"))
     return 0 if ok else 1
 
 

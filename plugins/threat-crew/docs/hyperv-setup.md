@@ -103,11 +103,18 @@ Mac; they do not isolate anything.
    known_hosts = ~/.ssh/threat-crew-known_hosts
    ```
 
-5. `/threat-crew:health` (or `python3 <threat-crew>/bin/vm.py check`) must
+5. Before the golden checkpoint, test the outside-the-guest egress block on its
+   own: as root in the VM, `systemctl stop nftables`, then
+   `curl -m 5 https://example.com` and `getent hosts example.com` must both fail
+   (only the Hyper-V ACLs are in the way now), then `systemctl start nftables`.
+   The agent's selftest cannot tell the two layers apart.
+6. `/threat-crew:health` (or `python3 <threat-crew>/bin/vm.py check`) must
    show: the channel answers `list`, `id` is refused, a pty is refused, and
    `selftest` passes (a DNS lookup and outbound TCP connects fail from inside
    the VM; tool versions listed; `/srv/tc` noexec,nodev,nosuid; bubblewrap
-   blocks the network for profile runs).
+   starts and blocks the network for profile runs). Without bubblewrap the
+   selftest fails and the agent refuses to run profiles; to accept rlimits only,
+   create the root-owned marker `/opt/tc/allow-no-bwrap` (not recommended).
 
 ## 4. Clean state per case
 
@@ -158,9 +165,11 @@ review any `tc-egress-drop` line: it is an outbound attempt from the VM.
 
 ## 7. Known limits
 
-- Tools run as `tcbroker`, which owns `/srv/tc/in`. Without bubblewrap a
+- Tools run as `tcbroker`, which owns `/srv/tc/in`. With bubblewrap (required
+  unless `/opt/tc/allow-no-bwrap` exists) each run sees only its own sample,
+  read-only, and has no network; with the marker and no bubblewrap a
   compromised parser could tamper with other stored samples (not with
-  `/opt/tc`); with bubblewrap each run sees only its own sample, read-only.
+  `/opt/tc`).
   A throwaway uid per run would be stronger still and is not implemented.
 - The agent's timeout path was not exercised in the spike, nor the
   bubblewrap wrapper, the put limits or the tmpfs mount check (added after

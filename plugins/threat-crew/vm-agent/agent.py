@@ -51,8 +51,11 @@ MAX_STORED = 500                 # samples in <root>/in
 MAX_STORE_BYTES = 4 * 1024 ** 3  # total bytes in <root>/in
 PUT_RATE = (30, 60)              # at most 30 puts per 60 seconds
 BWRAP = "/usr/bin/bwrap"
-SHA_RE = re.compile(r"^[0-9a-f]{64}$")
-ARG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+# root-owned marker: run profiles with rlimits only when bubblewrap is missing
+# (selftest then passes with a warning instead of failing)
+ALLOW_NO_BWRAP = OPT + "/allow-no-bwrap"
+SHA_RE = re.compile(r"^[0-9a-f]{64}\Z")
+ARG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}\Z")
 GiB = 1024 ** 3
 ARCHIVE_PASSWORD = "infected"
 
@@ -216,7 +219,7 @@ def confine(argv, sample, work):
     rlimits only (the VM's egress rules still apply). A bwrap that fails to
     start fails the run; there is no silent fallback."""
     if not os.path.exists(BWRAP):
-        return argv, "rlimits only"
+        return argv, "rlimits only"  # cmd_run checked ALLOW_NO_BWRAP first
     return [BWRAP, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
             "--tmpfs", ROOT, "--ro-bind", sample, sample, "--bind", work, work,
             "--unshare-all", "--die-with-parent", "--new-session", "--chdir", work, "--"] + argv, "bwrap"
@@ -264,6 +267,9 @@ def cmd_run(profile, sha, arg):
         refuse("unknown yara ruleset")
     if not installed(profile):
         refuse("profile not installed in this VM")
+    if not os.path.exists(BWRAP) and not os.path.exists(ALLOW_NO_BWRAP):
+        refuse("bubblewrap is not installed in this VM (install it, or create %s to accept rlimits only)"
+               % ALLOW_NO_BWRAP)
     in_dir, work_dir = dirs()
     path = os.path.join(in_dir, sha)
     if not os.path.isfile(path):
@@ -415,6 +421,7 @@ def cmd_selftest():
     dns, tcp = egress_blocked()
     print("dns: %s" % ("blocked" if dns else "OPEN"))
     print("tcp: %s" % ("blocked" if tcp else "OPEN"))
+    sandbox_ok = True
     opts = mount_options(ROOT).split(",")
     missing = [o for o in ("noexec", "nodev", "nosuid") if o not in opts]
     print("store mount: %s" % ("noexec,nodev,nosuid" if not missing else "WARNING missing " + ",".join(missing)))
@@ -429,13 +436,19 @@ def cmd_selftest():
             except (OSError, subprocess.SubprocessError):
                 return -1
         if rc_of(probe[:probe.index("--") + 1] + ["/bin/true"]) != 0:
-            print("profile sandbox: WARNING bwrap does not start (profiles will fail)")
+            print("profile sandbox: FAIL bwrap does not start (profiles will fail)")
+            sandbox_ok = False
         elif rc_of(probe) == 0:
-            print("profile sandbox: WARNING bwrap probe connected out")
+            print("profile sandbox: FAIL bwrap probe connected out")
+            sandbox_ok = False
         else:
             print("profile sandbox: bwrap, no network")
+    elif os.path.exists(ALLOW_NO_BWRAP):
+        print("profile sandbox: WARNING bubblewrap not installed, rlimits only (%s present)" % ALLOW_NO_BWRAP)
     else:
-        print("profile sandbox: WARNING bubblewrap not installed (rlimits only)")
+        print("profile sandbox: FAIL bubblewrap not installed (or create %s to accept rlimits only)"
+              % ALLOW_NO_BWRAP)
+        sandbox_ok = False
     for name in sorted(PROFILES):
         if not installed(name):
             print("tool %s: not installed" % name)
@@ -450,8 +463,8 @@ def cmd_selftest():
             except (OSError, subprocess.SubprocessError):
                 ver = "installed (version unknown)"
         print("tool %s: %s" % (name, ver))
-    ok = dns and tcp
-    print("selftest: %s" % ("PASS" if ok else "FAIL egress is open"))
+    ok = dns and tcp and sandbox_ok
+    print("selftest: %s" % ("PASS" if ok else "FAIL egress is open" if not (dns and tcp) else "FAIL profile sandbox"))
     return 0 if ok else 4
 
 

@@ -35,10 +35,17 @@ VM_PROFILES = ("file", "strings", "yara", "capa", "floss", "olevba", "oleid", "m
                "binwalk-scan", "ssdeep", "r2-info", "rizin-info", "ghidra-headless", "speakeasy", "unpack")
 VERBS = ("list", "wipe", "profiles", "selftest")
 MAX_OUT = 2 * 1024 * 1024 + 4096
-HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$")
-USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
-ARG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
-RESET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}\Z")
+USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}\Z")
+ARG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}\Z")
+RESET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
+WORD_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}\Z")
+# what each verb may print back; any other line from the VM is dropped
+SHAPES = {"list": re.compile(r"^[0-9a-f]{64} \d+\Z"),
+          "profiles": re.compile(r"^[a-z0-9][a-z0-9-]{0,31}( \[ruleset=[a-z0-9][a-z0-9_-]{0,39}\])?\Z"),
+          "put": re.compile(r"^(stored|exists) [0-9a-f]{64}( \d+)?\Z"),
+          "wipe": re.compile(r"^wiped \d+\Z"),
+          "selftest": re.compile(r"^[a-z][a-z -]{0,30}: [A-Za-z0-9 .,;:()/_+=@\[\]-]{0,160}\Z")}
 
 
 class Bad(Exception):
@@ -92,7 +99,7 @@ def ssh_argv(s, words, tty=False):
 def remote(s, words, stdin_bytes=None, timeout=900, tty=False):
     """(rc, stdout bytes capped, stderr text). Every word was validated by the caller."""
     for w in words:
-        if not re.match(r"^[a-z0-9][a-z0-9_-]{0,63}$", w) and not tc.SHA_RE.match(w) and not RESET_RE.match(w):
+        if not WORD_RE.match(w) and not tc.SHA_RE.match(w) and not RESET_RE.match(w):
             raise Bad("refusing to send %r" % w)
     p = subprocess.Popen(ssh_argv(s, words, tty), stdin=subprocess.PIPE if stdin_bytes is not None else
                          subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -123,6 +130,16 @@ def remote(s, words, stdin_bytes=None, timeout=900, tty=False):
         p.kill()
         rc = p.wait()
     return rc, bytes(out), tc.escape_text(err.decode("utf-8", "replace"))[-2000:]
+
+
+def shaped(verb, out):
+    """The VM's answer, escaped, keeping only lines of the verb's expected shape."""
+    rx = SHAPES.get(verb)
+    lines = tc.escape_text(out.decode("utf-8", "replace")).splitlines()
+    kept = [ln for ln in lines if rx is None or rx.match(ln)][:500]
+    dropped = len(lines) - len(kept)
+    return "\n".join(kept + (["[tc] %d unexpected line%s from the VM dropped" % (dropped, "" if dropped == 1 else "s")]
+                              if dropped else []))
 
 
 def repo_of(a):
@@ -158,8 +175,8 @@ def cmd_check(s):
     ok &= good
     lines.append("pty: %s" % ("refused" if good else "FAIL: a pty was not refused"))
     rc, out, err = remote(s, ["selftest"], timeout=120)
-    text = tc.escape_text(out.decode("utf-8", "replace"))
-    good = rc == 0 and "selftest: PASS" in text
+    text = shaped("selftest", out)
+    good = rc == 0 and "selftest: PASS" in text.splitlines()
     ok &= good
     lines.append("selftest: %s" % ("PASS" if good else "FAIL"))
     lines += ["  " + ln for ln in text.strip().splitlines()[:40]]
@@ -224,20 +241,22 @@ def main(argv):
             if not RESET_RE.match(s["command"]):
                 raise Bad("[vm] reset_command is missing or not a plain name")
             rc, out, err = remote(s, [s["command"]], timeout=300)
-            print(tc.escape_text(out.decode("utf-8", "replace")).strip()[-2000:] or "reset rc=%s" % rc)
+            print("reset: %s (rc %s)" % ("done" if rc == 0 else "FAILED", rc))
             return 0 if rc == 0 else 1
         s = settings(repo)
         if verb == "check" and not args:
             return cmd_check(s)
         if verb in VERBS and not args:
             rc, out, err = remote(s, [verb], timeout=180)
-            sys.stdout.write(tc.escape_text(out.decode("utf-8", "replace")))
+            text = shaped(verb, out)
+            if text:
+                print(text)
             if rc:
-                sys.stderr.write(err + "\n")
+                sys.stderr.write(err[-300:] + "\n")
             return 0 if rc == 0 else 1
         if verb == "put" and len(args) == 2 and args[0] == "--sample" and tc.SHA_RE.match(args[1]):
             rc, out, err = remote(s, ["put", args[1]], stdin_bytes=sample_bytes(args[1]), timeout=600)
-            print(tc.escape_text(out.decode("utf-8", "replace")).strip() or err.strip())
+            print(shaped("put", out) or err.strip()[-300:])
             return 0 if rc == 0 else 1
         if verb == "run":
             return cmd_run(s, args + (["--repo", repo_arg["--repo"]] if repo_arg else []))

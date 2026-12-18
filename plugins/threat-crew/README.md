@@ -123,8 +123,9 @@ only `case.json`, `brief.md`, `report.md`, `iocs.json`, `notes.md`,
 `rules/*.yar` and `rules/*.yml` in the case (`dumps/` git-ignored and untracked);
 report sections Summary, Scope, Findings, IOCs, Method and Limitations; every
 finding citing evidence that resolves to an existing dump line; no live URL,
-IPv4, domain or email in prose (literal indicators belong in iocs.json and
-rules/); no markdown image links; YARA rules that compile, hit the case's samples
+IPv6, IPv4, domain or email in prose, `//host` included (literal indicators
+belong in iocs.json and rules/; a pattern heuristic, not a parser); no markdown
+or HTML images and no link reference definitions; YARA rules that compile, hit the case's samples
 and none of the optional clean corpus, run through the broker's sandbox (`yara
 not verified` when yara is not installed); Sigma rules passing `sigma check`
 (`sigma not verified` otherwise); every deliverable **CONFIRMED** by the
@@ -140,9 +141,9 @@ lines, 2000 bytes a line) or the review cannot confirm it.
 
 | Where | Rule |
 |---|---|
-| every session | Bash naming the samples store (literal, realpath, `~`, `$HOME`, `${HOME}`; quotes and backslashes stripped; case-insensitive on macOS) is denied, except exactly `python3 -I <this plugin>/bin/extract.py ...`; Read, Grep, Glob, Write, Edit and NotebookEdit under the store are denied for every agent |
+| every session | Bash naming the samples store (literal, realpath, `~`, `$HOME`, `${HOME}`; quotes and backslashes stripped; case-insensitive on macOS) is denied, except exactly `python3 -I <this plugin>/bin/extract.py ...`; Read, Grep, Glob, Write, Edit and NotebookEdit under the store are denied for every agent, and so are Grep and Glob rooted at a directory that contains the store (`~`, say) |
 | `THREAT_CREW=on` | WebFetch and WebSearch denied unless `THREAT_CREW_WEB=on`; Bash naming security-advisor's ledger or overrides, or threat-crew's state, denied; main-session writes to `.threat-crew/`, `.claude/settings*.json` and both plugins' state denied; analyst dispatch checked (case line, valid case.json, no worktree, model opus or none, case not blocked); the reviewer dispatched without a model |
-| analysts | only Read, Grep, Glob and Write; reads under their own case folder and the case's read roots (absolute paths, no `..` in patterns); writes only the five deliverable kinds in their own case folder, no symlinks |
+| analysts | only Read, Grep, Glob and Write; reads under their own case folder and the case's read roots (absolute paths, no `..` in patterns; a read root that contains the store is ignored); writes only the five deliverable kinds in their own case folder, no symlinks |
 | lockout | three counted denials lock an analyst out (every further call denied: "stop and report NEEDS-ANSWER"); three in a case block further dispatch until you run `python3 <threat-crew>/bin/guard.py clear-case <slug>` in a terminal |
 
 Fail closed: the guard prints a verdict only as exit 0 with no output (it never
@@ -169,9 +170,13 @@ rc or config loads), rlimits, a timeout and a 2 MiB output cap, writing
 `sandbox-exec` with a profile that denies the network, writes outside the run
 directory, reads under your home other than the sample, the rules and the tool,
 exec outside system and tool prefixes, Apple events and LaunchServices; on Linux
-it runs under `unshare -rn`. Without a sandbox it refuses (Linux can opt out with
-`[broker] linux_unsandboxed = yes`). `broker.py selftest` proves the sandbox
-blocks each of those. Unknown tool = not runnable; adding one is a registry
+it runs under `unshare -rn`, which isolates the network only. Without a sandbox it
+refuses (Linux can opt out with `[broker] linux_unsandboxed = yes`), and it
+refuses a tool whose install root is `/` or contains your home directory.
+`broker.py selftest` probes from inside the sandbox: on macOS the network, a
+write outside the run directory, reads under your home, of the store and of
+`/private/tmp`, and exec of `open` and `launchctl` must all be blocked; on Linux
+the network. It does not prove that every other escape route is closed. Unknown tool = not runnable; adding one is a registry
 entry plus a test. Nothing executes a sample on the host, uploads anything,
 contacts an IOC or installs a tool mid-case. Public intel lookups (VirusTotal,
 MalwareBazaar, OTX, passive DNS, whois) are off in 0.1.0.
@@ -182,7 +187,11 @@ first, Ghidra headless with your own scripts only, real archive extraction with
 `bin/vm.py`: `ssh -F none` with only the broker key, no agent, no forwarding, no
 tty, BatchMode and a pinned known_hosts file, to a forced-command agent
 (`vm-agent/agent.py`) that accepts `put`, `run`, `list`, `wipe`, `profiles` and
-`selftest` and nothing else. The production VM is a Linux server VM on a separate
+`selftest` and nothing else. In the VM each run is confined by bubblewrap (no
+network, only its own sample visible); without bubblewrap the agent refuses to
+run profiles and its selftest fails, unless a root-owned `/opt/tc/allow-no-bwrap`
+marker accepts rlimits only. vm.py keeps only output lines of the expected shape
+for `list`, `profiles`, `put`, `wipe` and `selftest`. The production VM is a Linux server VM on a separate
 Windows Hyper-V machine, REMnux preferred; setup, egress ACLs outside the guest,
 clean checkpoints and the reset endpoint are in
 [docs/hyperv-setup.md](docs/hyperv-setup.md).
@@ -200,6 +209,9 @@ clean checkpoints and the reset endpoint are in
 - **Host parsers see hostile bytes.** The extractor is our own static code; the
   broker's host profiles are third-party parsers, sandboxed but on the host.
   Prefer the VM profiles for anything you distrust.
+- **Code Mode is assumed, not verified.** In a Code Mode session the guard relies
+  on tool calls made inside REPL scripts firing PreToolUse under their own names
+  (Bash, Read, Write); this was not verified live for threat-crew.
 - **Labels are not work.** Intake checks the declared `case_type`; the
   orchestrator and the reviewer still judge the substance.
 - **The review proof covers what security-advisor's ledger records** (a

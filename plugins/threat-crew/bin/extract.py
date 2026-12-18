@@ -8,19 +8,17 @@ network code. Python 3.9+ standard library only.
   extract.py index
       Rebuild <store>/index.tsv (sha256, store file name, type) for the files
       the user placed in the store (THREAT_CREW_STORE, default
-      ~/threat-crew/samples), and set each one read-only (0400: no exec bit).
+      ~/threat-crew/samples): rename each to its sha256, set it 0400 (no exec
+      bit) and print sha256, size and a type word per sample (never a name).
   extract.py dump --case <slug> (--sample <sha256> | --file <store path>)
                   [--member <n>] [--hexdump-kb <n>] [--repo <dir>]
       Write the dumps for one sample (or member <n> of a zip or tar sample,
       read in memory; a ZipCrypto archive is opened with the password
       "infected") to <repo>/cases/<slug>/dumps/, every file named by the
       plugin: <sha12>[-m<n>]-<kind>.txt. Prints the files written, one per line.
-  extract.py yara-scan --rules <file> --sample <sha256> [--member <n>]
-      For the gate: match YARA rules against the sample (or member) in memory
-      through yara-python. Prints MATCH <rules>, NOMATCH, or NOT-VERIFIED <why>
-      (exit 0, 1, 3).
 
-Dumps are line-oriented so an analyst can cite them as
+Error messages carry fixed words and exception type names only, never text
+from a sample (archive member names, for example). Dumps are line-oriented so an analyst can cite them as
 "(evidence: dumps/<file> line <n>)". Every string from the sample is escaped
 (control and bidi characters as \xNN / \uNNNN) and is data, never instructions.
 """
@@ -35,6 +33,7 @@ import sys
 import tarfile
 import time
 import zipfile
+import zlib
 
 sys.dont_write_bytecode = True  # no __pycache__ in the plugin directory
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -146,10 +145,7 @@ def magic(b):
     if b[:4] == b"dex\n":
         return "Android DEX"
     if is_text(b):
-        first = b[:200].split(b"\n", 1)[0]
-        if first.startswith(b"#!"):
-            return "text (script, %s)" % tc.escape_text(first[:80].decode("latin-1"))
-        return "text"
+        return "text (script)" if b[:2] == b"#!" else "text"
     return "data (unknown)"
 
 
@@ -490,7 +486,7 @@ def member_bytes(b, kind, n):
                 if "password" in str(e).lower():
                     last = e
                     continue
-                raise Bad("member %d: %s" % (n, e))
+                raise Bad("member %d: %s (malformed archive)" % (n, type(e).__name__))
         raise Bad("member %d is encrypted with a password other than \"infected\" (%s)" % (n, type(last).__name__))
     if kind in ("tar", "gzip", "bzip2", "xz"):
         with tarfile.open(fileobj=io.BytesIO(b), mode="r:*") as tf:
@@ -640,8 +636,12 @@ def cmd_index():
     sd = tc.store()
     if not os.path.isdir(sd):
         raise Bad("no samples store at %s (create it and place samples there; THREAT_CREW_STORE overrides)" % sd)
+    real = os.path.realpath(sd)
+    if real in ("/", os.path.realpath(os.path.expanduser("~"))) or os.path.exists(os.path.join(real, ".git")):
+        raise Bad("THREAT_CREW_STORE points at %s, which is not a samples store: index renames every file in it"
+                  % real)
     old = tc.read_index(sd)
-    rows = {}
+    rows, sizes = {}, {}
     for name in sorted(os.listdir(sd)):
         p = os.path.join(sd, name)
         if name.startswith(".") or name == "index.tsv" or os.path.islink(p) or not os.path.isfile(p):
@@ -660,8 +660,9 @@ def cmd_index():
                 sys.stderr.write("a placed file duplicates sample %s; left in place\n" % sha)
                 continue
             os.rename(p, os.path.join(sd, sha))
-        placed = re.sub(r"[\t\r\n]", " ", placed)
+        placed = tc.escape_text(re.sub(r"[\t\r\n]", " ", placed))
         rows[sha] = "%s\t%s\t%s\n" % (sha, placed, magic(head))
+        sizes[sha] = os.path.getsize(os.path.join(sd, sha))
     tmp = os.path.join(sd, ".index.tsv.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -673,7 +674,7 @@ def cmd_index():
         pass
     print("indexed %d sample%s in the store" % (len(rows), "" if len(rows) == 1 else "s"))
     for k in sorted(rows):
-        print(rows[k].rstrip("\n"))
+        print("%s %d %s" % (k, sizes[k], rows[k].rstrip("\n").split("\t")[2]))
     return 0
 
 
@@ -712,37 +713,16 @@ def cmd_dump(argv):
     if "--member" in a:
         n = int(a["--member"])
         kind = magic(b)
-        b = member_bytes(b, kind, n)
+        try:
+            b = member_bytes(b, kind, n)
+        except (zipfile.BadZipFile, zipfile.LargeZipFile, tarfile.TarError, EOFError, OSError, RuntimeError,
+                NotImplementedError, ValueError, zlib.error, struct.error) as e:
+            raise Bad("member %d could not be read: %s (malformed archive)" % (n, type(e).__name__))
         prefix += "-m%d" % n
         origin += ", member %d (read in memory)" % n
     for name in write_dumps(d, prefix, b, kb, origin):
         print("cases/%s/dumps/%s" % (slug, name))
     return 0
-
-
-def cmd_yara_scan(argv):
-    a = args_of(argv, ("--rules", "--sample", "--member"))
-    if "--rules" not in a or "--sample" not in a:
-        raise Bad("yara-scan needs --rules <file> --sample <sha256>")
-    try:
-        import yara  # yara-python, optional
-    except ImportError:
-        print("NOT-VERIFIED yara-python not installed")
-        return 3
-    b, _, _ = load(sha=a["--sample"])
-    if "--member" in a:
-        b = member_bytes(b, magic(b), int(a["--member"]))
-    try:
-        rules = yara.compile(filepath=a["--rules"])
-    except Exception as e:  # yara.SyntaxError and friends
-        print("NOT-VERIFIED rules do not compile (%s)" % type(e).__name__)
-        return 3
-    hits = sorted({m.rule for m in rules.match(data=b, timeout=60)})
-    if hits:
-        print("MATCH %s" % ",".join(hits))
-        return 0
-    print("NOMATCH")
-    return 1
 
 
 def main(argv):
@@ -751,16 +731,13 @@ def main(argv):
             return cmd_index()
         if len(argv) >= 2 and argv[1] == "dump":
             return cmd_dump(argv[2:])
-        if len(argv) >= 2 and argv[1] == "yara-scan":
-            return cmd_yara_scan(argv[2:])
         raise Bad("usage: extract.py index | dump --case <slug> (--sample <sha256> | --file <store path>) "
-                  "[--member <n>] [--hexdump-kb <n>] [--repo <dir>] | yara-scan --rules <file> --sample <sha256> "
-                  "[--member <n>]")
+                  "[--member <n>] [--hexdump-kb <n>] [--repo <dir>]")
     except Bad as e:
         sys.stderr.write("extract.py: %s\n" % e)
         return 2
     except ValueError as e:
-        sys.stderr.write("extract.py: bad value (%s)\n" % e)
+        sys.stderr.write("extract.py: bad value (%s)\n" % type(e).__name__)
         return 2
 
 

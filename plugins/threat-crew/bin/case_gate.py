@@ -27,7 +27,8 @@ WHOLE_LINES, WHOLE_LINE_BYTES, WHOLE_BYTES = 2000, 2000, 100 * 1024  # security-
 DUMP_RE = r"dumps/[A-Za-z0-9][A-Za-z0-9._-]{0,120}"
 CITE_RE = re.compile(r"\(evidence:\s*(" + DUMP_RE + r"\s+line\s+\d+(?:\s*[;,]\s*" + DUMP_RE + r"\s+line\s+\d+)*)\)")
 ONE_CITE_RE = re.compile(r"(" + DUMP_RE + r")\s+line\s+(\d+)")
-URL_RE = re.compile(r"(?i)\b(?:https?|ftps?|sftp|wss?|file|smb)://")
+# a scheme, or a scheme-relative //host.tld
+URL_RE = re.compile(r"(?i)\b(?:https?|ftps?|sftp|wss?|file|smb)://|(?<![A-Za-z0-9:/])//[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 IPV4_RE = re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\.?\d)")
 TLDS = ("com|net|org|info|biz|io|ru|cn|su|top|xyz|online|site|club|pw|cc|tk|ml|ga|cf|gq|us|uk|de|fr|nl|br|in|me|"
         "tv|ws|onion|co|live|shop|app|dev|cloud|link|click|icu|space|website|store|tech|lol|today|ir|kp|ua|by|kz|"
@@ -35,8 +36,13 @@ TLDS = ("com|net|org|info|biz|io|ru|cn|su|top|xyz|online|site|club|pw|cc|tk|ml|g
 # lowercase only: PascalCase .NET names (System.Net.WebClient) are not domains
 DOMAIN_RE = re.compile(r"(?<![A-Za-z0-9_\-.@/])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:" + TLDS +
                        r")(?![A-Za-z0-9_\-])(?!\.[a-z])")
+DOMAIN_UP_RE = re.compile(r"(?<![A-Za-z0-9_\-.@/])(?:[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?\.)+(?:" + TLDS.upper() +
+                          r")(?![A-Za-z0-9_\-])(?!\.[A-Za-z])")
+IPV6_RE = re.compile(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{1,4}:){3,7}[0-9A-Fa-f]{1,4}(?![0-9A-Fa-f:])"
+                     r"|(?<![0-9A-Fa-f:])[0-9A-Fa-f]{1,4}::(?:[0-9A-Fa-f]{1,4}:?){1,6}(?![0-9A-Fa-f:])")
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
-IMAGE_RE = re.compile(r"!\[[^\]]*\]\s*\(|<img\b", re.I)
+# inline and reference-style images, HTML images, and link reference definitions
+IMAGE_RE = re.compile(r"(?im)!\[[^\]]*\]\s*[(\[]|<img\b|^[ ]{0,3}\[[^\]\n]+\]:[ \t]*<?(?:[a-z][a-z0-9+.-]*:|//|www\.)")
 
 
 def safe(s, n=80):
@@ -50,6 +56,8 @@ class Gate:
         self.fails, self.notes, self.facts = [], [], {}
 
     def fail(self, why):
+        # one line, escaped and capped: the GATE line is quoted word for word
+        why = tc.escape_text(str(why)).replace("\n", " ").replace("\t", " ")[:240]
         self.fails.append(why)
         self.log("FAIL " + why)
 
@@ -73,7 +81,7 @@ class Gate:
     def metadata(self):
         meta, why = tc.load_case(self.repo, self.slug)
         if meta is None:
-            self.fail("case metadata: " + why)
+            self.fail("case metadata: " + why[:200])
             return {}
         self.facts.update(case_type=meta["case_type"], use=meta["use"], isolation=meta["isolation"])
         return meta
@@ -166,8 +174,11 @@ class Gate:
             if rel not in PROSE:
                 continue
             text = self.read(rel)
-            for name, rx in (("URL", URL_RE), ("IPv4", IPV4_RE), ("domain", DOMAIN_RE), ("email", EMAIL_RE)):
+            for name, rx in (("URL", URL_RE), ("IPv4", IPV4_RE), ("IPv6", IPV6_RE), ("domain", DOMAIN_RE),
+                             ("domain", DOMAIN_UP_RE), ("email", EMAIL_RE)):
                 hits = rx.findall(text)
+                if name == "IPv6":  # a MAC address is not an IPv6 address
+                    hits = [h for h in hits if not re.match(r"^(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\Z", h)]
                 if hits:
                     live += len(hits)
                     self.fail("%s has %d live %s indicator%s (defang prose: hxxp, 203.0.113[.]5, evil[.]com, "
@@ -180,7 +191,8 @@ class Gate:
             if rel == "case.json":
                 continue
             if IMAGE_RE.search(self.read(rel)):
-                self.fail("%s has a markdown image link or <img> (it would fetch from the network when viewed)" % rel)
+                self.fail("%s has a markdown image, an <img> or a link reference definition (it could fetch from "
+                          "the network when viewed)" % rel)
 
     def iocs(self, rels):
         if "iocs.json" in rels:
@@ -214,15 +226,16 @@ class Gate:
             path = os.path.join(self.case, r)
             try:
                 broker.check_yara_rules(path)
-            except broker.Bad as e:
-                self.fail("%s: %s" % (r, e))
+            except broker.Bad:
+                self.fail("%s: include, or an import outside the allow-list (%s)" % (r, ", ".join(broker.YARA_IMPORTS)))
                 continue
             hit = False
             for sha in samples:
                 try:
                     out, rc, trailer = broker.run_profile("yara", broker.sample_checked(sha), path, self.repo)
                 except broker.Bad as e:
-                    self.fail("%s: yara could not run (%s)" % (r, e))
+                    self.log("yara could not run: %s" % e)
+                    self.fail("%s: yara could not run (see the log)" % r)
                     break
                 self.log("yara %s on %s: rc %s, %s" % (r, sha[:12], rc, trailer))
                 if rc != 0:
@@ -256,7 +269,8 @@ class Gate:
             try:
                 out, rc, trailer = broker.run_profile("sigma-check", None, os.path.join(self.case, r), self.repo)
             except broker.Bad as e:
-                self.fail("%s: sigma could not run (%s)" % (r, e))
+                self.log("sigma could not run: %s" % e)
+                self.fail("%s: sigma could not run (see the log)" % r)
                 continue
             self.log("sigma check %s: rc %s %s" % (r, rc, trailer))
             if rc != 0:

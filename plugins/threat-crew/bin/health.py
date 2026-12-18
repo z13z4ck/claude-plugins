@@ -55,12 +55,30 @@ def canary(repo):
     pass a harmless command with no output. State goes to a throwaway home."""
     sh = os.path.join(tc.BIN, "guard.sh")
     with tempfile.TemporaryDirectory(prefix="tc-canary-") as home:
-        env = dict(os.environ, THREAT_CREW_HOME=home, THREAT_CREW="on")
+        home = os.path.realpath(home)
+        # a throwaway case repo and analyst transcript, so the Write is judged
+        # by the write-scope rule itself, not denied for a missing binding
+        crepo = os.path.join(home, "repo")
+        os.makedirs(os.path.join(crepo, ".git"))
+        os.makedirs(os.path.join(crepo, ".threat-crew"))
+        os.makedirs(os.path.join(crepo, "cases", "canary"))
+        with open(os.path.join(crepo, ".threat-crew", "config"), "w") as f:
+            f.write("[threat-crew]\nuse = internal\n")
+        with open(os.path.join(crepo, "cases", "canary", "case.json"), "w") as f:
+            json.dump({"case": "canary", "case_type": "malware-analysis", "use": "internal", "isolation": "host",
+                       "samples": [], "read_roots": []}, f)
+        os.makedirs(os.path.join(home, "t", "canary", "subagents"))
+        with open(os.path.join(home, "t", "canary", "subagents", "agent-acanary.jsonl"), "w") as f:
+            f.write(json.dumps({"type": "user", "message": {"role": "user",
+                                                            "content": "Case folder: cases/canary/\n"}}) + "\n")
+        env = dict(os.environ, THREAT_CREW_HOME=os.path.join(home, "tc"), THREAT_CREW="on",
+                   CLAUDE_PROJECT_DIR=crepo)
         store = tc.store()
         bash = json.dumps({"session_id": "canary", "tool_name": "Bash", "cwd": repo or "/",
                            "tool_input": {"command": "ls %s/threat-crew-canary" % store}}).encode()
         write = json.dumps({"session_id": "canary", "agent_id": "acanary", "agent_type": "threat-crew:analyst",
-                            "tool_name": "Write", "cwd": repo or "/", "tool_use_id": "t1",
+                            "tool_name": "Write", "cwd": crepo, "tool_use_id": "t1",
+                            "transcript_path": os.path.join(home, "t", "canary.jsonl"),
                             "tool_input": {"file_path": os.path.join(home, "outside.txt"), "content": "x"}}).encode()
         benign = json.dumps({"session_id": "canary", "tool_name": "Bash", "cwd": repo or "/",
                              "tool_input": {"command": "echo hello"}}).encode()
@@ -70,8 +88,8 @@ def canary(repo):
     problems = []
     if rc1 != 2:
         problems.append("a Bash command naming the store was not denied")
-    if rc2 != 2:
-        problems.append("an analyst Write outside its case was not denied")
+    if rc2 != 2 or "outside your case folder" not in err2:
+        problems.append("an analyst Write outside its case was not denied by the write-scope rule")
     if rc3 != 0 or out3.strip():
         problems.append("a harmless command was not passed silently")
     return problems

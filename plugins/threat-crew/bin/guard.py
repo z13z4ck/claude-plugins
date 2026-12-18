@@ -23,7 +23,8 @@ Rules (README: an accident guard on text and paths, not containment):
   every session   Bash text naming the samples store is denied (except the strict
                   "python3 -I <this plugin>/bin/extract.py ..." form); Read, Grep,
                   Glob, Write, Edit, MultiEdit and NotebookEdit under the store
-                  are denied for every agent, main session included.
+                  are denied for every agent, main session included, and so are Grep
+                  and Glob rooted at a directory that contains the store.
   THREAT_CREW=on  WebFetch/WebSearch denied unless THREAT_CREW_WEB=on; Bash that
                   names security-advisor's ledger or overrides, or threat-crew's
                   own state, denied; main-session writes to .threat-crew/,
@@ -204,6 +205,16 @@ def in_store(real):
     return False
 
 
+def contains_store(real):
+    """True when a search rooted at real would walk into the store."""
+    r = norm(real)
+    for s in stores():
+        for form in {s, os.path.realpath(s)}:
+            if tc.under(norm(form), r):
+                return True
+    return False
+
+
 def store_forms():
     home = os.path.expanduser("~").rstrip("/")
     forms = set()
@@ -333,14 +344,16 @@ def analyst_case(inp, state):
     case_dir = os.path.join(root, "cases", slug)
     roots = [case_dir]
     for r in meta.get("read_roots") or []:
-        if isinstance(r, str) and r.startswith("/") and not in_store(os.path.realpath(r)):
-            roots.append(os.path.realpath(r))
+        real = os.path.realpath(r) if isinstance(r, str) and r.startswith("/") else None
+        if real and not in_store(real) and not contains_store(real):
+            roots.append(real)
     return root, slug, case_dir, roots
 
 
 def check_analyst_read(tool, ti, cwd, roots):
     def ok(real):
-        return any(tc.under(real, r) for r in roots) and not in_store(real)
+        return (any(tc.under(real, r) for r in roots) and not in_store(real)
+                and not (tool in ("Grep", "Glob") and contains_store(real)))
 
     for key in ("file_path", "path"):
         v = ti.get(key)
@@ -473,6 +486,9 @@ def main_session(inp, tool, ti):
                     raise Deny("canary", "canary denied: the store guard is live")
                 raise Deny("store", "%s under the samples store: samples are read only by extract.py and the "
                                     "broker" % tool, p)
+            if tool in ("Grep", "Glob") and contains_store(p):
+                raise Deny("store", "%s rooted at a directory that contains the samples store: give a narrower "
+                                    "path" % tool, p)
         if act and tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
             p = resolve(ti.get("file_path") or ti.get("notebook_path") or "", cwd)
             root = case_root(inp)
@@ -481,9 +497,9 @@ def main_session(inp, tool, ti):
                                         or os.path.expanduser("~/.claude/security-advisor"))]
             if root:
                 guarded.append(os.path.join(root, ".threat-crew"))
-            if any(tc.under(p, g) for g in guarded) or (
-                    root and re.match(r"^settings(\.[A-Za-z0-9_-]+)?\.json$", os.path.basename(p))
-                    and os.path.dirname(p) == os.path.join(root, ".claude")):
+            if any(tc.under(norm(p), norm(g)) for g in guarded) or (
+                    root and re.match(r"^settings(\.[A-Za-z0-9_-]+)?\.json\Z", os.path.basename(p), re.I if DARWIN else 0)
+                    and norm(os.path.dirname(p)) == norm(os.path.join(root, ".claude"))):
                 raise Deny("settings", "the case repo's .threat-crew/ and .claude/settings*.json, and the "
                                        "plugins' state, are for the user to edit", p)
         return
@@ -596,8 +612,8 @@ def _alarm(*_):
 
 
 def clear_case(argv):
-    if not sys.stdin.isatty():
-        sys.stderr.write("clear-case runs only in a terminal, by the user\n")
+    if not sys.stdin.isatty() or os.environ.get("CLAUDECODE"):
+        sys.stderr.write("clear-case runs only in your own terminal, outside Claude Code\n")
         return 2
     if len(argv) != 1 or not tc.SLUG_RE.match(argv[0]):
         sys.stderr.write("usage: guard.py clear-case <slug> (run in the case repo)\n")

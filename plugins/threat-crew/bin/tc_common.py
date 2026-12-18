@@ -31,9 +31,9 @@ ANALYST_TYPES = ("threat-crew:analyst", "threat-crew:analyst-deep")
 ANALYST_TOOLS = ("Read", "Grep", "Glob", "Write")
 REVIEWER = "security-advisor:reviewer"
 
-SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
-SHA_RE = re.compile(r"^[0-9a-f]{64}$")
-RULE_RE = re.compile(r"^rules/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.(?:yar|yml)$")
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}\Z")
+SHA_RE = re.compile(r"^[0-9a-f]{64}\Z")
+RULE_RE = re.compile(r"^rules/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.(?:yar|yml)\Z")
 ANALYST_FILES = ("report.md", "iocs.json", "notes.md")
 CASE_FILES = ("case.json", "brief.md")  # written at intake, never by an analyst
 # The one line every analyst brief carries; the guard binds the analyst to it.
