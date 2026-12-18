@@ -45,12 +45,13 @@ deletes is never re-added; FABLE_ADVISOR_CLAUDE_MD=off opts out).
 Subagents. Claude Code reports a subagent's tool calls with the parent's
 session_id and transcript_path plus agent_id/agent_type; the subagent's own
 transcript is <transcript minus .jsonl>/subagents/agent-<id>.jsonl, every row
-marked isSidechain. Three cases:
+marked isSidechain. Four cases:
   - enforced worker types (FABLE_ADVISOR_SUBAGENTS): their own state file and
     transcript, their own edit tally (no nudge since 1.10.3) and end-of-run hold; never counted for the
     parent, whose own checks (e.g. feature-crew's orchestrator) stay separate
-  - the advisor itself, and legacy builds that passed the subagent transcript
-    as transcript_path: silent
+  - the advisor itself, silent agent types (FABLE_ADVISOR_SILENT_AGENTS, 1.20.0;
+    a type in both lists is silent), and legacy builds that passed the
+    subagent transcript as transcript_path: silent
   - every other subagent (general-purpose, Explore, ...): counted for the
     parent, as before, since it works in the parent's tree
 
@@ -80,6 +81,8 @@ Configuration (environment variables, e.g. via settings.json "env"):
                                 feature-crew:feature-builder-sonnet,
                                 feature-crew:feature-builder-deep and the
                                 same three with -code); none disables
+  FABLE_ADVISOR_SILENT_AGENTS   comma list of subagent types left alone, matched exactly
+                                (threat-crew:analyst,threat-crew:analyst-deep); none disables
   FABLE_ADVISOR_SUBAGENT_STOP   0 disables the worker end-of-run hold
   FABLE_ADVISOR_CLAUDE_MD       0 stops the automatic user CLAUDE.md block
   FABLE_ADVISOR_HOME            state + events.log dir (~/.claude/fable-advisor)
@@ -418,8 +421,12 @@ def enforced(agent_type):
 
 
 def silenced(agent_type):
-    """True for subagent types listed in FABLE_ADVISOR_SILENT_AGENTS."""
-    return _listed(agent_type, CFG.silent)
+    """True for subagent types listed in FABLE_ADVISOR_SILENT_AGENTS, matched
+    exactly: unlike the workers list a match removes scrutiny, so a bare
+    'analyst' (another plugin's, or the user's own) is not silenced by
+    threat-crew:analyst. List a bare name bare to silence it."""
+    t = str(agent_type or "")
+    return bool(t) and t != ADVISOR and t in CFG.silent
 
 
 class Scope:

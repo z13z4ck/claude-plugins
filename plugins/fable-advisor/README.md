@@ -127,7 +127,7 @@ Set these in the environment Claude Code runs in — the `env` block of
 | `FABLE_ADVISOR_STOP_AUDIT` | on, except on Fable/Mythos sessions | `0` disables the end-of-turn hold; `1` keeps it on for a Fable or Mythos session, where it is skipped when unset (1.18.0). On a Fable or Mythos session the pending-edits prompt line and the resume/compact tally's consult line follow it, and so does the edit nudge in `full` mode: `0` or unset keeps them quiet there, `1` restores the normal defaults (`FABLE_ADVISOR_EDIT_WATCH=1` forces the edit nudge on) (1.18.2). |
 | `FABLE_ADVISOR_PROMPT_NUDGE` | `1` | `0` disables per-prompt nudges, the pending-edits line included. Unless `FABLE_ADVISOR_EDIT_WATCH` is set, it also turns the edit nudge back on, since nothing else then flags edits spread over turns. |
 | `FABLE_ADVISOR_SUBAGENTS` | `feature-crew:feature-builder,feature-crew:feature-builder-sonnet,feature-crew:feature-builder-deep,feature-crew:feature-builder-code,feature-crew:feature-builder-sonnet-code,feature-crew:feature-builder-deep-code` | Comma-separated subagent types enforced as workers (plugin-scoped name or bare frontmatter name, compared whole: `feature-builder` matches neither `feature-builder-sonnet` nor `feature-builder-deep`). `none` turns worker enforcement off. Since 1.10.2 the default includes feature-crew's deep worker, since 1.11.0 its Sonnet-tier worker (feature-crew 0.5.0), and since 1.14.0 the `-code` variant of each. If you set this variable, list all six feature-crew workers. |
-| `FABLE_ADVISOR_SILENT_AGENTS` | `threat-crew:analyst,threat-crew:analyst-deep` | Comma-separated subagent types the hooks leave alone entirely (1.20.0; matched like `FABLE_ADVISOR_SUBAGENTS`). `none`, `off`, `0` or an empty value turns the list off. See [Silent agents](#silent-agents). |
+| `FABLE_ADVISOR_SILENT_AGENTS` | `threat-crew:analyst,threat-crew:analyst-deep` | Comma-separated subagent types the hooks leave alone entirely (1.20.0). Matched exactly, unlike `FABLE_ADVISOR_SUBAGENTS`: `threat-crew:analyst` does not silence a bare `analyst` or another plugin's `x:analyst`; list a bare name bare to silence it. `none`, `off`, `0` or an empty value turns the list off. See [Silent agents](#silent-agents). |
 | `FABLE_ADVISOR_SUBAGENT_STOP` | `1` | `0` disables the worker hold; the worker policy stays (workers get no edit nudge since 1.10.3). |
 | `FABLE_ADVISOR_CLAUDE_MD` | `1` | `0`/`off` stops the automatic advisor-policy block in your user-level CLAUDE.md. It does not remove a block already written — `/fable-advisor:claude-md remove` does. |
 | `FABLE_ADVISOR_HOME` | `~/.claude/fable-advisor` | Where `events.log`, per-session state and the CLAUDE.md stamp (`claude-md.json`) live. State files are reaped after 7 days; the stamp is kept. |
@@ -233,6 +233,14 @@ not counted as the parent's consultation, nor does it leave a pending entry
 for the parent's gates. A type listed both here and in
 `FABLE_ADVISOR_SUBAGENTS` is silent: silent wins. Every other agent type, and
 the main session's own policy, gates and nudges, are unchanged.
+
+Limits: a subagent that a silent analyst itself dispatches (`Explore`,
+`general-purpose`) arrives with its own `agent_type` and no parent-agent
+field, so it is treated like any other subagent and its edits still count for
+the parent session. And an advisor or reviewer run that an analyst dispatches
+still writes its `consult-done` line under the parent's session id when it
+ends (no gate reads it without a pending entry), so `bin/consult_triggers.py`
+and the change-share grep count it as that session's consult.
 
 Why: threat-crew's analysts write defensive case reports that its
 orchestrator sends to security-advisor's Mythos reviewer, and threat-crew's

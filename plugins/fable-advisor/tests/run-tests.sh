@@ -2321,9 +2321,17 @@ contains "$(context_of "$HOOK_OUT")" "Advisor policy for this worker" && ok "sil
 
 # Bare frontmatter name, custom lists, and off.
 new_worker sl3 asl3
-worker_hook subagent-start asl3 "analyst"
+# Matched exactly: another plugin's 'analyst' or a bare 'analyst' is not silenced by the default list.
 FABLE_ADVISOR_SUBAGENTS="analyst" worker_hook subagent-start asl3 "analyst"
-[ -z "$HOOK_OUT" ] && ok "silent: bare agent_type 'analyst' matches too" || no "bare analyst not silent" "$HOOK_OUT"
+contains "$(context_of "$HOOK_OUT")" "Advisor policy for this worker" && ok "silent: a bare 'analyst' is not matched by the default list (exact match)" || no "bare analyst silenced" "$HOOK_OUT"
+FABLE_ADVISOR_SILENT_AGENTS="analyst" FABLE_ADVISOR_SUBAGENTS="analyst" worker_hook subagent-start asl3 "analyst"
+[ -z "$HOOK_OUT" ] && ok "silent: a bare name listed bare is silent" || no "bare listed analyst not silent" "$HOOK_OUT"
+new_worker sl3o asl3o
+t_prompt "go"
+for f in a.py b.py c.py d.py; do
+  worker_hook post-tool asl3o "other-plugin:analyst" "\"tool_name\":\"Write\",\"prompt_id\":\"turn-o\",\"tool_input\":{\"file_path\":\"$f\"}"
+done
+grep -q '"d.py"' "$FABLE_ADVISOR_HOME/state/$SID.json" 2>/dev/null && ok "silent: other-plugin:analyst stays inherit (edits count for the parent)" || no "other-plugin:analyst silenced"
 t_prompt "go"
 for f in a.py b.py c.py d.py; do
   FABLE_ADVISOR_SILENT_AGENTS="my:quiet" worker_hook post-tool asl3 "$AN" "\"tool_name\":\"Write\",\"prompt_id\":\"turn-c\",\"tool_input\":{\"file_path\":\"$f\"}"
