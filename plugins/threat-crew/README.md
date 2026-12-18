@@ -38,8 +38,10 @@ own VM for it. A future shell mode will require real isolation.
    state; no Read or Edit of the samples store), git-ignores `cases/*/dumps/` and
    writes `.threat-crew/config` (use, external approval, allowed remotes, clean
    corpus, optional `[vm]`).
-3. Make the samples store: `mkdir -m 700 ~/threat-crew/samples`
-   (`THREAT_CREW_STORE` moves it). Place samples there yourself (password-zipped
+3. Make the samples store: `mkdir -m 700 ~/threat-crew/samples` and
+   `touch ~/threat-crew/samples/.threat-crew-store` (the marker: index renames
+   every file in the store, so it refuses an unmarked directory;
+   `THREAT_CREW_STORE` moves the store). Place samples there yourself (password-zipped
    as usual is fine), then `python3 -I <threat-crew>/bin/extract.py index`: each
    file is renamed to its sha256, set 0400, and listed in `index.tsv` (sha256,
    the name you gave it, type). From then on everything refers to samples by
@@ -124,8 +126,11 @@ only `case.json`, `brief.md`, `report.md`, `iocs.json`, `notes.md`,
 report sections Summary, Scope, Findings, IOCs, Method and Limitations; every
 finding citing evidence that resolves to an existing dump line; no live URL,
 IPv6, IPv4, domain or email in prose, `//host` included (literal indicators
-belong in iocs.json and rules/; a pattern heuristic, not a parser); no markdown
-or HTML images and no link reference definitions; YARA rules that compile, hit the case's samples
+belong in iocs.json and rules/; a pattern heuristic, not a parser: IPv6
+candidates are validated, domains need a TLD from a fixed list that leaves out
+file-extension clashes such as `.zip` and `.sh`); no markdown
+or HTML images, no HTML tag with a fetching attribute (`src`, `poster`, `href`, ...)
+and no link reference definitions; YARA rules that compile, hit the case's samples
 and none of the optional clean corpus, run through the broker's sandbox (`yara
 not verified` when yara is not installed); Sigma rules passing `sigma check`
 (`sigma not verified` otherwise); every deliverable **CONFIRMED** by the
@@ -172,10 +177,15 @@ directory, reads under your home other than the sample, the rules and the tool,
 exec outside system and tool prefixes, Apple events and LaunchServices; on Linux
 it runs under `unshare -rn`, which isolates the network only. Without a sandbox it
 refuses (Linux can opt out with `[broker] linux_unsandboxed = yes`), and it
-refuses a tool whose install root is `/` or contains your home directory.
+refuses a tool whose install root is `/`, contains your home directory or is a
+folder directly in it (`~/.local`, `~/.cargo`). The profile also denies
+name-resolution, pasteboard, keychain and URL-session services, preferences,
+IOKit, and signals to or inspection of other processes; it is still allow-by-
+default, not a full allow-list.
 `broker.py selftest` probes from inside the sandbox: on macOS the network, a
 write outside the run directory, reads under your home, of the store and of
-`/private/tmp`, and exec of `open` and `launchctl` must all be blocked; on Linux
+`/private/tmp`, name resolution, and exec of `open` and `launchctl` must all be
+blocked; on Linux
 the network. It does not prove that every other escape route is closed. Unknown tool = not runnable; adding one is a registry
 entry plus a test. Nothing executes a sample on the host, uploads anything,
 contacts an IOC or installs a tool mid-case. Public intel lookups (VirusTotal,

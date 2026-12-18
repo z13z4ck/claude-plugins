@@ -8,7 +8,7 @@ network code. Python 3.9+ standard library only.
   extract.py index
       Rebuild <store>/index.tsv (sha256, store file name, type) for the files
       the user placed in the store (THREAT_CREW_STORE, default
-      ~/threat-crew/samples): rename each to its sha256, set it 0400 (no exec
+      ~/threat-crew/samples, marked by an empty .threat-crew-store file): rename each to its sha256, set it 0400 (no exec
       bit) and print sha256, size and a type word per sample (never a name).
   extract.py dump --case <slug> (--sample <sha256> | --file <store path>)
                   [--member <n>] [--hexdump-kb <n>] [--repo <dir>]
@@ -25,6 +25,7 @@ from a sample (archive member names, for example). Dumps are line-oriented so an
 
 import hashlib
 import io
+import lzma
 import math
 import os
 import re
@@ -47,6 +48,7 @@ MAX_LIST = 10000
 MAX_TEXT_LINES = 200000
 WRAP = 1000
 ZIP_PASSWORDS = (None, b"infected")
+MARKER = ".threat-crew-store"
 
 
 class Bad(Exception):
@@ -454,7 +456,7 @@ def listing(b, kind):
             return ["format: RAR", "member listing: not available with the Python standard library; "
                     "use a VM profile"]
     except (zipfile.BadZipFile, zipfile.LargeZipFile, tarfile.TarError, EOFError, OSError, ValueError,
-            NotImplementedError) as e:
+            NotImplementedError, zlib.error, lzma.LZMAError, RuntimeError) as e:
         return ["format: %s" % kind, "listing stopped: %s (malformed archive)" % type(e).__name__]
     return None
 
@@ -637,9 +639,9 @@ def cmd_index():
     if not os.path.isdir(sd):
         raise Bad("no samples store at %s (create it and place samples there; THREAT_CREW_STORE overrides)" % sd)
     real = os.path.realpath(sd)
-    if real in ("/", os.path.realpath(os.path.expanduser("~"))) or os.path.exists(os.path.join(real, ".git")):
-        raise Bad("THREAT_CREW_STORE points at %s, which is not a samples store: index renames every file in it"
-                  % real)
+    if not os.path.isfile(os.path.join(real, MARKER)):
+        raise Bad("%s has no %s marker. index renames every file in the store, so it runs only in a directory "
+                  "you marked as one: touch %s" % (real, MARKER, os.path.join(real, MARKER)))
     old = tc.read_index(sd)
     rows, sizes = {}, {}
     for name in sorted(os.listdir(sd)):
@@ -716,7 +718,7 @@ def cmd_dump(argv):
         try:
             b = member_bytes(b, kind, n)
         except (zipfile.BadZipFile, zipfile.LargeZipFile, tarfile.TarError, EOFError, OSError, RuntimeError,
-                NotImplementedError, ValueError, zlib.error, struct.error) as e:
+                NotImplementedError, ValueError, zlib.error, lzma.LZMAError, struct.error) as e:
             raise Bad("member %d could not be read: %s (malformed archive)" % (n, type(e).__name__))
         prefix += "-m%d" % n
         origin += ", member %d (read in memory)" % n

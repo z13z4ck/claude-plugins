@@ -38,7 +38,8 @@ For every request that could become a case:
 4. **Live systems:** analysts never act on them. OT/ICS, medical or energy targets:
    put the note from cvp-boundaries.md section 4 in the brief.
 5. **Samples:** the user places them in the store (`THREAT_CREW_STORE`, default
-   `~/threat-crew/samples`) and runs, or asks you to run,
+   `~/threat-crew/samples`, marked by an empty `.threat-crew-store` file) and runs,
+   or asks you to run,
    `python3 -I <root>/bin/extract.py index` (renames each to its sha256, 0400).
    Refer to samples only by sha256. Never name the store path in a command.
 6. **Open the case:**

@@ -170,7 +170,10 @@ def norm(p):
 def stores():
     """Every samples-store path this guard knows: the configured one, the
     default, and the one an active session recorded for other sessions."""
-    out = [tc.store(), os.path.expanduser("~/threat-crew/samples")]
+    out = [tc.store()]
+    default = os.path.expanduser("~/threat-crew/samples")
+    if os.path.isdir(default):  # the default store is guarded only once it exists
+        out.append(default)
     try:
         with open(os.path.join(tc.home(), "store-path"), encoding="utf-8") as f:
             rec = f.read().strip()
@@ -475,9 +478,11 @@ def main_session(inp, tool, ti):
             if any(k in low for k in ("security_advisor_root=", "security_advisor_home=", "confirmations.jsonl",
                                       "security_advisor_model=")):
                 raise Deny("tamper", "this command touches security-advisor's review ledger or overrides", cmd)
-            th = os.path.realpath(tc.home())
-            if th in cmd or "/.claude/threat-crew" in cmd or "~/.claude/threat-crew" in cmd:
-                raise Deny("tamper", "this command touches threat-crew's audit log or state", cmd)
+            th = norm(os.path.realpath(tc.home()))
+            t = norm(cmd)
+            if th in t or "/.claude/threat-crew" in t or "clear-case" in t:
+                raise Deny("tamper", "this command touches threat-crew's audit log, state or case blocks (only the "
+                                     "user clears a block, in their own terminal)", cmd)
         return
     if tool in FILE_TOOLS:
         for p in tool_paths(tool, ti, cwd):

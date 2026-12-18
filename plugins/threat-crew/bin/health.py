@@ -188,8 +188,12 @@ def main(argv):
         lines.append("samples store: %s (%d indexed)" % (sd, len(tc.read_index(sd))))
         if mode & 0o077:
             warns.append("samples store %s is readable by other users (chmod 700)" % sd)
+        if not os.path.isfile(os.path.join(sd, ".threat-crew-store")):
+            warns.append("samples store %s has no .threat-crew-store marker, so extract.py index refuses it "
+                         "(touch %s once you are sure it is the store)" % (sd, os.path.join(sd, ".threat-crew-store")))
     else:
-        warns.append("no samples store at %s yet (mkdir -m 700; THREAT_CREW_STORE overrides)" % sd)
+        warns.append("no samples store at %s yet (mkdir -m 700 it and touch .threat-crew-store in it; "
+                     "THREAT_CREW_STORE overrides)" % sd)
 
     import case_gate
     root, how = case_gate.sa_root(repo or "/")

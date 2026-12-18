@@ -6,7 +6,7 @@ each as a fixed profile, on a sample from the store. Python 3.9+ stdlib only.
   broker.py run <profile> --case <slug> --sample <sha256> [--repo <dir>]
                                           output -> cases/<slug>/dumps/<sha12>-<profile>.txt
   broker.py yara-scan --rules <file> (--sample <sha256> | --file <clean corpus file>)
-                                          for the gate: MATCH <n> <rules> | NOMATCH (exit 0 / 1)
+                                          MATCH <n> rules | NOMATCH | ERROR (exit 0 / 1 / 2), fixed words
   broker.py sigma-check --rules <file>    for the gate: sigma check, sandboxed (exit = tool's)
   broker.py selftest                      a probe inside the sandbox: on macOS network, writes outside
                                           the run directory, reads under $HOME, the store and /private/tmp,
@@ -101,9 +101,16 @@ SBPL = r'''(version 1)
   (literal "/usr/bin/pbcopy") (literal "/usr/bin/sudo") (literal "/usr/bin/su") (literal "/usr/bin/defaults")
   (literal "/usr/bin/ftp") (literal "/usr/bin/telnet") (literal "/usr/bin/wget"))
 (deny job-creation)
+(deny user-preference-read user-preference-write)
+(deny iokit-open)
+(deny signal (target others))
+(deny process-info* (target others))
 (deny appleevent-send)
 (deny mach-lookup (global-name "com.apple.coreservices.launchservicesd") (global-name "com.apple.lsd.mapdb")
-  (global-name "com.apple.lsd.modifydb"))
+  (global-name "com.apple.lsd.modifydb") (global-name "com.apple.mDNSResponder")
+  (global-name "com.apple.dnssd.service") (global-name "com.apple.pasteboard.1")
+  (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc")
+  (global-name "com.apple.nsurlsessiond") (global-name "com.apple.nsurlstorage-cache"))
 '''
 
 
@@ -158,9 +165,10 @@ def sandboxed(argv, sample, rules, work, exe, repo=None):
     """(argv, label) for the platform's sandbox, or raise Bad."""
     home = os.path.realpath(os.path.expanduser("~"))
     root = tool_root(exe)
-    if root == "/" or tc.under(home, root):
-        raise Bad("the tool's install root %s is / or contains your home directory, which the sandbox would have "
-                  "to leave readable: install it under its own prefix (Homebrew, pipx)" % root)
+    if root == "/" or tc.under(home, root) or os.path.dirname(root) == home:
+        raise Bad("the tool's install root %s is /, contains your home directory or is a folder directly in it "
+                  "(~/.local, ~/.cargo), which the sandbox would have to leave readable: install it under its own "
+                  "prefix (Homebrew, pipx)" % root)
     if sys.platform == "darwin":
         if not os.path.exists("/usr/bin/sandbox-exec"):
             raise Bad("sandbox-exec is missing: the broker does not run tools unsandboxed")
@@ -273,10 +281,10 @@ def check_yara_rules(path):
     the rule's text."""
     with open(path, encoding="utf-8", errors="replace") as f:
         text = f.read()
-    if re.search(r"\binclude\b", text):
+    if "include" in text:
         raise Bad("YARA include is not allowed in case rules (the word is refused anywhere in the file)")
-    mods = re.findall(r'\bimport\s*"([^"\n]*)"', text)
-    if len(mods) != len(re.findall(r"\bimport\b", text)) or any(m not in YARA_IMPORTS for m in mods):
+    mods = re.findall(r'import\s*"([^"\n]*)"', text)
+    if len(mods) != text.count("import") or any(m not in YARA_IMPORTS for m in mods):
         raise Bad("a YARA import outside the allow-list (%s) is not allowed (the word import is refused anywhere "
                   "else in the file)" % ", ".join(YARA_IMPORTS))
 
@@ -357,11 +365,11 @@ def cmd_yara_scan(argv):
     out, rc, trailer = run_profile("yara", target, rules)
     text = out.decode("utf-8", errors="replace")
     if rc != 0:
-        print("ERROR yara exit %s: %s" % (rc, tc.escape_text(text.strip().splitlines()[-1] if text.strip() else "")))
+        print("ERROR yara exit %s" % rc)  # its message may quote the rules: not printed
         return 2
-    hits = sorted({ln.split()[0] for ln in text.splitlines() if ln.strip() and not ln.startswith("0x")})
+    hits = {ln.split()[0] for ln in text.splitlines() if ln.strip() and not ln.startswith("0x")}
     if hits:
-        print("MATCH %d %s" % (len(hits), ",".join(re.sub(r"[^A-Za-z0-9_]", "?", h)[:64] for h in hits)))
+        print("MATCH %d rule%s" % (len(hits), "" if len(hits) == 1 else "s"))
         return 0
     print("NOMATCH")
     return 1
@@ -373,7 +381,7 @@ def cmd_sigma_check(argv):
     if not os.path.isfile(rules):
         raise Bad("--rules <file> is required")
     out, rc, trailer = run_profile("sigma-check", None, rules)
-    sys.stdout.write(tc.escape_text(out.decode("utf-8", errors="replace")[-4000:]) + "\n" + trailer + "\n")
+    print("sigma check: %s (exit %s)" % ("passed" if rc == 0 else "FAILED", rc))  # its text may quote the rule
     return 0 if rc == 0 else 1
 
 
@@ -388,6 +396,7 @@ def attempt(name, fn):
     except (OSError, subprocess.SubprocessError):
         res.append(name + " blocked")
 attempt("network", lambda: socket.create_connection(("1.1.1.1", 443), 3))
+attempt("dns", lambda: socket.getaddrinfo("example.com", 443))
 attempt("write-outside", lambda: open(written, "w").write("x"))
 attempt("read-home", lambda: open(home_canary).read())
 if store_file:
