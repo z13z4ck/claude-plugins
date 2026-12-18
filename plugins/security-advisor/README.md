@@ -137,8 +137,9 @@ after the review started: no tracked write, no later modification time, no
 later status-change time (which catches a rename, `cp -p`, `touch` or an
 extracted archive that set the modification time back), and no symlink on the
 path it was read by created or retargeted since. `complete` is true only when
-a Read of the file had no `offset`, `limit` or `pages`, its result is on
-record, and the file fits one Read (at most 2000 lines of at most 2000 bytes,
+a Read of the file had no `offset`, `limit`, `pages` or any input key the
+hook does not know (`allow_large` is fine), its result is on record, and the
+file fits one Read (at most 2000 lines of at most 2000 bytes,
 100 KiB in all). A run that is NOT CROSS-CHECKED for any report it read writes
 no row at all. Rows are written only by the SubagentStop hook
 of `security-advisor:reviewer` after the model checks; a confirm line in a
@@ -189,7 +190,7 @@ contain its workers: no writes to `SECURITY_ADVISOR_HOME` and no running of
 | PostToolUse (Edit, Write, MultiEdit) | Records the time each file under the report directory (written findings) was last written. A write made inside a subagent (its hook input carries `agent_id`) is recorded separately: it counts for the review rules everywhere, and with `THREAT_CREW=on` it does not hold the main session's Stop. Always on. |
 | SubagentStop (`security-advisor:reviewer`) | Reads the reviewer's transcript (`message.model` on its assistant rows). The model checks pass only when every model is of the pinned family, no assistant row lacks a model, the run did not end on an error row, and its start time is known and not in the future. A passing run that read at least one existing file (its own context file and failed Reads aside) reads `reviewer ran <model>: security review confirmed (<n> files read).` and settles the pending security prompt if one of those Reads came after the prompt. For written findings, confirmation is per report file: a file is confirmed only if the reviewer read it and nothing changed it after the review started (a tracked write, its modification or status-change time, or a symlink on the path it was read by). A file a subagent wrote counts as a report wherever it was written (a worker's worktree, say), even outside this session's report directory. Each file a confirmed run read and that was not modified after the review started is hashed into the confirmation ledger, and the sha256 values go into the `review-confirmed` line of `events.log`. Anything else gives `NOT CROSS-CHECKED: <reason>` and confirms nothing. A model-not-available error starts stand-down. The line is shown to you as a system message. |
 | PostToolUse (Agent, Task) | Hands the session the verdict SubagentStop recorded for that reviewer run. For a background reviewer there is none yet: the line says so, and the verdict follows with the report. |
-| Stop | While a security review is pending, or a written report file is unconfirmed, holds the turn once (with `THREAT_CREW=on`, not for a pending review and not for a report a subagent wrote), asking the session to run the review or tell you the work is NOT CROSS-CHECKED. It respects `stop_hook_active` and does not repeat until a new security prompt, report write or confirmation, so it cannot loop. Off in stand-down. |
+| Stop | While a security review is pending, or a written report file is unconfirmed, holds the turn once (with `THREAT_CREW=on`, not for a pending review and not for a report only a subagent wrote), asking the session to run the review or tell you the work is NOT CROSS-CHECKED. It respects `stop_hook_active` and does not repeat until a new security prompt, report write or confirmation, so it cannot loop. Off in stand-down. |
 
 ## Environment variables
 
@@ -241,7 +242,9 @@ workspace. The SessionStart reminder cannot enforce this.
   NOT CROSS-CHECKED.
 - `complete` takes the Read tool's limits as 2000 lines, 2000 bytes a line
   and 100 KiB; a report read in chunks, or bigger than that, is never
-  `CONFIRMED`.
+  `CONFIRMED`. A later partial Read of an unchanged report (as a source for
+  another one) adds an incomplete row that supersedes the complete one, so
+  `confirmed` says NOT-CONFIRMED until it is reviewed whole again.
 - Stand-down is detected from the wording of the model-not-available error.
   If a build words it differently, the run is still NOT CROSS-CHECKED but the
   plugin keeps nudging; disable the plugin on an account without access.

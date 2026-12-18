@@ -533,6 +533,9 @@ reviewer_transcript v2 "$SRC" claude-opus-5-5; sub_stop v2
 contains "$(jget "$OUT" systemMessage)" "reviewer ran claude-opus-5-5: security review confirmed" && ok "the check follows the pin's family" || no "family not followed" "$OUT"
 reviewer_transcript v3 "$SRC" claude-mythos-5-2; sub_stop v3
 contains "$(jget "$OUT" systemMessage)" "not Opus" && ok "...and another family is NOT CROSS-CHECKED" || no "other family confirmed" "$OUT"
+SECURITY_ADVISOR_MODEL=us.anthropic.mythos-5 run_hook session-start '"source":"startup"'
+reviewer_transcript v5 "$SRC" us.anthropic.claude-opus-5-5; sub_stop v5
+contains "$(jget "$OUT" systemMessage)" "not Mythos" && ok "a region-prefixed pin without claude- does not take the region for the family" || no "region taken as family" "$OUT"
 SECURITY_ADVISOR_MODEL=us.anthropic.claude-mythos-5-2 run_hook session-start '"source":"startup"'
 reviewer_transcript v4 "$SRC" claude-opus-5-5; sub_stop v4
 contains "$(jget "$OUT" systemMessage)" "not Mythos" && ok "a provider-prefixed pin keeps its family, and Opus is not taken for it" || no "prefixed pin family" "$OUT"
@@ -699,6 +702,18 @@ H13="$CWD/products/case-13.md"; printf 'x\n' >"$H13"; touch -t 202001010000 "$H1
 reviewer_transcript b5a "$H13" claude-mythos-5-2; sub_stop b5a
 confirmed "$H13"
 [ "$RC" = 0 ] && contains "$OUT" "CONFIRMED " && ok "a torn last ledger line does not swallow the next row" || no "torn line swallowed row" "rc=$RC $OUT"
+H14="$CWD/products/case-14.md"; printf 'x\n' >"$H14"; touch -t 202001010000 "$H14"
+READ_EXTRA='"offset":5' reviewer_transcript b7a "$H14" claude-mythos-5-2; sub_stop b7a
+confirmed "$H14"
+contains "$OUT" "did not read the whole file" && ok "a Read with an offset -> NOT-CONFIRMED" || no "offset read confirmed" "rc=$RC $OUT"
+READ_EXTRA='"future_range":5' reviewer_transcript b7b "$H14" claude-mythos-5-2; sub_stop b7b
+confirmed "$H14"
+contains "$OUT" "did not read the whole file" && ok "a Read with an input key the hook does not know -> NOT-CONFIRMED" || no "unknown key read confirmed" "rc=$RC $OUT"
+READ_EXTRA='"allow_large":true' reviewer_transcript b7c "$H14" claude-mythos-5-2; sub_stop b7c
+confirmed "$H14"
+[ "$RC" = 0 ] && contains "$OUT" "CONFIRMED " && ok "...but allow_large (a wider Read) still counts as whole" || no "allow_large read" "rc=$RC $OUT"
+SID_SAVE="$SID"; SID='zz\nzz'; write_file "$P"; SID="$SID_SAVE"
+! grep -q '^zz' "$SECURITY_ADVISOR_HOME/events.log" && ok "a session id cannot start a line of its own in events.log" || no "sid newline in log"
 write_file "$CWD/products/two words.md"
 grep 'event=product-write' "$SECURITY_ADVISOR_HOME/events.log" | tail -n 1 | grep -q 'file="' \
   && ok "a report name with a space is quoted in events.log" || no "unquoted log path" "$(tail -n 1 "$SECURITY_ADVISOR_HOME/events.log")"
@@ -749,11 +764,17 @@ contains "$OUT" "threat-crew mode: on" && contains "$OUT" "reviewer runs: 1 (1 c
   && ok "THREAT_CREW=on: status keeps working and says so" || no "status under THREAT_CREW" "$OUT"
 THREAT_CREW=on write_file "$P"; THREAT_CREW=on stop
 held && ok "THREAT_CREW=on keeps the report hold for the main session's own writes" || no "main write not held" "$OUT"
+new_session c6
+H15="$CWD/products/case-15.md"; printf 'f\n' >"$H15"; touch -t 202001010000 "$H15"
+write_file "$H15"; reviewer_transcript c6a "$H15" claude-mythos-5-2; sub_stop c6a
+sub_write "$H15" an3; THREAT_CREW=on stop
+held && contains "$(jget "$OUT" reason)" "products/case-15.md" \
+  && ok "THREAT_CREW=on: a subagent rewriting a report the session wrote still holds" || no "own report rewritten by subagent not held" "$OUT"
 
 new_session c4
 H6="$CWD/products/case-6.md"; printf 'd\n' >"$H6"; touch -t 202001010000 "$H6"; sleep 1
+reviewer_transcript c4a "$H6" claude-mythos-5-2 # starts after the file's ctime, before the write
 sub_write "$H6" an1
-START_OFFSET=-0.5 reviewer_transcript c4a "$H6" claude-mythos-5-2 # starts after the file's ctime, before the write
 THREAT_CREW=on stop
 [ -z "$OUT" ] && ok "THREAT_CREW=on: a report written by a subagent does not hold the main session's Stop" || no "subagent write held" "$OUT"
 stop

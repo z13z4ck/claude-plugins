@@ -52,6 +52,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 import time
 
@@ -109,7 +110,10 @@ def family(model=None):
     (also behind a provider prefix such as `us.anthropic.`). Any release of
     that family confirms, so a new release needs no hook change."""
     s = (model if model is not None else pinned_model()).lower()
-    m = re.search(r"(?:^|[^a-z0-9])claude-([a-z]+)", s) or re.match(r"([a-z]+)", s)
+    m = re.search(r"(?:^|[^a-z0-9])claude-([a-z]+)", s)
+    if not m:  # no claude- token: the last dot- or slash-separated word, never a region prefix
+        words = [w for w in re.split(r"[./]", s) if re.match(r"[a-z]", w)]
+        m = re.match(r"([a-z]+)", words[-1]) if words else None
     return m.group(1) if m else "mythos"
 
 
@@ -216,13 +220,23 @@ def _ensure_home():
         pass
 
 
+_RE_LOG_CTRL = re.compile("[\x00-\x1f\x7f\x85\u2028\u2029]")
+
+
+def _logval(v):
+    """One log field: no line breaks of any kind, and quoted when it has a
+    space, so a value cannot pass as fields of its own."""
+    s = _RE_LOG_CTRL.sub(" ", str(v))
+    return json.dumps(s) if " " in s and not (len(s) > 1 and s[0] == s[-1] == '"') else s
+
+
 def log(event, sid="", **kv):
     _ensure_home()
     ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    detail = " ".join("%s=%s" % (k, str(v).replace("\n", " ").replace("\r", " ")) for k, v in kv.items())
+    detail = " ".join("%s=%s" % (k, _logval(v)) for k, v in kv.items())
     try:
         with open(os.path.join(home(), "events.log"), "a") as f:
-            f.write("%s sid=%s event=%s %s\n" % (ts, (sid or "-")[:8], event, detail))
+            f.write("%s sid=%s event=%s %s\n" % (ts, re.sub(r"[^A-Za-z0-9_.-]", "_", (sid or "-")[:8]), event, detail))
     except OSError:
         pass
 
@@ -383,8 +397,9 @@ def link_changed(path, since, depth=0):
             break
         head = parent
     for pre in reversed(prefixes):
-        if os.path.islink(pre):
-            if os.lstat(pre).st_ctime > since:
+        st = os.lstat(pre)  # an error reaches the caller, which reads it as changed
+        if stat.S_ISLNK(st.st_mode):
+            if st.st_ctime > since:
                 return True
             if link_changed(os.path.join(os.path.dirname(pre), os.readlink(pre)), since, depth + 1):
                 return True
@@ -490,6 +505,11 @@ def parse_ts(value):
     return float(t) + (float("0." + m.group(7)) if m.group(7) else 0.0)
 
 
+# Read input keys the whole-file rule understands; any other key (a future
+# range parameter, say) makes a Read count as partial.
+_READ_KEYS = {"file_path", "offset", "limit", "pages", "allow_large"}
+
+
 class Run:
     """What the reviewer transcript shows; raises OSError when it cannot be read.
     models: non-synthetic models, first-seen order; modelless: an assistant row
@@ -532,7 +552,8 @@ class Run:
                     fp = ti.get("file_path")
                     if isinstance(fp, str):
                         lim = ti.get("limit")
-                        whole = (ti.get("offset") in (None, "", 0) and ti.get("pages") in (None, "")
+                        whole = (set(ti) <= _READ_KEYS and ti.get("offset") in (None, "", 0)
+                                 and ti.get("pages") in (None, "")
                                  and (lim in (None, "") or (_num(lim) and lim >= WHOLE_LINES)))
                         reads.append((fp, parse_ts(row.get("timestamp")), b.get("id"), whole))
         self.reads = [(fp, ts, whole and tid in answered) for fp, ts, tid, whole in reads if tid not in failed]
@@ -926,9 +947,12 @@ def stop(inp):
         # THREAT_CREW=on: threat-crew's gate replaces the pending-review hold.
         pend = None if threat_crew() else state.get("security_pending")
         hold_p = _num(pend) and state.get("pending_held") != pend
-        keys = ("products",) if threat_crew() else WRITES  # THREAT_CREW: a subagent's report is its gate's
-        own = tracked(state, keys)
-        left = unconfirmed(state, keys)
+        own = tracked(state)
+        if threat_crew():  # a subagent's report is its gate's, unless the session wrote it too
+            mine = tracked(state, ("products",))
+            own = {p: w for p, w in own.items() if p in mine}
+        conf = _dict(state, "confirmed")
+        left = [p for p, w in own.items() if not (_num(conf.get(p)) and conf[p] >= w)]
         newest = max(own[p] for p in left) if left else None
         hold_f = bool(left) and state.get("stop_held_for") != newest
         if not (hold_p or hold_f):
