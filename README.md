@@ -4,12 +4,12 @@
 
 # z13z4ck-plugins — Claude Code plugin marketplace
 
-Six plugins for running Claude Code on bigger work: a second-opinion advisor
+Seven plugins for running Claude Code on bigger work: a second-opinion advisor
 that the harness actually makes the model use, a crew of background workers
 that build features on their own branches while you keep talking, a model
 picker for the advisor, a way to freeze an agent mid-task and pick it up
 later, a security reviewer on Mythos for code review and vulnerability
-analysis, and the icm-architect skill for building folder-structured ICM
+analysis, a crew of reader-mode analysts for defensive CVP work (malware, incident and detection cases) checked by that Mythos reviewer, and the icm-architect skill for building folder-structured ICM
 workspaces that any agent can walk.
 
 ```
