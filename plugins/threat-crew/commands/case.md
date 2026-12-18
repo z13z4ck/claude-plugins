@@ -1,0 +1,32 @@
+---
+description: Open a defensive CVP Defense Access case (intake, scope check, dumps, brief) and dispatch an analyst
+argument-hint: <what the case should answer, with the sample sha256s or log paths>
+---
+
+Open a threat-crew case for: $ARGUMENTS
+
+Follow the threat-crew orchestrator policy (Read the full policy file named at
+session start first, if you have not this session). `<root>` below is the
+threat-crew root printed at session start (`${CLAUDE_PLUGIN_ROOT}`). In short:
+
+1. If the pre-engagement checks said HEALTH: FAIL, or the live canaries have not
+   both been DENIED this session, stop and say why.
+2. Classify the request as one CVP Defense Access case_type:
+   security-operations, incident-response, malware-analysis,
+   detection-engineering or vuln-triage. If it is Red Team Access work
+   (penetration testing, red teaming, adversary emulation, offensive tool
+   development, exploit development), decline it with the decline text from
+   policy/cvp-boundaries.md and stop. If it is prohibited in every tier, refuse
+   it with the refusal text there and stop. Judge the substance, not the label.
+3. Ask the user only for what you cannot infer: the slug, use (internal unless
+   they say it is customer work, which needs the recorded external approval),
+   the samples by sha256 (in the store; offer to run
+   `python3 -I <root>/bin/extract.py index` first) and any log directories.
+4. `python3 -I <root>/bin/case.py new --slug <slug> --type <case_type> ...`. On
+   exit 3 relay the REFUSED line and stop.
+5. `python3 -I <root>/bin/extract.py dump --case <slug> --sample <sha256>` for each
+   sample (add `--member <n>` for archive members).
+6. Write `cases/<slug>/brief.md` from the policy's brief template (one
+   `Case folder: cases/<slug>/` line, scope as intent), then dispatch
+   `threat-crew:analyst` (model opus or none, no isolation) with the brief as its
+   prompt. Reply in a line or two with the roster table and end your turn.
