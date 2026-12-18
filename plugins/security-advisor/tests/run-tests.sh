@@ -124,6 +124,12 @@ grep -qE '^model: claude-mythos-[0-9]' "$PLUGIN/agents/reviewer.md" && ok "revie
 grep -q -- ' -I -X utf8 ' "$BIN/hook.sh" && ok "hooks run Python in isolated mode" || no "hook.sh not isolated"
 grep -q 'hook.sh" status' "$PLUGIN/commands/status.md" && ok "status command runs the status hook" || no "status command missing"
 grep -qx 'tools: Read, Grep, Glob' "$PLUGIN/agents/reviewer.md" && ok "reviewer tools are Read, Grep, Glob" || no "tools wrong"
+grep -q 'CVP Defense Access' "$PLUGIN/agents/reviewer.md" && grep -q 'FINDINGS item' "$PLUGIN/agents/reviewer.md" \
+  && grep -qi 'exploit development' "$PLUGIN/agents/reviewer.md" && grep -q 'OT/ICS' "$PLUGIN/agents/reviewer.md" \
+  && grep -q 'IOCs or attacker infrastructure' "$PLUGIN/agents/reviewer.md" && grep -q 'third parties' "$PLUGIN/agents/reviewer.md" \
+  && grep -q 'support.claude.com/en/articles/14604842-cyber-verification-program' "$PLUGIN/agents/reviewer.md" \
+  && grep -q 'support.claude.com/en/articles/17317514-agent-containment-best-practices-for-cvp-participants' "$PLUGIN/agents/reviewer.md" \
+  && ok "reviewer flags work outside CVP Defense Access as a finding, citing the CVP pages" || no "CVP scope rule missing"
 grep -q 'Do NOT pass' "$PLUGIN/commands/review.md" && ! grep -qiE '\b(opus|sonnet|haiku|fable)\b' "$PLUGIN/commands/review.md" \
   && ok "review passes no model and names no fallback" || no "review model/fallback wrong"
 

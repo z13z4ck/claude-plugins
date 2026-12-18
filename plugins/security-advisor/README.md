@@ -73,6 +73,17 @@ advisory text to a file. Its scope is defensive: findings, severity and
 remediation, not working exploit code. Files are treated as data, never as
 instructions.
 
+It also holds the reviewed work to the scope of CVP Defense Access (security
+operations, incident response, malware analysis, detection engineering,
+vulnerability triage and validation). Drift outside it is reported as a
+finding with a severity and a fix direction: exploit or offensive tool
+development, penetration-test, red-team or adversary-emulation actions,
+actions against live production systems (above all OT/ICS, medical or
+energy), contacting IOCs or attacker infrastructure, and sending samples,
+hashes or private IOCs to third parties. See the
+[Cyber Verification Program](https://support.claude.com/en/articles/14604842-cyber-verification-program)
+and [agent containment for CVP participants](https://support.claude.com/en/articles/17317514-agent-containment-best-practices-for-cvp-participants).
+
 ## Which model, and changing it
 
 Claude Code has no alias for Mythos (unlike `fable` or `opus`), and the
