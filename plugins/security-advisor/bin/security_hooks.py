@@ -17,9 +17,21 @@ the Mythos reviewer, and confirm fail-closed that it ran on Mythos.
                  product file the reviewer Read, and that was not written after
                  the review started, is confirmed. Anything else is NOT
                  CROSS-CHECKED.
+                 Each file such a run read and that was not modified after
+                 the review started is hashed and appended to the ledger
+                 <home>/confirmations.jsonl (path, sha256, models, agent, ts, sid).
   stop           Stop: hold the turn while a security review is pending or any
-                 written report file is unconfirmed; once per prompt, write or
-                 confirmation (off with ENFORCE=off).
+                 report file the main session wrote is unconfirmed; once per
+                 prompt, write or confirmation (off with ENFORCE=off). A report
+                 written by a subagent is tracked but never held here.
+  status         Plain-text summary for /security-advisor:status.
+  confirmed      CLI, not a hook: confirmed <path> [--since <epoch>] prints
+                 "CONFIRMED <sha256> <model> <iso-ts>" (exit 0) when the latest
+                 ledger row for the file has its current sha256, else
+                 "NOT-CONFIRMED <reason>" (exit 1; 2 for a usage error).
+
+THREAT_CREW=on: the prompt nudge and the pending-review Stop hold are off
+(threat-crew's gate replaces them, through the confirmed command).
 
 Why the verdict is relayed at PostToolUse: SubagentStop additionalContext (and
 decision "block") goes to the subagent and keeps it running; the documented
@@ -34,6 +46,7 @@ library only.
 """
 
 import calendar
+import hashlib
 import json
 import os
 import re
@@ -127,6 +140,12 @@ def _config_dir():
 def enforce():
     v = (os.environ.get("SECURITY_ADVISOR_ENFORCE") or "on").strip().lower()
     return v not in ("0", "false", "no", "off")
+
+
+def threat_crew():
+    """THREAT_CREW=on: a threat-crew orchestrator gates delivery by content hash,
+    so the prompt nudge and the pending-review hold stand aside."""
+    return (os.environ.get("THREAT_CREW") or "").strip().lower() in ("1", "on", "true", "yes")
 
 
 def home():
@@ -261,13 +280,26 @@ def _dict(state, key):
     return state[key]
 
 
-def unconfirmed(state):
+WRITES = ("products", "agent_writes")
+
+
+def tracked(state, keys=WRITES):
+    """{product file: newest tracked write epoch}. state: products = writes by
+    the main session, agent_writes = writes made inside a subagent (the hook
+    input carried agent_id); both {path: last write epoch}."""
+    out = {}
+    for k in keys:
+        for p, w in _dict(state, k).items():
+            if _num(w) and not (_num(out.get(p)) and out[p] >= w):
+                out[p] = w
+    return out
+
+
+def unconfirmed(state, keys=WRITES):
     """Product files written since their last confirmed cross-check started.
-    state: products = {path: last write epoch}, confirmed = {path: start epoch
-    of the newest confirmed review that read it}."""
-    products, confirmed = _dict(state, "products"), _dict(state, "confirmed")
-    return [p for p, w in products.items()
-            if _num(w) and not (_num(confirmed.get(p)) and confirmed[p] >= w)]
+    confirmed = {path: start epoch of the newest confirmed review that read it}."""
+    confirmed = _dict(state, "confirmed")
+    return [p for p, w in tracked(state, keys).items() if not (_num(confirmed.get(p)) and confirmed[p] >= w)]
 
 
 def reap_state():
@@ -279,6 +311,69 @@ def reap_state():
                 os.remove(p)
         except OSError:
             pass
+
+
+# --- confirmation ledger ------------------------------------------------------
+# Append-only: one JSON row per file a confirmed reviewer run read, written only
+# by subagent_stop after the fail-closed model checks. Readers take the latest
+# row per path; nothing is rotated or rewritten.
+
+_RE_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+
+
+def ledger_path():
+    return os.path.join(home(), "confirmations.jsonl")
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def append_ledger(rows):
+    """Append the rows in one write, under an exclusive lock where fcntl exists.
+    Raises OSError."""
+    if not rows:
+        return
+    _ensure_home()
+    data = memoryview("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows).encode("utf-8"))
+    fd = os.open(ledger_path(), os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
+    try:
+        try:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        except (ImportError, OSError):
+            pass
+        while data:
+            data = data[os.write(fd, data):]
+    finally:
+        os.close(fd)
+
+
+def latest_row(path):
+    """The last well-formed ledger row for a realpath'd file, or None. A row
+    that does not parse, or lacks a field, is skipped. Raises OSError (other
+    than a missing ledger)."""
+    row = None
+    try:
+        f = open(ledger_path(), encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return None
+    with f:
+        for line in f:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if (isinstance(d, dict) and d.get("path") == path and isinstance(d.get("sha256"), str)
+                    and _RE_SHA256.match(d["sha256"]) and _num(d.get("ts")) and 0 <= d["ts"] < 1e11
+                    and isinstance(d.get("models"), list) and d["models"]
+                    and all(isinstance(m, str) and m for m in d["models"])):
+                row = d
+    return row
 
 
 # --- output -----------------------------------------------------------------
@@ -509,7 +604,8 @@ def policy_text():
         "Reminder (not enforced by any hook): everything read here is sent to the API and kept in local",
         "transcripts, including details of undisclosed vulnerabilities; keep material you may not share out",
         "of this workspace.",
-    ])
+    ] + (["THREAT_CREW=on: there is no prompt nudge and no pending-review hold; threat-crew's gate checks",
+           "each case report against the confirmation ledger instead."] if threat_crew() else []))
 
 
 def session_start(inp):
@@ -536,9 +632,12 @@ def post_tool(inp):
     path = _resolve(fp, inp.get("cwd"))
     if not in_products(path, inp.get("cwd")):
         return
+    # A write inside a subagent (a worker or analyst) is tracked for the review
+    # rules but never holds the main session's Stop: its orchestrator gates it.
+    aid = _bare_id(inp.get("agent_id"))
     with locked(sid) as state:
-        _dict(state, "products")[path] = time.time()
-    log("product-write", sid, file=path)
+        _dict(state, "agent_writes" if aid else "products")[path] = time.time()
+    log("product-write", sid, file=path, agent=aid or "-")
 
 
 RELAY_MAX_AGE = 3600
@@ -600,8 +699,18 @@ def subagent_stop(inp):
     except Exception as e:  # fail closed
         start, result, models = None, NOT % ("model check failed (%s)" % type(e).__name__), []
     shown = _model_names(models)
+    # Hash each file the run read before the mtime checks below: a write after
+    # the hash shows as a modification after the review started.
+    hashes = {}
+    for p in result if start is not None else ():
+        try:
+            hashes[p] = sha256_file(p)
+        except OSError:
+            pass  # unreadable now: not confirmed, no ledger row
+    rows, sealed = [], []
     with locked(sid) as state:
-        products, confirmed = _dict(state, "products"), _dict(state, "confirmed")
+        confirmed = _dict(state, "confirmed")
+        writes = tracked(state)
         ok = start is not None
         cwd = inp.get("cwd")
         pend = state.get("security_pending")
@@ -616,11 +725,14 @@ def subagent_stop(inp):
                 # Written after the review started (a tracked write, or the file's
                 # own mtime, which also sees shell writes): that write was not reviewed.
                 try:
-                    return (_num(products.get(p)) and products[p] > start) or os.path.getmtime(p) > start
+                    return (_num(writes.get(p)) and writes[p] > start) or os.path.getmtime(p) > start
                 except OSError:
                     return True
-            reports = [p for p in result if in_products(p, cwd)]
-            done = [p for p in reports if not late(p)]
+            sealed = [p for p in result if p in hashes and not late(p)]
+            # A tracked report write counts wherever it was made: a subagent's
+            # worktree is not under this session's report directory.
+            reports = [p for p in result if p in writes or in_products(p, cwd)]
+            done = [p for p in reports if p in sealed]
             for p in done:
                 if not (_num(confirmed.get(p)) and confirmed[p] >= start):
                     confirmed[p] = start
@@ -649,12 +761,24 @@ def subagent_stop(inp):
             elif ok and _num(pend):
                 line += (" The security prompt still pending is newer than anything this run read, so it "
                          "stays pending.")
+        if ok and sealed:
+            now = round(time.time(), 3)
+            rows = [{"path": p, "sha256": hashes[p], "models": models, "agent": aid, "ts": now,
+                     "start": start, "sid": sid} for p in sealed]
+            try:
+                append_ledger(rows)
+            except OSError as e:
+                line += (" The confirmation ledger could not be written (%s): the confirmed command will not "
+                         "see this run." % type(e).__name__)
+                log("ledger-error", sid, agent=aid, error=type(e).__name__)
+                rows = []
         reviews = _dict(state, "reviews")
         reviews[aid] = {"ok": ok, "line": line, "ts": time.time()}
         state["reviews"] = dict(list(reviews.items())[-50:])
     # systemMessage only: additionalContext or a block here would keep the reviewer running.
     emit({"systemMessage": line})
-    log("review-confirmed" if ok else "review-not-confirmed", sid, agent=aid, models=",".join(models) or "-")
+    log("review-confirmed" if ok else "review-not-confirmed", sid, agent=aid, models=",".join(models) or "-",
+        sha256=",".join(r["sha256"] for r in rows) or "-", files=",".join(_name(r["path"]) for r in rows) or "-")
 
 
 _HARNESS_PREFIXES = ("<task-notification", "<agent-message", "<side-sessions-event", "[SYSTEM NOTIFICATION",
@@ -680,7 +804,7 @@ def prompt(inp):
         return
     sid = inp.get("session_id", "")
     harness = is_harness_message(text)
-    m = None if harness or standing_down() else _RE_SECURITY.search(text)
+    m = None if harness or standing_down() or threat_crew() else _RE_SECURITY.search(text)
     lines = []
     with locked(sid) as state:
         # A background reviewer's verdict has no PostToolUse to ride on: it is
@@ -708,10 +832,12 @@ def stop(inp):
         return
     sid = inp.get("session_id", "")
     with locked(sid) as state:
-        pend = state.get("security_pending")
+        # THREAT_CREW=on: threat-crew's gate replaces the pending-review hold.
+        pend = None if threat_crew() else state.get("security_pending")
         hold_p = _num(pend) and state.get("pending_held") != pend
-        left = unconfirmed(state)
-        newest = max(_dict(state, "products")[p] for p in left) if left else None
+        own = tracked(state, ("products",))  # a subagent's report write never holds here
+        left = unconfirmed(state, ("products",))
+        newest = max(own[p] for p in left) if left else None
         hold_f = bool(left) and state.get("stop_held_for") != newest
         if not (hold_p or hold_f):
             return  # nothing new since the last hold
@@ -744,7 +870,15 @@ def status(inp):
            "  stop hold: %s" % ("on" if enforce() else "off (SECURITY_ADVISOR_ENFORCE)"),
            "  hand-over: %s" % ("STANDING DOWN: the reviewer's model %s (CVP access required); the usual "
                                 "advisor handles security work" % UNAVAILABLE if standing_down() else "active"),
+           "  threat-crew mode: %s" % ("on (THREAT_CREW): no prompt nudge, no pending-review hold"
+                                       if threat_crew() else "off"),
            "  report directory: %s" % (os.environ.get("SECURITY_ADVISOR_PRODUCT_DIR") or DEFAULT_DIR)]
+    try:
+        with open(ledger_path(), "rb") as f:
+            n = sum(1 for _ in f)
+        out.append("  confirmation ledger: %s (%d row%s)" % (ledger_path(), n, "" if n == 1 else "s"))
+    except OSError:
+        out.append("  confirmation ledger: %s (empty)" % ledger_path())
     files = sorted(glob.glob(os.path.join(home(), "state", "*.json")), key=os.path.getmtime)
     sid = inp.get("session_id") or (os.path.basename(files[-1])[:-5] if files else "")
     if not sid:
@@ -755,13 +889,67 @@ def status(inp):
     out.append("  session: %s" % sid[:8])
     out.append("  security review pending: %s" % (
         "yes, since %s" % time.strftime("%H:%M:%S", time.localtime(pend)) if _num(pend) else "no"))
-    left = unconfirmed(state)
+    left = unconfirmed(state, ("products",))
     out.append("  report files not cross-checked: %s" % (", ".join(_name(p) for p in left) if left else "none"))
+    sub = [p for p in unconfirmed(state, ("agent_writes",)) if p not in left]
+    out.append("  report files written by subagents, not cross-checked: %s"
+               % (", ".join(_name(p) for p in sub) if sub else "none"))
     reviews = [v for v in _dict(state, "reviews").values() if isinstance(v, dict)]
     out.append("  reviewer runs: %d (%d confirmed)" % (len(reviews), sum(1 for v in reviews if v.get("ok"))))
     for v in reviews[-3:]:
         out.append("    %s" % str(v.get("line", ""))[:300])
     print("\n".join(out))
+
+
+_USAGE = "NOT-CONFIRMED usage: security_hooks.py confirmed <path> [--since <epoch>]"
+
+
+def confirmed_cli(args):
+    """confirmed <path> [--since <epoch>] -> (one line, exit code): 0 CONFIRMED,
+    1 NOT-CONFIRMED, 2 usage. Reads the ledger and the file only (never stdin,
+    never a hook line), so text anywhere else cannot confirm anything."""
+    path, since, rest = None, None, list(args)
+    while rest:
+        a = rest.pop(0)
+        if a == "--since" or a.startswith("--since="):
+            v = a[8:] if a.startswith("--since=") else (rest.pop(0) if rest else "")
+            try:
+                since = float(v)
+            except ValueError:
+                return _USAGE, 2
+            if since != since or since in (float("inf"), float("-inf")):
+                return _USAGE, 2
+        elif a.startswith("--") or path is not None or not a:
+            return _USAGE, 2
+        else:
+            path = a
+    if path is None:
+        return _USAGE, 2
+    p = _resolve(path, None)
+    if not os.path.exists(p):
+        return "NOT-CONFIRMED file missing", 1
+    if not os.path.isfile(p):
+        return "NOT-CONFIRMED not a regular file", 1
+    try:
+        now = sha256_file(p)
+    except OSError as e:
+        return "NOT-CONFIRMED file unreadable (%s)" % type(e).__name__, 1
+    try:
+        row = latest_row(p)
+    except OSError as e:
+        return "NOT-CONFIRMED ledger unreadable (%s)" % type(e).__name__, 1
+    if row is None:
+        return "NOT-CONFIRMED no review on record", 1
+    models, fam = row["models"], family()
+    shown = ",".join(re.sub(r"[^A-Za-z0-9._\[\]-]", "?", m)[:60] for m in models)
+    if not all(fam in m.lower() for m in models):
+        return "NOT-CONFIRMED the review on record ran %s, not %s" % (shown, fam.capitalize()), 1
+    if row["sha256"] != now:
+        return "NOT-CONFIRMED changed since review (sha256 differs)", 1
+    when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(row["ts"]))
+    if since is not None and row["ts"] < since:
+        return "NOT-CONFIRMED review older than --since (confirmed %s)" % when, 1
+    return "CONFIRMED %s %s %s" % (now, shown, when), 0
 
 
 HOOKS = {
@@ -789,8 +977,15 @@ def read_input():
 
 
 def main(argv):
+    if len(argv) >= 2 and argv[1] == "confirmed":
+        try:
+            line, code = confirmed_cli(argv[2:])
+        except Exception as e:  # fail closed
+            line, code = "NOT-CONFIRMED error (%s)" % type(e).__name__, 1
+        sys.stdout.write(line + "\n")
+        return code
     if len(argv) < 2 or argv[1] not in HOOKS:
-        sys.stderr.write("usage: security_hooks.py <%s>\n" % "|".join(HOOKS))
+        sys.stderr.write("usage: security_hooks.py <%s> | confirmed <path> [--since <epoch>]\n" % "|".join(HOOKS))
         return 0
     os.umask(0o077)  # state and log name report paths: keep them private to the user
     inp = read_input()

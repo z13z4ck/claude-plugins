@@ -2,6 +2,15 @@
 # Thin wrapper so hooks.json has one entry point and a missing python3 never
 # surfaces as a hook error: without python3 every hook is a silent no-op.
 set -u
+
+# `confirmed` is a gate, not a hook: without python3 it must fail closed.
+nopython() {
+  if [ "${1:-}" = confirmed ]; then
+    echo "NOT-CONFIRMED python3 not found"
+    exit 1
+  fi
+  exit 0
+}
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Windows (Git Bash): `python3` is usually the Microsoft Store stub, which is on
@@ -17,10 +26,10 @@ case "${OSTYPE:-}" in
         break
       fi
     done
-    [ -n "$PY" ] || exit 0
+    [ -n "$PY" ] || nopython "$@"
     ;;
   *)
-    command -v python3 >/dev/null 2>&1 || exit 0
+    command -v python3 >/dev/null 2>&1 || nopython "$@"
     PY=python3
     ;;
 esac
