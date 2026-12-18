@@ -149,7 +149,7 @@ $p"
 $pat
 PATS
   # a value holding a backslash (an escaped quote, say) was not read whole: unknown
-  case "$roots$pat" in *\\*) return 0 ;; esac
+  case "$roots$pat$cwd" in *\\*) return 0 ;; esac
   [ -n "$roots" ] || return 0
   h="${HOME:-/nonexistent}"
   while IFS= read -r r; do
@@ -166,7 +166,7 @@ PATS
       [ -n "$form" ] || continue
       form="$(lc "$form" | sed 's#//*#/#g; s#/$##')"
       [ -n "$form" ] || return 0 # the root directory holds every store
-      [ "$form" = /system/volumes/data ] && return 0
+      case "$form" in /system | /system/volumes | /system/volumes/data) return 0 ;; esac # the Data-volume alias
       while IFS= read -r s; do
         [ -n "$s" ] || continue
         s="$(lc "$s" | sed 's#//*#/#g; s#/$##')"

@@ -1105,5 +1105,24 @@ write_report
 OUT="$(G)"; contains "$OUT" "GATE: FAIL demo" && contains "$OUT" "notes.md" && ok "a UTF-16 notes.md fails (prose must be UTF-8 without NUL)" || no "UTF-16 notes passed" "$OUT"
 rm -f "$CASE/notes.md"
 
+# =============================================================================
+section "sixth review fixes"
+"$PY" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import broker
+netns = "network-loopback error; network-external blocked; dns blocked; write-outside OPEN"
+assert not broker.selftest_verdict(netns.replace("network-external blocked; ", ""), "netns", True), "external absent"
+assert not broker.selftest_verdict(netns.replace("dns blocked", "dns OPEN"), "netns", True), "dns open"
+assert not broker.selftest_verdict(netns.replace("; dns blocked", ""), "netns", True), "dns absent online"
+' "$BIN" && ok "on Linux the external probe must report blocked, and dns must too when the host is online" || no "netns verdict gaps"
+if [ "$(uname -s)" = Darwin ]; then
+  for root in /System /System/Volumes /System/Volumes/Data; do
+    N=$((N + 1)); P="$(payload Grep "{\"pattern\":\"x\",\"path\":\"$root\"}")"; fb "$P"
+    check "fallback: a Grep at $root (above the Data-volume alias of every store) is denied" denied
+  done
+fi
+N=$((N + 1))
+P="$(printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","tool_name":"Grep","tool_input":{"pattern":"x","path":"sub"},"tool_use_id":"tu%s"}' "$SID" "$SESS" '/tmp/a\"b' "$N")"
+fb "$P"
+check "fallback: a relative root under a cwd holding a backslash escape is denied" denied
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

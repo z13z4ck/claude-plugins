@@ -428,13 +428,13 @@ for exe, args in (("/usr/bin/open", ["-h"]), ("/bin/launchctl", ["version"])):
 print("; ".join(res))
 '''
 
-# Probes a sandbox must report "blocked" (a probe that did not run, or reported anything else, fails),
-# except dns, which is waived only when it reported blocked or did not run and a control lookup outside
-# the sandbox fails too. network-external must never be OPEN (offline it is blocked either way).
+# seatbelt: these probes must report "blocked" (a probe that did not run, or reported anything else,
+# fails), no probe may report OPEN, and dns is waived only when it reported blocked or did not run and a
+# lookup outside the sandbox fails too. netns (Linux, network only) is judged in selftest_verdict on the
+# network probes alone.
 SELFTEST_PROBES = {
     "seatbelt": ("network-loopback", "dns", "write-outside", "read-home", "read-home-data", "read-store", "read-tmp",
                  "signal-parent", "exec-open", "exec-launchctl"),
-    "netns": ("network-loopback", "dns"),
 }
 
 
@@ -452,7 +452,7 @@ def selftest_verdict(line, box, online, skip=()):
         # loopback (a fresh namespace answers "network unreachable", not a permission error)
         if any(got.get(p) == "OPEN" for p in NETWORK_PROBES):
             return False
-        if got.get("network-loopback") not in ("blocked", "error"):
+        if got.get("network-loopback") not in ("blocked", "error") or got.get("network-external") != "blocked":
             return False
         return got.get("dns") == "blocked" or (not online and got.get("dns") is None)
     if "OPEN" in got.values():
