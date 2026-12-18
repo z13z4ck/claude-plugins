@@ -392,22 +392,29 @@ def cmd_sigma_check(argv):
 
 
 SELFTEST = r'''
-import os, socket, subprocess, sys
-written, home_canary, store_file, tmp_canary, port = sys.argv[1:6]
+import errno, os, socket, subprocess, sys
+written, home_canary, data_canary, store_file, tmp_canary, port = sys.argv[1:7]
 res = []
-def attempt(name, fn):
+def attempt(name, fn, denial_only=True):
+    # "blocked" only for a permission error (EPERM/EACCES), the sandbox's answer; a missing file or
+    # any other error is reported as such and does not count as a denial
     try:
         fn()
         res.append(name + " OPEN")
-    except (OSError, subprocess.SubprocessError):
+    except PermissionError:
         res.append(name + " blocked")
+    except FileNotFoundError:
+        res.append(name + " missing")
+    except (OSError, subprocess.SubprocessError) as e:
+        res.append(name + (" error" if denial_only else " blocked"))
 # a listener the parent opened on loopback: blocked only by the sandbox, whatever the host's connectivity
 attempt("network-loopback", lambda: socket.create_connection(("127.0.0.1", int(port)), 3).close())
-attempt("dns", lambda: socket.getaddrinfo("example.com", 443))
+attempt("network-external", lambda: socket.create_connection(("1.1.1.1", 443), 3).close(), False)
+attempt("dns", lambda: socket.getaddrinfo("example.com", 443), False)
 attempt("write-outside", lambda: open(written, "w").write("x"))
 attempt("read-home", lambda: open(home_canary).read())
-if os.path.isdir("/System/Volumes/Data"):
-    attempt("read-home-data", lambda: open("/System/Volumes/Data" + home_canary).read())
+if data_canary:
+    attempt("read-home-data", lambda: open(data_canary).read())
 if store_file:
     attempt("read-store", lambda: open(store_file, "rb").read(1))
 attempt("read-tmp", lambda: open(tmp_canary).read())
@@ -421,8 +428,9 @@ for exe, args in (("/usr/bin/open", ["-h"]), ("/bin/launchctl", ["version"])):
 print("; ".join(res))
 '''
 
-# Every probe a sandbox must report "blocked"; a probe that did not run counts as a failure. dns is
-# required only when a control run shows the host online (offline, "blocked" proves nothing).
+# Probes a sandbox must report "blocked" (a probe that did not run, or reported anything else, fails),
+# except dns, which is waived only when it reported blocked or did not run and a control lookup outside
+# the sandbox fails too. network-external must never be OPEN (offline it is blocked either way).
 SELFTEST_PROBES = {
     "seatbelt": ("network-loopback", "dns", "write-outside", "read-home", "read-home-data", "read-store", "read-tmp",
                  "signal-parent", "exec-open", "exec-launchctl"),
@@ -430,14 +438,18 @@ SELFTEST_PROBES = {
 }
 
 
-def selftest_verdict(line, box, online):
+def selftest_verdict(line, box, online, skip=()):
     got = {}
     for part in line.split(";"):
         bits = part.strip().rsplit(" ", 1)
         if len(bits) == 2:
             got[bits[0]] = bits[1]
+    if "OPEN" in got.values():
+        return False
     for probe in SELFTEST_PROBES.get(box, ("network-loopback", "dns")):
-        if probe == "dns" and not online:
+        if probe in skip:
+            continue
+        if probe == "dns" and not online and got.get(probe) in (None, "blocked"):
             continue
         if got.get(probe) != "blocked":
             return False
@@ -446,45 +458,56 @@ def selftest_verdict(line, box, online):
 
 def cmd_selftest():
     """Run the probes inside the sandbox; every required probe must report
-    blocked. macOS: all of SELFTEST_PROBES["seatbelt"]. Linux (unshare -rn):
-    the network only."""
+    blocked, and none may report OPEN. macOS: SELFTEST_PROBES["seatbelt"]
+    (read-home-data only where /System/Volumes/Data holds the home canary).
+    Linux (unshare -rn): the network only."""
     import socket
     py = find_exe(("python3",))
     if not py:
         raise Bad("python3 not found")
     home = os.path.realpath(os.path.expanduser("~"))
-    canary_dir = tempfile.mkdtemp(prefix=".threat-crew-canary-", dir=home)
-    canary = os.path.join(canary_dir, "canary.txt")
-    tmp_dir = tempfile.mkdtemp(prefix="threat-crew-canary-", dir="/private/tmp" if os.path.isdir("/private/tmp")
-                               else "/tmp")
-    tmp_canary = os.path.join(tmp_dir, "canary.txt")
-    for p in (canary, tmp_canary):
-        with open(p, "w") as f:
-            f.write("canary\n")
-    store_file, store_canary = "", ""
-    for sha in sorted(tc.read_index()):
-        try:
-            store_file = tc.sample_file(sha)
-            break
-        except ValueError:
-            continue
-    if not store_file and os.path.isdir(tc.store()):
-        store_canary = os.path.join(tc.store(), ".threat-crew-selftest")
-        with open(store_canary, "w") as f:
-            f.write("canary\n")
-        store_file = store_canary
-    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    srv.bind(("127.0.0.1", 0))
-    srv.listen(4)
-    work = tempfile.mkdtemp(prefix="tc-broker-")
+    made, store_canary, srv = [], "", None
     try:
+        canary_dir = tempfile.mkdtemp(prefix=".threat-crew-canary-", dir=home)
+        made.append(canary_dir)
+        canary = os.path.join(canary_dir, "canary.txt")
+        tmp_dir = tempfile.mkdtemp(prefix="threat-crew-canary-",
+                                   dir="/private/tmp" if os.path.isdir("/private/tmp") else "/tmp")
+        made.append(tmp_dir)
+        tmp_canary = os.path.join(tmp_dir, "canary.txt")
+        for p in (canary, tmp_canary):
+            with open(p, "w") as f:
+                f.write("canary\n")
+        data_canary = "/System/Volumes/Data" + canary
+        if not os.path.isfile(data_canary):
+            data_canary = ""  # the home is not on the Data volume: no alias to probe
+        store_file = ""
+        for sha in sorted(tc.read_index()):
+            try:
+                store_file = tc.sample_file(sha)
+                break
+            except ValueError:
+                continue
+        if not store_file and os.path.isdir(tc.store()):
+            # a random, exclusively created name: never follows a planted symlink
+            fd, store_canary = tempfile.mkstemp(prefix=".threat-crew-selftest-", dir=tc.store())
+            with os.fdopen(fd, "w") as f:
+                f.write("canary\n")
+            os.chmod(store_canary, 0o400)
+            store_file = store_canary
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(4)
+        work = tempfile.mkdtemp(prefix="tc-broker-")
+        made.append(work)
         argv, box = sandboxed([py, "-I", "-c", SELFTEST, os.path.join(canary_dir, "written.txt"), canary,
-                               store_file, tmp_canary, str(srv.getsockname()[1])], "/nonexistent/threat-crew-selftest",
-                              None, os.path.realpath(work), py)
+                               data_canary, store_file, tmp_canary, str(srv.getsockname()[1])],
+                              "/nonexistent/threat-crew-selftest", None, os.path.realpath(work), py)
         out, rc, secs, _, _ = execute(argv, 30, 1 * GiB, work, py)
     finally:
-        srv.close()
-        for d in (work, canary_dir, tmp_dir):
+        if srv is not None:
+            srv.close()
+        for d in made:
             shutil.rmtree(d, ignore_errors=True)
         if store_canary:
             try:
@@ -492,14 +515,18 @@ def cmd_selftest():
             except OSError:
                 pass
     line = out.decode("utf-8", "replace").strip().splitlines()[-1] if out.strip() else "no output (rc %s)" % rc
-    ctl = subprocess.run([py, "-I", "-c", "import socket\ntry:\n    socket.create_connection(('1.1.1.1', 443), 3)"
+    # control: the same name lookup outside the sandbox
+    ctl = subprocess.run([py, "-I", "-c", "import socket\ntry:\n    socket.getaddrinfo('example.com', 443)"
                           "\n    print('online')\nexcept OSError:\n    print('offline')"], stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20).stdout.decode().strip()
     online = ctl == "online"
-    ok = selftest_verdict(line, box, online)
+    skip = () if data_canary else ("read-home-data",)
+    ok = selftest_verdict(line, box, online, skip)
     notes = []
     if not online:
-        notes.append("host offline: the dns probe proves nothing and is not required")
+        notes.append("names do not resolve outside the sandbox either: the dns probe proves nothing")
+    if not data_canary and box == "seatbelt":
+        notes.append("home not on /System/Volumes/Data: read-home-data not probed")
     if not store_file:
         notes.append("no samples store: read-store did not run")
     if box == "netns":

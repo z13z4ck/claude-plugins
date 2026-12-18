@@ -31,13 +31,13 @@ CITE_RE = re.compile(r"\(evidence:\s*(" + DUMP_RE + r"\s+line\s+\d+(?:\s*[;,]\s*
 ONE_CITE_RE = re.compile(r"(" + DUMP_RE + r")\s+line\s+(\d+)")
 # URLs, denied as constructs: any scheme followed by / or a backslash (defanged schemes aside); a
 # web scheme followed by anything but a space (https:host/x, https:3221225985/x); two or more
-# slashes or backslashes, not glued to a word, a drive letter or a defanged "[:]", followed by a digit, a non-ASCII
-# character, "[" or a dotted label (any dot-like character); and www. plus anything
-DOT = "[.\u3002\uff0e\uff61]"
+# slashes or backslashes, not glued to a word, a drive letter or a defanged "[:]", followed by a host token
+# that starts with a digit or "[", or holds a non-ASCII character, "@", "%" or an inner dot-like character;
+DOT = "[.\u3002\uff0e\uff61\u2024\ufe52]"  # dot-like characters a browser may treat as a dot
 URL_RE = re.compile(r"(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9+.-]{1,15}):[/\\]"
                     r"|(?i:(?<![A-Za-z0-9])(?:https?|ftps?|sftp|wss?|file|smb):[^\s/\\])"
-                    r"|(?<![A-Za-z0-9_:/\\\]])[/\\]{2,}(?:\d|[^\x00-\x7f]|\[|[A-Za-z0-9_-]+" + DOT +
-                    r"[A-Za-z0-9_\u0080-\uffff])"
+                    r"|(?<![A-Za-z0-9_:/\\\]])[/\\]{2,}(?:\d|\[|[^\s/\\?#]*?(?:[^\x00-\x7f]|[@%]|" + DOT +
+                    r"(?=[A-Za-z0-9_\-\u0080-\uffff])))"
                     r"|(?i:(?<![A-Za-z0-9_])www" + DOT + r"\S)")
 DEFANGED_SCHEMES = ("hxxp", "hxxps", "fxp", "fxps")
 IPV4_RE = re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\.?\d)")
@@ -60,7 +60,7 @@ BARE_TAG_RE = re.compile(r"</?(?:b|i|em|strong|code|br|sub|sup|kbd|pre|p|hr|ul|o
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 # markdown links and images, denied as constructs (deliverables carry no hyperlinks): "![", "](",
 # "][", and any [label]: definition, also inside blockquotes and lists
-LINK_RE = re.compile(r"(?m)!\[|\]\(|\]\[|^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*\[[^\]\n]*\][ \t]*:")
+LINK_RE = re.compile(r"(?m)!\[|\]\(|\]\[|^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*\[(?:[^\n]|\n(?![ \t]*\n)){0,999}?\][ \t]*:")
 
 
 def is_ipv6(s):
@@ -143,7 +143,7 @@ class Gate:
             pass
 
     def read(self, rel):
-        with open(os.path.join(self.case, rel), encoding="utf-8", errors="replace") as f:
+        with open(os.path.join(self.case, rel), encoding="utf-8-sig", errors="replace") as f:
             return f.read()
 
     # --- checks ---------------------------------------------------------------

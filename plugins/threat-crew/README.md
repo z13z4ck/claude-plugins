@@ -193,11 +193,13 @@ service name, the name-resolution, pasteboard, keychain and URL-session mach
 services, preferences, IOKit, and signals to or inspection of other processes;
 only name resolution and signals are probed. It is still allow-by-default with
 denials, not a full allow-list.
-`broker.py selftest` runs probes inside the sandbox, and every one must report
-blocked (a probe that did not run is a failure): on macOS a connection to a
-loopback listener the broker opened (so the result does not depend on the
-host's connectivity), name resolution (required only when a control run shows
-the host online), a write outside the run directory, reads under your home (also
+`broker.py selftest` runs probes inside the sandbox. Every required probe must
+report blocked, which means a permission error (a missing file or any other
+error is not a denial), a probe that did not run fails, and no probe may report
+OPEN, including an external connection: on macOS a connection to a loopback
+listener the broker opened (so the result does not depend on the host's
+connectivity), name resolution (waived only when a lookup outside the sandbox
+fails too), a write outside the run directory, reads under your home (also
 through `/System/Volumes/Data`), of the store and of `/private/tmp`, a signal to
 its parent, and exec of `open` and `launchctl`; on Linux the loopback connection
 and name resolution. `/threat-crew:health` treats a failed selftest as a failure

@@ -36,10 +36,21 @@ input="$(cat 2>/dev/null)" || input=""
 
 run_py() { # run_py <interpreter> <mode>
   # -I: no PYTHONPATH, user site or script-directory shadowing of the stdlib.
-  local t=""
-  command -v timeout >/dev/null 2>&1 && t="timeout 8"
-  # shellcheck disable=SC2086 # $t is a command prefix or empty
-  printf '%s' "$input" | $t "$1" -I "$DIR/guard.py" "$2" 2>/dev/null
+  # 8 s at most: timeout(1) where it exists, else a watchdog kills it.
+  local f p w
+  if command -v timeout >/dev/null 2>&1; then
+    printf '%s' "$input" | timeout 8 "$1" -I "$DIR/guard.py" "$2" 2>/dev/null
+    return
+  fi
+  f="$(mktemp "${TMPDIR:-/tmp}/tc-guard.XXXXXX" 2>/dev/null)" || return 1
+  printf '%s' "$input" | "$1" -I "$DIR/guard.py" "$2" >"$f" 2>/dev/null &
+  p=$!
+  (sleep 8 && kill -KILL "$p") >/dev/null 2>&1 &
+  w=$!
+  wait "$p" 2>/dev/null
+  kill "$w" 2>/dev/null
+  cat "$f" 2>/dev/null
+  rm -f "$f"
 }
 
 if [ "$mode" = prompt ]; then
@@ -99,42 +110,63 @@ only_reads() {
   return 0
 }
 store_paths() {
-  # every store the python guard knows, as written and resolved
+  # every store the python guard knows (~ expanded), as written and resolved
   local s
-  for s in "${THREAT_CREW_STORE:-}" "$(cat "${THREAT_CREW_HOME:-$HOME/.claude/threat-crew}/store-path" 2>/dev/null)"; do
-    [ -n "$s" ] && printf '%s\n' "$s"
-  done
-  [ -d "$HOME/threat-crew/samples" ] && printf '%s\n' "$HOME/threat-crew/samples"
-  for s in "${THREAT_CREW_STORE:-}" "$HOME/threat-crew/samples"; do
-    [ -n "$s" ] && [ -d "$s" ] && (cd "$s" 2>/dev/null && pwd -P)
+  for s in "${THREAT_CREW_STORE:-}" "$(cat "${THREAT_CREW_HOME:-$HOME/.claude/threat-crew}/store-path" 2>/dev/null)" \
+    "$HOME/threat-crew/samples"; do
+    [ -n "$s" ] || continue
+    case "$s" in "~"*) s="$HOME${s#\~}" ;; esac
+    [ "$s" = "$HOME/threat-crew/samples" ] && [ ! -d "$s" ] && continue
+    printf '%s\n' "$s"
+    [ -d "$s" ] && (cd "$s" 2>/dev/null && pwd -P)
   done
 }
 search_above_store() {
   # true for a Grep or Glob whose search root (each path, else the cwd)
   # contains a store; an unknown root counts as containing one
-  local names roots cwd h r s
+  local names roots cwd h r s p pat form real
   names="$(printf '%s' "$input" | grep -o '"tool_name"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')"
   printf '%s\n' "$names" | grep -qE '^(Grep|Glob)$' || return 1
   cwd="$(printf '%s' "$input" | grep -o '"cwd"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')"
   roots="$(printf '%s' "$input" | grep -o '"path"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')"
   [ -n "$roots" ] || roots="$cwd"
+  # an absolute or ~ Glob pattern is a root too: its literal directory prefix
+  pat="$(printf '%s' "$input" | grep -o '"pattern"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')"
+  while IFS= read -r p; do
+    case "$p" in
+      /* | "~"*)
+        p="${p%%[*?[{]*}"
+        roots="$roots
+${p%/*}"
+        ;;
+    esac
+  done <<PATS
+$pat
+PATS
   [ -n "$roots" ] || return 0
   h="${HOME:-/nonexistent}"
   while IFS= read -r r; do
+    [ -n "$r" ] || continue
     case "$r" in
       "~"*) r="$h${r#\~}" ;;
       /*) ;;
       *) r="$cwd/$r" ;;
     esac
-    r="$(lc "$r" | sed 's#//*#/#g; s#/$##')"
-    [ -n "$r" ] || return 0 # the root directory holds every store
-    while IFS= read -r s; do
-      [ -n "$s" ] || continue
-      s="$(lc "$s" | sed 's#//*#/#g; s#/$##')"
-      case "$s/" in "$r/"*) return 0 ;; esac
-    done <<STORES
+    case "/$r/" in */./* | */../*) return 0 ;; esac # a . or .. segment: treat as unknown
+    real=""
+    [ -d "$r" ] && real="$(cd "$r" 2>/dev/null && pwd -P)"
+    for form in "$r" "$real"; do
+      [ -n "$form" ] || continue
+      form="$(lc "$form" | sed 's#//*#/#g; s#/$##')"
+      [ -n "$form" ] || return 0 # the root directory holds every store
+      while IFS= read -r s; do
+        [ -n "$s" ] || continue
+        s="$(lc "$s" | sed 's#//*#/#g; s#/$##')"
+        case "$s/" in "$form/"*) return 0 ;; esac
+      done <<STORES
 $(store_paths)
 STORES
+    done
   done <<ROOTS
 $roots
 ROOTS

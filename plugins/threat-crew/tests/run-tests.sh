@@ -1031,5 +1031,55 @@ sys.exit(health.main(["health.py", "--repo", sys.argv[2]]))' "$BIN" "$REPO") >"$
 RC=$?
 [ $RC = 1 ] && grep -q '^HEALTH: FAIL' "$WORK/h.out" && ok "a failing broker selftest makes health FAIL, not a warning" || no "health selftest failure" "$(tail -3 "$WORK/h.out")"
 
+# =============================================================================
+section "fourth review fixes"
+"$PY" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import broker
+full = "; ".join(p + " blocked" for p in broker.SELFTEST_PROBES["seatbelt"])
+assert not broker.selftest_verdict(full.replace("dns blocked", "dns OPEN"), "seatbelt", False), "dns OPEN offline"
+assert not broker.selftest_verdict(full.replace("read-home blocked", "read-home missing"), "seatbelt", True), "missing"
+assert not broker.selftest_verdict(full + "; network-external OPEN", "seatbelt", True), "external OPEN"
+' "$BIN" && ok "the selftest verdict fails any OPEN probe, a missing file is not a denial, external network counts" || no "selftest verdict holes"
+mkdir -p "$WORK/emptystore"
+: >"$WORK/emptystore/.threat-crew-store"
+ln -s "$WORK/victim" "$WORK/emptystore/.threat-crew-selftest"
+if [ "$(uname -s)" = Darwin ]; then
+  (cd "$REPO" && THREAT_CREW_STORE="$WORK/emptystore" "$PY" -I "$BIN/broker.py" selftest) >"$WORK/b2.out" 2>&1
+  [ ! -e "$WORK/victim" ] && grep -q 'read-store blocked' "$WORK/b2.out" && ok "the store canary never follows a planted symlink" || no "store canary followed a symlink" "$(cat "$WORK/b2.out")"
+  grep -q 'network-external' "$WORK/b2.out" && ok "the selftest also probes an external connection" || no "no external probe" "$(cat "$WORK/b2.out")"
+fi
+STORE_PARENT="$(dirname "$THREAT_CREW_STORE")"
+mkdir -p "$STORE_PARENT/sub"
+ln -s "$STORE_PARENT" "$WORK/parentlink"
+fb() { # fb <payload>: the bash fallback (no python3, no retry)
+  OUT="$(printf '%s' "$1" | env PATH="$WORK/nopy" THREAT_CREW= bash "$BINX/guard.sh" core 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
+}
+N=$((N + 1)); P="$(payload Grep "{\"pattern\":\"x\",\"path\":\"$STORE_PARENT/sub/..\"}")"; fb "$P"
+check "fallback: a Grep root with .. is denied" denied
+N=$((N + 1)); P="$(payload Grep "{\"pattern\":\"x\",\"path\":\"$WORK/parentlink\"}")"; fb "$P"
+check "fallback: a Grep root through a symlink above the store is denied" denied
+N=$((N + 1)); P="$(payload Glob "{\"pattern\":\"$STORE_PARENT/*/x\"}")"; fb "$P"
+check "fallback: an absolute Glob pattern above the store is denied" denied
+mkdir -p "$WORK/nopy-notimeout"
+for t in bash cat tr grep sed head env mktemp sleep kill rm; do
+  p="$(command -v "$t")" && ln -sf "$p" "$WORK/nopy-notimeout/$t"
+done
+printf '#!/bin/sh\nsleep 25\n' >"$WORK/nopy-notimeout/python3"
+chmod +x "$WORK/nopy-notimeout/python3"
+S0=$SECONDS
+N=$((N + 1)); P="$(payload Bash '{"command":"ls /tmp"}')"
+OUT="$(printf '%s' "$P" | env PATH="$WORK/nopy-notimeout" THREAT_CREW= bash "$BINX/guard.sh" core 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
+EL=$((SECONDS - S0))
+[ "$EL" -lt 15 ] && passed && ok "without timeout(1) a hanging python3 is killed by a watchdog (${EL}s) and the fallback decides" || no "no watchdog (${EL}s)" "$OUT $ERR"
+gate_fail_text "a link definition with an escaped bracket in its label fails" '[a\]b]: x.html'
+gate_fail_text "a link definition whose label spans two lines fails" "$(printf '[a\nb]: x.html')"
+write_report
+"$PY" -I -c 'import sys; p = sys.argv[1]; t = open(p, encoding="utf-8").read(); open(p, "w", encoding="utf-8").write("\ufeff[r]: x.html\n" + t)' "$CASE/report.md"
+OUT="$(G)"; contains "$OUT" "GATE: FAIL demo" && ok "a link definition after a UTF-8 BOM fails" || no "BOM definition passed" "$OUT"
+gate_fail_text "//host with a non-ASCII letter inside the label fails" 'It fetches //exämple.zip/x daily.'
+gate_fail_text "//host with a one-dot leader as its dot fails" 'It fetches //evil․com/x daily.'
+gate_fail_text "//userinfo@host fails" 'It fetches //user:@evil.example.com/x daily.'
+gate_fail_text "//host with a percent-encoded dot fails" 'It fetches //evil%2ecom/x daily.'
+write_report
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]
