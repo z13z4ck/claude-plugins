@@ -45,12 +45,13 @@ deletes is never re-added; FABLE_ADVISOR_CLAUDE_MD=off opts out).
 Subagents. Claude Code reports a subagent's tool calls with the parent's
 session_id and transcript_path plus agent_id/agent_type; the subagent's own
 transcript is <transcript minus .jsonl>/subagents/agent-<id>.jsonl, every row
-marked isSidechain. Three cases:
+marked isSidechain. Four cases:
   - enforced worker types (FABLE_ADVISOR_SUBAGENTS): their own state file and
     transcript, their own edit tally (no nudge since 1.10.3) and end-of-run hold; never counted for the
     parent, whose own checks (e.g. feature-crew's orchestrator) stay separate
-  - the advisor itself, and legacy builds that passed the subagent transcript
-    as transcript_path: silent
+  - the advisor itself, silent agent types (FABLE_ADVISOR_SILENT_AGENTS, 1.20.0;
+    a type in both lists is silent), and legacy builds that passed the
+    subagent transcript as transcript_path: silent
   - every other subagent (general-purpose, Explore, ...): counted for the
     parent, as before, since it works in the parent's tree
 
@@ -80,6 +81,8 @@ Configuration (environment variables, e.g. via settings.json "env"):
                                 feature-crew:feature-builder-sonnet,
                                 feature-crew:feature-builder-deep and the
                                 same three with -code); none disables
+  FABLE_ADVISOR_SILENT_AGENTS   comma list of subagent types left alone, matched exactly
+                                (threat-crew:analyst,threat-crew:analyst-deep); none disables
   FABLE_ADVISOR_SUBAGENT_STOP   0 disables the worker end-of-run hold
   FABLE_ADVISOR_CLAUDE_MD       0 stops the automatic user CLAUDE.md block
   FABLE_ADVISOR_HOME            state + events.log dir (~/.claude/fable-advisor)
@@ -108,6 +111,10 @@ STATE_MAX_AGE = 7 * 86400
 DEFAULT_WORKERS = ("feature-crew:feature-builder,feature-crew:feature-builder-sonnet,"
                    "feature-crew:feature-builder-deep,feature-crew:feature-builder-code,"
                    "feature-crew:feature-builder-sonnet-code,feature-crew:feature-builder-deep-code")
+# Subagent types fable-advisor leaves alone entirely (1.20.0): no worker policy, no
+# holds, no nudges, and their edits and dispatches count for nobody. threat-crew's
+# analysts are reviewed by security-advisor's Mythos reviewer at the orchestrator.
+DEFAULT_SILENT = "threat-crew:analyst,threat-crew:analyst-deep"
 # An async (launched) consultation whose verdict is not back after this long
 # no longer holds a gate: the advisor died without a SubagentStop, or its
 # stop was missed.
@@ -163,6 +170,12 @@ def _flag(name, default=True):
     return v.strip().lower() not in ("0", "false", "no", "off")
 
 
+def _type_list(raw):
+    """Comma-separated agent types; none, off or 0 (or an empty value) means none."""
+    return [w.strip() for w in raw.split(",")
+            if w.strip() and w.strip().lower() not in ("none", "off", "0")]
+
+
 class Config:
     def __init__(self):
         mode = (os.environ.get("FABLE_ADVISOR_ENFORCE") or "full").strip().lower()
@@ -185,8 +198,9 @@ class Config:
         raw = os.environ.get("FABLE_ADVISOR_SUBAGENTS")
         if raw is None:
             raw = DEFAULT_WORKERS
-        self.workers = [w.strip() for w in raw.split(",")
-                        if w.strip() and w.strip().lower() not in ("none", "off", "0")]
+        self.workers = _type_list(raw)
+        raw = os.environ.get("FABLE_ADVISOR_SILENT_AGENTS")
+        self.silent = _type_list(DEFAULT_SILENT if raw is None else raw)
         self.home = _msys_to_win(os.environ.get("FABLE_ADVISOR_HOME")) or os.path.join(
             _config_dir(), "fable-advisor")
 
@@ -389,17 +403,30 @@ def is_subagent(path):
     return bool(path) and ("/subagents/" in path or os.sep + "subagents" + os.sep in path)
 
 
-def enforced(agent_type):
-    """True for subagent types listed in FABLE_ADVISOR_SUBAGENTS. Plugin agents
-    arrive plugin-scoped (feature-crew:feature-builder); the bare name matches
-    too, in case a build reports only the frontmatter name."""
+def _listed(agent_type, names):
+    """Plugin agents arrive plugin-scoped (feature-crew:feature-builder); the
+    bare name matches too, in case a build reports only the frontmatter name."""
     t = str(agent_type or "")
     if not t or t == ADVISOR:
         return False
-    for w in CFG.workers:
+    for w in names:
         if t == w or t.split(":")[-1] == w.split(":")[-1]:
             return True
     return False
+
+
+def enforced(agent_type):
+    """True for subagent types listed in FABLE_ADVISOR_SUBAGENTS."""
+    return _listed(agent_type, CFG.workers)
+
+
+def silenced(agent_type):
+    """True for subagent types listed in FABLE_ADVISOR_SILENT_AGENTS, matched
+    exactly: unlike the workers list a match removes scrutiny, so a bare
+    'analyst' (another plugin's, or the user's own) is not silenced by
+    threat-crew:analyst. List a bare name bare to silence it."""
+    t = str(agent_type or "")
+    return bool(t) and t != ADVISOR and t in CFG.silent
 
 
 class Scope:
@@ -419,8 +446,8 @@ class Scope:
             self.kind = "silent"  # legacy builds: transcript_path was the subagent's own
         elif not self.agent_id:
             self.kind = "main"
-        elif self.agent_type == ADVISOR:
-            self.kind = "silent"
+        elif self.agent_type == ADVISOR or silenced(self.agent_type):
+            self.kind = "silent"  # a silent type wins over the workers list
         elif enforced(self.agent_type):
             self.kind = "worker"
             self.key = "%s--%s" % (self.sid, self.agent_id)
@@ -2042,7 +2069,8 @@ def subagent_start(inp):
     if CFG.mode == "off":
         return
     sc = Scope(inp)
-    log("subagent-start", sc.sid, agent_type=sc.agent_type or "-", enforced=int(sc.kind == "worker"))
+    extra = {"silent": 1} if sc.agent_type != ADVISOR and silenced(sc.agent_type) else {}
+    log("subagent-start", sc.sid, agent_type=sc.agent_type or "-", enforced=int(sc.kind == "worker"), **extra)
     if sc.kind != "worker":
         return
     context("SubagentStart", worker_policy_text())
@@ -2228,6 +2256,7 @@ def status(inp):
     sid = inp.get("session_id") or (os.path.basename(tp)[:-6] if tp else "")
     out = ["fable-advisor status"]
     out.append("  enforcement: %s" % CFG.describe(tp if tp and os.path.isfile(tp) else None))
+    out.append("  silent agents: %s" % (", ".join(CFG.silent) if CFG.silent else "off"))
     out.append("  python3: %s" % (sys.executable or "python3"))
     if not tp or not os.path.isfile(tp):
         out.append("  transcript: not found (no session transcript for this directory yet)")

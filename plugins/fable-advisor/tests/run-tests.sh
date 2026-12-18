@@ -2272,6 +2272,98 @@ vd_stop vX - "$WORK/does-not-exist.jsonl"
 vd_check vX "type=fable-advisor:advisor verdict=none model=none" "VD unreadable transcript logs none"
 [ -f "$FABLE_ADVISOR_HOME/state/$SID.done.vC1.json" ] && ok "VD completion marker still written" || no "marker missing"
 
+# =============================================================================
+section "silent agents (1.20.0): threat-crew analysts are left alone"
+AN="threat-crew:analyst"
+AND="threat-crew:analyst-deep"
+new_worker sl1 asl1
+t_prompt "run the case"
+worker_hook subagent-start asl1 "$AN"
+[ -z "$HOOK_OUT" ] && ok "silent: no worker policy for threat-crew:analyst" || no "policy injected into analyst" "$HOOK_OUT"
+grep -q "event=subagent-start agent_type=$AN enforced=0 silent=1" "$FABLE_ADVISOR_HOME/events.log" && ok "silent: subagent-start logs silent=1" || no "silent start not logged" "$(tail -n 2 "$FABLE_ADVISOR_HOME/events.log")"
+worker_hook subagent-start asl1d "$AND"
+[ -z "$HOOK_OUT" ] && ok "silent: no worker policy for threat-crew:analyst-deep" || no "policy injected into analyst-deep" "$HOOK_OUT"
+for f in a.md b.md c.md d.md; do
+  FABLE_ADVISOR_EDIT_WATCH=1 worker_hook post-tool asl1 "$AN" "\"tool_name\":\"Write\",\"prompt_id\":\"turn-sl\",\"tool_input\":{\"file_path\":\"$f\"}"
+done
+[ -z "$HOOK_OUT" ] && ok "silent: no edit nudge for an analyst" || no "analyst nudged" "$HOOK_OUT"
+[ ! -f "$FABLE_ADVISOR_HOME/state/$SID.json" ] && [ ! -f "$(wstate asl1)" ] && ok "silent: analyst edits touch neither the parent's state nor a worker state" || no "analyst edits tallied" "$(cat "$FABLE_ADVISOR_HOME/state/$SID.json" "$(wstate asl1)" 2>/dev/null)"
+run_hook stop-audit '"stop_hook_active":false,"prompt_id":"turn-sl"'
+[ -z "$HOOK_OUT" ] && ok "silent: parent is not held for an analyst's edits" || no "parent held for analyst edits" "$HOOK_OUT"
+worker_hook post-tool asl1 "$AN" '"tool_name":"Agent","tool_use_id":"toolu_sl1","tool_input":{"subagent_type":"fable-advisor:advisor","prompt":"review","description":"r"},"tool_response":{"isAsync":true,"status":"async_launched","agentId":"slA"}'
+[ ! -f "$FABLE_ADVISOR_HOME/state/$SID.json" ] && [ ! -f "$FABLE_ADVISOR_HOME/state/$SID.pending.slA.json" ] && ok "silent: an analyst's advisor dispatch is no parent consultation and leaves no pending entry" || no "analyst consult counted" "$(ls "$FABLE_ADVISOR_HOME/state" | grep "$SID")"
+# The parent's own unadvised edits are still held, the analyst's dispatch excuses nothing.
+t_prompt "now edit"; for f in p.py q.py r.py s.py; do t_edit "$f"; done
+worker_hook post-tool asl1 "$AN" '"tool_name":"Agent","tool_use_id":"toolu_sl2","tool_input":{"subagent_type":"security-advisor:reviewer","prompt":"review","description":"r"}'
+run_hook stop-audit '"stop_hook_active":false'
+[ "$(jget "$HOOK_OUT" decision)" = "block" ] && ok "silent: parent still held for its own edits after an analyst's reviewer dispatch" || no "analyst dispatch excused the parent" "$HOOK_OUT"
+worker_hook pre-agent asl1 "$AN" '"tool_name":"Agent","tool_input":{"subagent_type":"fable-advisor:advisor","model":"fable","prompt":"review","description":"r"}'
+[ -z "$HOOK_OUT" ] && ok "silent: no pre-agent output for an analyst" || no "pre-agent spoke to analyst" "$HOOK_OUT"
+
+# Listed as a worker too: silent wins (no policy, no hold, no background deny, no tally).
+BOTH="feature-crew:feature-builder,$AN"
+new_worker sl2 asl2
+in_worker t_prompt "Write the case report"
+for f in a.md b.md c.md; do in_worker t_edit "$f"; done
+FABLE_ADVISOR_SUBAGENTS="$BOTH" worker_hook subagent-start asl2 "$AN"
+[ -z "$HOOK_OUT" ] && ok "silent wins: no worker policy for an analyst also in the workers list" || no "silent lost to workers at start" "$HOOK_OUT"
+FABLE_ADVISOR_SUBAGENTS="$BOTH" worker_hook post-tool asl2 "$AN" '"tool_name":"Edit","tool_input":{"file_path":"d.md"}'
+[ ! -f "$(wstate asl2)" ] && [ ! -f "$FABLE_ADVISOR_HOME/state/$SID.json" ] && ok "silent wins: no worker tally" || no "silent lost to workers at post-tool" "$(cat "$(wstate asl2)" 2>/dev/null)"
+in_worker t_edit d.md
+FABLE_ADVISOR_SUBAGENTS="$BOTH" worker_hook subagent-stop asl2 "$AN" '"stop_hook_active":false,"last_assistant_message":"DONE"'
+[ -z "$HOOK_OUT" ] && ok "silent wins: no review hold at the end" || no "silent lost to workers at stop" "$HOOK_OUT"
+FABLE_ADVISOR_SUBAGENTS="$BOTH" worker_hook subagent-stop asl2 "$AN" '"stop_hook_active":false,"last_assistant_message":"WAITING-ADVISOR x"'
+[ -z "$HOOK_OUT" ] && ok "silent wins: no wait hold" || no "silent analyst got a wait hold" "$HOOK_OUT"
+FABLE_ADVISOR_SUBAGENTS="$BOTH" worker_hook pre-agent asl2 "$AN" '"tool_name":"Agent","tool_input":{"subagent_type":"Explore","prompt":"find","run_in_background":true}'
+[ -z "$HOOK_OUT" ] && ok "silent wins: no background deny" || no "silent analyst denied" "$HOOK_OUT"
+FABLE_ADVISOR_SUBAGENTS="$BOTH" worker_hook subagent-start asl2w "$WK"
+contains "$(context_of "$HOOK_OUT")" "Advisor policy for this worker" && ok "silent: the other listed worker is still enforced" || no "worker lost its policy" "$HOOK_OUT"
+
+# Bare frontmatter name, custom lists, and off.
+new_worker sl3 asl3
+# Matched exactly: another plugin's 'analyst' or a bare 'analyst' is not silenced by the default list.
+FABLE_ADVISOR_SUBAGENTS="analyst" worker_hook subagent-start asl3 "analyst"
+contains "$(context_of "$HOOK_OUT")" "Advisor policy for this worker" && ok "silent: a bare 'analyst' is not matched by the default list (exact match)" || no "bare analyst silenced" "$HOOK_OUT"
+FABLE_ADVISOR_SILENT_AGENTS="analyst" FABLE_ADVISOR_SUBAGENTS="analyst" worker_hook subagent-start asl3 "analyst"
+[ -z "$HOOK_OUT" ] && ok "silent: a bare name listed bare is silent" || no "bare listed analyst not silent" "$HOOK_OUT"
+new_worker sl3o asl3o
+t_prompt "go"
+for f in a.py b.py c.py d.py; do
+  worker_hook post-tool asl3o "other-plugin:analyst" "\"tool_name\":\"Write\",\"prompt_id\":\"turn-o\",\"tool_input\":{\"file_path\":\"$f\"}"
+done
+grep -q '"d.py"' "$FABLE_ADVISOR_HOME/state/$SID.json" 2>/dev/null && ok "silent: other-plugin:analyst stays inherit (edits count for the parent)" || no "other-plugin:analyst silenced"
+new_worker sl3c asl3c
+t_prompt "go"
+for f in a.py b.py c.py d.py; do
+  FABLE_ADVISOR_SILENT_AGENTS="my:quiet" worker_hook post-tool asl3 "$AN" "\"tool_name\":\"Write\",\"prompt_id\":\"turn-c\",\"tool_input\":{\"file_path\":\"$f\"}"
+done
+grep -q '"d.py"' "$FABLE_ADVISOR_HOME/state/$SID.json" 2>/dev/null && ok "custom silent list: an analyst no longer listed counts for the parent again (inherit)" || no "unlisted analyst not inherited"
+FABLE_ADVISOR_SILENT_AGENTS="my:quiet" FABLE_ADVISOR_SUBAGENTS="my:quiet" worker_hook subagent-start asl3q "my:quiet"
+[ -z "$HOOK_OUT" ] && ok "custom silent list selects other types (and wins over workers)" || no "custom silent list ignored" "$HOOK_OUT"
+new_worker sl4 asl4
+t_prompt "go"
+for f in a.py b.py c.py d.py; do
+  FABLE_ADVISOR_SILENT_AGENTS=none worker_hook post-tool asl4 "$AN" "\"tool_name\":\"Write\",\"prompt_id\":\"turn-n\",\"tool_input\":{\"file_path\":\"$f\"}"
+done
+grep -q '"d.py"' "$FABLE_ADVISOR_HOME/state/$SID.json" 2>/dev/null && ok "FABLE_ADVISOR_SILENT_AGENTS=none: analysts are in-tree subagents again" || no "none did not turn the list off"
+new_worker sl5 asl5
+t_prompt "go"
+for f in a.py b.py c.py d.py; do
+  FABLE_ADVISOR_SILENT_AGENTS="" worker_hook post-tool asl5 "$AN" "\"tool_name\":\"Write\",\"prompt_id\":\"turn-e\",\"tool_input\":{\"file_path\":\"$f\"}"
+done
+grep -q '"d.py"' "$FABLE_ADVISOR_HOME/state/$SID.json" 2>/dev/null && ok "FABLE_ADVISOR_SILENT_AGENTS empty: the list is off" || no "empty did not turn the list off"
+
+# Status shows the list; the session and worker policies do not change.
+new_transcript sl-st; t_prompt "hi"
+run_hook status ''
+contains "$HOOK_OUT" "silent agents: threat-crew:analyst, threat-crew:analyst-deep" && ok "status shows the silent list" || no "status lacks the silent list" "$HOOK_OUT"
+FABLE_ADVISOR_SILENT_AGENTS=none run_hook status ''
+contains "$HOOK_OUT" "silent agents: off" && ok "status shows an empty silent list as off" || no "status silent off wrong" "$HOOK_OUT"
+run_hook session-start '"source":"startup"'
+! contains "$(context_of "$HOOK_OUT")" "silent" && ! contains "$(context_of "$HOOK_OUT")" "threat-crew" && ok "silent list leaves the session policy unchanged" || no "session policy changed" "$(context_of "$HOOK_OUT")"
+worker_hook subagent-start asl6 "$WK"
+! contains "$(context_of "$HOOK_OUT")" "threat-crew" && ok "silent list leaves the worker policy unchanged" || no "worker policy names the silent list" "$(context_of "$HOOK_OUT")"
+
 ! grep -q "event=hook-error" "$FABLE_ADVISOR_HOME/events.log" && ok "no hook failed open during the suite" || no "a hook errored" "$(grep "event=hook-error" "$FABLE_ADVISOR_HOME/events.log" | head -3)"
 
 # =============================================================================

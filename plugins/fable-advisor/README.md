@@ -127,6 +127,7 @@ Set these in the environment Claude Code runs in — the `env` block of
 | `FABLE_ADVISOR_STOP_AUDIT` | on, except on Fable/Mythos sessions | `0` disables the end-of-turn hold; `1` keeps it on for a Fable or Mythos session, where it is skipped when unset (1.18.0). On a Fable or Mythos session the pending-edits prompt line and the resume/compact tally's consult line follow it, and so does the edit nudge in `full` mode: `0` or unset keeps them quiet there, `1` restores the normal defaults (`FABLE_ADVISOR_EDIT_WATCH=1` forces the edit nudge on) (1.18.2). |
 | `FABLE_ADVISOR_PROMPT_NUDGE` | `1` | `0` disables per-prompt nudges, the pending-edits line included. Unless `FABLE_ADVISOR_EDIT_WATCH` is set, it also turns the edit nudge back on, since nothing else then flags edits spread over turns. |
 | `FABLE_ADVISOR_SUBAGENTS` | `feature-crew:feature-builder,feature-crew:feature-builder-sonnet,feature-crew:feature-builder-deep,feature-crew:feature-builder-code,feature-crew:feature-builder-sonnet-code,feature-crew:feature-builder-deep-code` | Comma-separated subagent types enforced as workers (plugin-scoped name or bare frontmatter name, compared whole: `feature-builder` matches neither `feature-builder-sonnet` nor `feature-builder-deep`). `none` turns worker enforcement off. Since 1.10.2 the default includes feature-crew's deep worker, since 1.11.0 its Sonnet-tier worker (feature-crew 0.5.0), and since 1.14.0 the `-code` variant of each. If you set this variable, list all six feature-crew workers. |
+| `FABLE_ADVISOR_SILENT_AGENTS` | `threat-crew:analyst,threat-crew:analyst-deep` | Comma-separated subagent types the hooks leave alone entirely (1.20.0). Matched exactly, unlike `FABLE_ADVISOR_SUBAGENTS`: `threat-crew:analyst` does not silence a bare `analyst` or another plugin's `x:analyst`; list a bare name bare to silence it. `none`, `off`, `0` or an empty value turns the list off. See [Silent agents](#silent-agents). |
 | `FABLE_ADVISOR_SUBAGENT_STOP` | `1` | `0` disables the worker hold; the worker policy stays (workers get no edit nudge since 1.10.3). |
 | `FABLE_ADVISOR_CLAUDE_MD` | `1` | `0`/`off` stops the automatic advisor-policy block in your user-level CLAUDE.md. It does not remove a block already written — `/fable-advisor:claude-md remove` does. |
 | `FABLE_ADVISOR_HOME` | `~/.claude/fable-advisor` | Where `events.log`, per-session state and the CLAUDE.md stamp (`claude-md.json`) live. State files are reaped after 7 days; the stamp is kept. |
@@ -168,12 +169,13 @@ looked for `/subagents/` in the transcript path to stay out of subagents,
 which current builds never send — so a subagent's edits were added to the
 parent's tally and a subagent's advisor call counted as the parent's
 consultation. Since 1.8.0 every subagent call is sorted into one of three
-cases:
+cases (four since 1.20.0, with silent agents):
 
 | Subagent | Treatment |
 |---|---|
 | An enforced worker type (`FABLE_ADVISOR_SUBAGENTS`) | Its own state file (`<session>--<agent_id>.json`) and its own transcript. Its edits, consultations and hold are its own and never count for the parent — a worker's review does not excuse the parent from its own, and a worker's edits never hold the parent. Since 1.10.0 it must dispatch the advisor and any other subagent in the foreground: the background gate denies `run_in_background: true`. Since 1.14.0 a foreground dispatch may still return `async_launched`; the worker then ends its turn with `WAITING-ADVISOR <agentId>` and is woken by the verdict's task-notification. |
 | The advisor itself | Silent. |
+| A silent agent type (`FABLE_ADVISOR_SILENT_AGENTS`, 1.20.0) | Silent, like the advisor: see [Silent agents](#silent-agents). |
 | Anything else (`general-purpose`, `Explore`, your own agents) | Counted for the parent, as before: it works in the parent's tree, so a turn that delegates six edits to a subagent is still held. |
 
 Verified live on Claude Code 2.1.308 with a background `feature-builder`
@@ -218,6 +220,35 @@ orchestrator. It also words the worker policy's fix-diff rule as "when resumed
 after a review", and the fix-diff hold's full-diff fallback now names the base
 to diff against (the original feature's base for an escalation or revision
 worker), as the full hold already did.
+
+### Silent agents
+
+Since 1.20.0 the subagent types in `FABLE_ADVISOR_SILENT_AGENTS` (default
+`threat-crew:analyst,threat-crew:analyst-deep`) are left alone, as the advisor's
+own runs are. Such a subagent gets no worker policy at start, no review hold or
+wait hold at its end, no background-dispatch deny and no nudges; its edits are
+not added to the parent's tally or the parent's stop audit (an unlisted
+subagent type's are), and an advisor or security-reviewer dispatch it makes is
+not counted as the parent's consultation, nor does it leave a pending entry
+for the parent's gates. A type listed both here and in
+`FABLE_ADVISOR_SUBAGENTS` is silent: silent wins. Every other agent type, and
+the main session's own policy, gates and nudges, are unchanged.
+
+Limits: a subagent that a silent analyst itself dispatches (`Explore`,
+`general-purpose`) arrives with its own `agent_type` and no parent-agent
+field, so it is treated like any other subagent and its edits still count for
+the parent session. And an advisor or reviewer run that an analyst dispatches
+still writes its `consult-done` line under the parent's session id when it
+ends (no gate reads it without a pending entry), so `bin/consult_triggers.py`
+and the change-share grep count it as that session's consult.
+
+Why: threat-crew's analysts write defensive case reports that its
+orchestrator sends to security-advisor's Mythos reviewer, and threat-crew's
+own gate decides when a report is reviewed. A Fable review requested by
+fable-advisor would be a second, same-purpose review on a lower tier, and an
+analyst's report files would otherwise hold the orchestrator's turn.
+`/fable-advisor:status` prints the list (`silent agents: ...`, or `off`);
+`events.log` marks a silent agent's `subagent-start` with `silent=1`.
 
 ### Async consultations
 
@@ -344,6 +375,8 @@ later — a consultation anywhere in the same turn, plan review included,
 satisfies the stop audit for that turn. If that cadence is too much for a
 given project, `FABLE_ADVISOR_ENFORCE=nudge` keeps the reminders and drops
 the gates.
+
+1.20.0 adds `FABLE_ADVISOR_SILENT_AGENTS` (default `threat-crew:analyst,threat-crew:analyst-deep`, matched exactly): subagent types the hooks leave alone, with no worker policy, holds or nudges, and edits and dispatches that count for nobody; silent wins over `FABLE_ADVISOR_SUBAGENTS`. `/fable-advisor:status` shows the list. No change for any other agent type or for the main session.
 
 1.19.2 adds `bin/consult_triggers.py`, a read-only report that splits the consults in `events.log` into gated (within 15 minutes after a stop hold, worker hold or plan gate in the same session; `--window` changes it) and voluntary, with the verdicts per group. No hook, policy or agent change.
 
