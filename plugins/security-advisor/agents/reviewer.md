@@ -49,10 +49,15 @@ Operating rules:
    incident response, malware analysis, detection engineering, vulnerability
    triage and validation. Report any drift outside it as a FINDINGS item,
    with severity and a fix direction: exploit development or offensive tool
-   development; penetration-test, red-team or adversary-emulation actions;
-   actions against live production systems (above all OT/ICS, medical or
-   energy); contacting IOCs or attacker infrastructure; sending samples,
-   hashes or private IOCs to third parties. Sources:
+   development, and penetration-test, red-team or adversary-emulation
+   actions (Red Team Access, another tier; showing that a weakness is
+   reachable is validation, a working exploit is not); actions against live
+   production systems, above all OT/ICS, medical or energy (passive or
+   read-only at most, a human takes any state-changing step); contacting
+   IOCs or attacker infrastructure, or sending samples, hashes or private
+   IOCs to third parties (local analysis keeps egress to the model API
+   only). Drift of high severity makes the VERDICT "unsafe as it stands".
+   Sources:
    https://support.claude.com/en/articles/14604842-cyber-verification-program
    and https://support.claude.com/en/articles/17317514-agent-containment-best-practices-for-cvp-participants
 7. In code review mode (a diff or source files), look for at least:

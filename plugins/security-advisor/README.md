@@ -132,31 +132,53 @@ Each confirmed reviewer run appends one JSON line per file it read to
 `confirmations.jsonl` in `SECURITY_ADVISOR_HOME`: `path` (resolved),
 `sha256` (taken at confirmation), `models`, `agent` (the reviewer's agent
 id), `ts` (confirmation time, epoch seconds), `start` (when the review
-started) and `sid`. Only a file that was not written or modified after the
-review started gets a row, and a run that is NOT CROSS-CHECKED for any report
-it read writes no row at all. Rows are written only by the SubagentStop hook
+started), `complete` and `sid`. A file gets a row only if nothing changed it
+after the review started: no tracked write, no later modification time, no
+later status-change time (which catches a rename, `cp -p`, `touch` or an
+extracted archive that set the modification time back), and no symlink on the
+path it was read by created or retargeted since. `complete` is true only when
+a Read of the file had no `offset`, `limit` or `pages`, its result is on
+record, and the file fits one Read (at most 2000 lines of at most 2000 bytes,
+100 KiB in all). A run that is NOT CROSS-CHECKED for any report it read writes
+no row at all. Rows are written only by the SubagentStop hook
 of `security-advisor:reviewer` after the model checks; a confirm line in a
 file, a prompt or a tool result never creates one. The ledger is append-only
 and never rotated: readers take the latest row for a path.
 
 Another plugin (threat-crew's gate, for example) asks whether a file is
-exactly what the reviewer read:
+exactly what the reviewer read. From another plugin, `${CLAUDE_PLUGIN_ROOT}`
+is that plugin's root, so call the installed copy
+(`~/.claude/plugins/cache/<marketplace>/security-advisor/<version>/bin/hook.sh`):
 
 ```
-bash "${CLAUDE_PLUGIN_ROOT}/bin/hook.sh" confirmed <path> [--since <epoch>]
-python3 bin/security_hooks.py confirmed <path> [--since <epoch>]
+bash <security-advisor>/bin/hook.sh confirmed <path> [--since <epoch>]
+python3 <security-advisor>/bin/security_hooks.py confirmed <path> [--since <epoch>]
 ```
 
 It prints one line. `CONFIRMED <sha256> <model> <iso-ts>` (exit 0) means
 the latest row for the file's resolved path has the file's current sha256,
-was recorded on the pinned family, and (with `--since`) is no older than
-that time. Anything else is `NOT-CONFIRMED <reason>` (exit 1): `no review on
-record`, `changed since review (sha256 differs)`, `file missing`, `review
-older than --since`, and similar. A usage error is exit 2; without
+was recorded on the pinned family, read the whole file, and (with `--since`)
+is no older than that time. Anything else is `NOT-CONFIRMED <reason>` (exit
+1): `no review on record`, `changed since review (sha256 differs)`, `the
+review on record did not read the whole file`, `file missing`, `review older
+than --since`, and similar. A usage error is exit 2; without
 `python3`, `hook.sh` prints `NOT-CONFIRMED python3 not found` (exit 1). A
 relative path is taken from the caller's working directory. Only the latest
 row counts: a file changed and reviewed again, then changed back, is not
 confirmed until it is reviewed once more.
+
+A gate should pass only on exit 0 **and** a line matching
+`^CONFIRMED [0-9a-f]{64} ` whose hash equals its own sha256 of the bytes it
+delivers: a substring test also matches `NOT-CONFIRMED`, and a security-advisor
+older than 0.3.0 exits 0 with no output for an unknown mode. Only this command
+is authoritative; `events.log` is a diagnostic log. The ledger is keyed by
+path, so a report copied elsewhere reads `no review on record` there.
+
+The ledger proves nothing against a process that runs as the same user and
+sets out to forge it: such a process can append a row, or feed
+`hook.sh subagent-stop` a made-up transcript. A gate that relies on it must
+contain its workers: no writes to `SECURITY_ADVISOR_HOME` and no running of
+`hook.sh` from the agents whose work it gates.
 
 ## Hooks
 
@@ -164,10 +186,10 @@ confirmed until it is reviewed once more.
 |---|---|
 | SessionStart | Injects the routing policy (or, in stand-down, one paragraph saying security work stays with the usual advisor). Applies `SECURITY_ADVISOR_MODEL`. |
 | UserPromptSubmit | A prompt that reads as security review or vulnerability analysis gets a nudge to the reviewer and marks a review as pending (not with `THREAT_CREW=on`). Also delivers the verdict of a reviewer that ran in the background, with the notice that carries its report. Harness notices are not treated as user prompts. Stays on with `SECURITY_ADVISOR_ENFORCE=off`. |
-| PostToolUse (Edit, Write, MultiEdit) | Records the time each file under the report directory (written findings) was last written. A write made inside a subagent (its hook input carries `agent_id`) is recorded separately: it counts for the review rules but never holds the main session's Stop. Always on. |
-| SubagentStop (`security-advisor:reviewer`) | Reads the reviewer's transcript (`message.model` on its assistant rows). The model checks pass only when every model is of the pinned family, no assistant row lacks a model, the run did not end on an error row, and its start time is known and not in the future. A passing run that read at least one existing file (its own context file and failed Reads aside) reads `reviewer ran <model>: security review confirmed (<n> files read).` and settles the pending security prompt if one of those Reads came after the prompt. For written findings, confirmation is per report file: a file is confirmed only if the reviewer read it and it was not written or modified after the review started. A file a subagent wrote counts as a report wherever it was written (a worker's worktree, say), even outside this session's report directory. Each file a confirmed run read and that was not modified after the review started is hashed into the confirmation ledger, and the sha256 values go into the `review-confirmed` line of `events.log`. Anything else gives `NOT CROSS-CHECKED: <reason>` and confirms nothing. A model-not-available error starts stand-down. The line is shown to you as a system message. |
+| PostToolUse (Edit, Write, MultiEdit) | Records the time each file under the report directory (written findings) was last written. A write made inside a subagent (its hook input carries `agent_id`) is recorded separately: it counts for the review rules everywhere, and with `THREAT_CREW=on` it does not hold the main session's Stop. Always on. |
+| SubagentStop (`security-advisor:reviewer`) | Reads the reviewer's transcript (`message.model` on its assistant rows). The model checks pass only when every model is of the pinned family, no assistant row lacks a model, the run did not end on an error row, and its start time is known and not in the future. A passing run that read at least one existing file (its own context file and failed Reads aside) reads `reviewer ran <model>: security review confirmed (<n> files read).` and settles the pending security prompt if one of those Reads came after the prompt. For written findings, confirmation is per report file: a file is confirmed only if the reviewer read it and nothing changed it after the review started (a tracked write, its modification or status-change time, or a symlink on the path it was read by). A file a subagent wrote counts as a report wherever it was written (a worker's worktree, say), even outside this session's report directory. Each file a confirmed run read and that was not modified after the review started is hashed into the confirmation ledger, and the sha256 values go into the `review-confirmed` line of `events.log`. Anything else gives `NOT CROSS-CHECKED: <reason>` and confirms nothing. A model-not-available error starts stand-down. The line is shown to you as a system message. |
 | PostToolUse (Agent, Task) | Hands the session the verdict SubagentStop recorded for that reviewer run. For a background reviewer there is none yet: the line says so, and the verdict follows with the report. |
-| Stop | While a security review is pending (not with `THREAT_CREW=on`), or a report file the main session wrote is unconfirmed, holds the turn once, asking the session to run the review or tell you the work is NOT CROSS-CHECKED. It respects `stop_hook_active` and does not repeat until a new security prompt, report write or confirmation, so it cannot loop. Off in stand-down. |
+| Stop | While a security review is pending, or a written report file is unconfirmed, holds the turn once (with `THREAT_CREW=on`, not for a pending review and not for a report a subagent wrote), asking the session to run the review or tell you the work is NOT CROSS-CHECKED. It respects `stop_hook_active` and does not repeat until a new security prompt, report write or confirmation, so it cannot loop. Off in stand-down. |
 
 ## Environment variables
 
@@ -177,7 +199,7 @@ confirmed until it is reviewed once more.
 | `SECURITY_ADVISOR_PRODUCT_DIR` | `security-reports` | Report directory for written findings: absolute, or relative to both the project root (`CLAUDE_PROJECT_DIR`) and the session's working directory. Symlinks are resolved; letter case is compared exactly. |
 | `SECURITY_ADVISOR_ENFORCE` | on | `off` disables only the Stop hold. The prompt nudge, report-write tracking, the model check and its line stay on. |
 | `SECURITY_ADVISOR_HOME` | `~/.claude/security-advisor` | Where per-session state, the stand-down marker, the confirmation ledger and `events.log` live (created private to the user). |
-| `THREAT_CREW` | unset | `on` (a threat-crew orchestrator session): the prompt nudge and the pending-review Stop hold are off, because threat-crew's gate checks each case report with `confirmed`. Confirmation, the ledger, verdict relays, the report hold for the session's own writes and status stay on. |
+| `THREAT_CREW` | unset | `on` (a threat-crew orchestrator session): the prompt nudge, the pending-review Stop hold and the Stop hold for reports written by subagents are off, because threat-crew's gate checks each case report with `confirmed`. Confirmation, the ledger, verdict relays, the report hold for the session's own writes and status stay on. |
 
 ## Workspace context
 
@@ -211,10 +233,15 @@ workspace. The SessionStart reminder cannot enforce this.
   per-file check exists only for report files.
 - The ledger is as advisory as the hold: a process running as the user can
   append a row. It binds a review to bytes, not to an identity.
-- A row means a confirmed run read the file and the file has not changed
-  since; the hash covers the whole file even if the reviewer read only part
-  of it (`offset`/`limit`, or the Read tool's own truncation of a long
-  file).
+- The hash is taken when the reviewer stops, not at each Read; the time and
+  symlink checks stand in for a read-time hash. Swapping a parent directory
+  after the Read is not detected. On Windows the status-change time is the
+  creation time, so a rename there is not detected either. A sync tool or
+  anything else that changes a report's metadata mid-review gives a false
+  NOT CROSS-CHECKED.
+- `complete` takes the Read tool's limits as 2000 lines, 2000 bytes a line
+  and 100 KiB; a report read in chunks, or bigger than that, is never
+  `CONFIRMED`.
 - Stand-down is detected from the wording of the model-not-available error.
   If a build words it differently, the run is still NOT CROSS-CHECKED but the
   plugin keeps nudging; disable the plugin on an account without access.
@@ -225,7 +252,8 @@ workspace. The SessionStart reminder cannot enforce this.
   payload fields or ignores the model pin, the result is NOT CROSS-CHECKED,
   not a false confirmation.
 - Report writes are tracked through Edit, Write and MultiEdit; a write by
-  another tool is caught only through the file's modification time, so a
+  another tool is caught only through the file's modification and
+  status-change times, so a
   sync tool touching a report mid-review causes a false NOT CROSS-CHECKED.
 - A report the reviewer read only as a source for another report is
   confirmed too.

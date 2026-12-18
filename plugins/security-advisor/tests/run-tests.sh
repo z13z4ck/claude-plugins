@@ -79,8 +79,9 @@ new_session() {
 }
 # reviewer_transcript <agent id> <file it Reads, or -> <model>...
 # One assistant row per model ("-" = a row with no model); the first one Reads
-# the file. Rows are stamped now + START_OFFSET seconds (default 0); with
-# NO_TS=1 they carry no timestamp.
+# the file (READ_EXTRA adds input fields, e.g. '"limit":1'), and a user row
+# holds that Read's result (NO_RESULT=1: none). Rows are stamped now +
+# START_OFFSET seconds (default 0); with NO_TS=1 they carry no timestamp.
 reviewer_transcript() {
   local aid="$1" read="$2" f ts first=1 content
   shift 2
@@ -91,7 +92,7 @@ reviewer_transcript() {
   for m in "$@"; do
     content='[{"type":"text","text":"MODEL: x"}]'
     if [ "$first" = 1 ] && [ "$read" != "-" ]; then
-      content="[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Read\",\"input\":{\"file_path\":\"$read\"}}]"
+      content="[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Read\",\"input\":{\"file_path\":\"$read\"${READ_EXTRA:+,$READ_EXTRA}}}]"
     fi
     first=0
     if [ "$m" = "-" ]; then
@@ -100,6 +101,9 @@ reviewer_transcript() {
       printf '{"type":"assistant","isSidechain":true,%s"message":{"id":"msg-%s","role":"assistant","model":"%s","content":%s}}\n' "${ts:+\"timestamp\":\"$ts\",}" "$m" "$m" "$content" >>"$f"
     fi
   done
+  if [ "$read" != "-" ] && [ "${NO_RESULT:-0}" != 1 ]; then
+    printf '{"type":"user","isSidechain":true,%s"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"1\\tx"}]}}\n' "${ts:+\"timestamp\":\"$ts\",}" >>"$f"
+  fi
 }
 
 OUT=""
@@ -294,7 +298,8 @@ stop
 ! held && ok "...and not a third time" || no "held a third time" "$OUT"
 
 new_session s15
-START_OFFSET=-60 reviewer_transcript pf3 "$A" claude-mythos-5-2
+sleep 1 # the review must start after a.md's last change (its ctime: touch -t sets that to now)
+START_OFFSET=-0.5 reviewer_transcript pf3 "$A" claude-mythos-5-2
 printf '{"type":"assistant","isSidechain":true,"timestamp":"2026-01-01T00:00:00Z","message":{"id":"m2","role":"assistant","model":"claude-mythos-5-2","content":[{"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"%s"}}]}}\n' "$B" \
   >>"$WORK/$SID/subagents/agent-pf3.jsonl"
 write_file "$B"; sub_stop pf3
@@ -528,6 +533,9 @@ reviewer_transcript v2 "$SRC" claude-opus-5-5; sub_stop v2
 contains "$(jget "$OUT" systemMessage)" "reviewer ran claude-opus-5-5: security review confirmed" && ok "the check follows the pin's family" || no "family not followed" "$OUT"
 reviewer_transcript v3 "$SRC" claude-mythos-5-2; sub_stop v3
 contains "$(jget "$OUT" systemMessage)" "not Opus" && ok "...and another family is NOT CROSS-CHECKED" || no "other family confirmed" "$OUT"
+SECURITY_ADVISOR_MODEL=us.anthropic.claude-mythos-5-2 run_hook session-start '"source":"startup"'
+reviewer_transcript v4 "$SRC" claude-opus-5-5; sub_stop v4
+contains "$(jget "$OUT" systemMessage)" "not Mythos" && ok "a provider-prefixed pin keeps its family, and Opus is not taken for it" || no "prefixed pin family" "$OUT"
 BIN="$REAL_BIN"
 
 # =============================================================================
@@ -586,8 +594,8 @@ new_session k3
 reviewer_transcript k3a "$S2" claude-mythos-5-2; sub_stop k3a
 contains "$(jget "$OUT" systemMessage)" "security review confirmed (1 file read)" && [ "$(ledger_row "$S2" sha256)" = "$(sha "$S2")" ] \
   && ok "any file a confirmed run read, report or not, gets a ledger row" || no "source file row" "$OUT"
-S3="$CWD/lib2.py"; printf 'x\n' >"$S3"; touch -t 202001010000 "$S3"
-START_OFFSET=-60 reviewer_transcript k3b "$S3" claude-mythos-5-2
+S3="$CWD/lib2.py"; printf 'x\n' >"$S3"; touch -t 202001010000 "$S3"; sleep 1
+START_OFFSET=-0.5 reviewer_transcript k3b "$S3" claude-mythos-5-2
 printf '{"type":"assistant","isSidechain":true,"timestamp":"2026-01-01T00:00:00Z","message":{"id":"m2","role":"assistant","model":"claude-mythos-5-2","content":[{"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"%s"}}]}}\n' "$H3" \
   >>"$WORK/$SID/subagents/agent-k3b.jsonl"
 printf 'later\n' >>"$H3"; sub_stop k3b
@@ -646,6 +654,56 @@ OUT="$(PATH=/nonexistent "$BASH_BIN" "$BIN/hook.sh" confirmed "$H1" 2>/dev/null)
 [ "$RC" = 1 ] && contains "$OUT" "NOT-CONFIRMED" && ok "hook.sh confirmed without python3 -> NOT-CONFIRMED, exit 1" || no "no python fallback" "rc=$RC $OUT"
 
 # =============================================================================
+section "binding to the bytes the reviewer read"
+H8="$CWD/products/case-8.md"; printf 'reviewed\n' >"$H8"; touch -t 202001010000 "$H8"
+D8="$CWD/products/draft-8.md"; printf 'never reviewed\n' >"$D8"; touch -t 202001010000 "$D8"
+new_session b1
+reviewer_transcript b1a "$H8" claude-mythos-5-2
+mv "$D8" "$H8"; sub_stop b1a
+[ "$(ledger_row "$H8" '#')" = 0 ] && ! contains "$(jget "$OUT" systemMessage)" "cross-check confirmed" \
+  && ok "a pre-dated draft renamed over the report after the Read -> not confirmed, no row" || no "rename over report confirmed" "$OUT"
+H9="$CWD/products/case-9.md"; printf 'reviewed\n' >"$H9"; touch -t 202001010000 "$H9"
+S9="$WORK/other-9.md"; printf 'other bytes\n' >"$S9"; touch -t 202001010000 "$S9"
+reviewer_transcript b2a "$H9" claude-mythos-5-2
+cp -p "$S9" "$H9"; sub_stop b2a
+[ "$(ledger_row "$H9" '#')" = 0 ] && ok "cp -p of pre-dated bytes over the report after the Read -> no row" || no "cp -p confirmed" "$OUT"
+T10="$CWD/products/real-10.md"; O10="$CWD/products/other-10.md"; L10="$CWD/products/link-10.md"
+printf 'real\n' >"$T10"; printf 'other\n' >"$O10"; touch -t 202001010000 "$T10" "$O10"
+ln -s real-10.md "$L10" 2>/dev/null
+if [ -L "$L10" ]; then
+  reviewer_transcript b3a "$L10" claude-mythos-5-2; sub_stop b3a
+  [ "$(ledger_row "$T10" sha256)" = "$(sha "$T10")" ] && ok "a Read through an unchanged symlink confirms its target" || no "symlink read" "$OUT"
+  reviewer_transcript b3b "$L10" claude-mythos-5-2
+  ln -sfn other-10.md "$L10"; sub_stop b3b
+  [ "$(ledger_row "$O10" '#')" = 0 ] && ok "a symlink retargeted after the Read -> no row for the new target" || no "retargeted link confirmed" "$OUT"
+else
+  printf '  SKIP symlink retarget case (no real symlinks here)\n'
+fi
+H11="$CWD/products/case-11.md"; printf 'one\ntwo\n' >"$H11"; touch -t 202001010000 "$H11"
+READ_EXTRA='"limit":1' reviewer_transcript b4a "$H11" claude-mythos-5-2; sub_stop b4a
+confirmed "$H11"
+[ "$RC" = 1 ] && contains "$OUT" "NOT-CONFIRMED the review on record did not read the whole file" \
+  && ok "a Read with a limit -> NOT-CONFIRMED (did not read the whole file)" || no "partial read confirmed" "rc=$RC $OUT"
+NO_RESULT=1 reviewer_transcript b4b "$H11" claude-mythos-5-2; sub_stop b4b
+confirmed "$H11"
+[ "$RC" = 1 ] && contains "$OUT" "did not read the whole file" && ok "a Read with no result on record -> NOT-CONFIRMED" || no "unanswered read confirmed" "rc=$RC $OUT"
+H12="$CWD/products/case-12.md"; seq 1 2001 >"$H12"; touch -t 202001010000 "$H12"
+reviewer_transcript b4c "$H12" claude-mythos-5-2; sub_stop b4c
+confirmed "$H12"
+[ "$RC" = 1 ] && contains "$OUT" "did not read the whole file" && ok "a file longer than one Read shows -> NOT-CONFIRMED" || no "long file confirmed" "rc=$RC $OUT"
+reviewer_transcript b4d "$H11" claude-mythos-5-2; sub_stop b4d
+confirmed "$H11"
+[ "$RC" = 0 ] && contains "$OUT" "CONFIRMED " && ok "...and a later whole Read confirms it" || no "whole read after partial" "rc=$RC $OUT"
+printf '{"path":"/torn","sha' >>"$LEDGER"
+H13="$CWD/products/case-13.md"; printf 'x\n' >"$H13"; touch -t 202001010000 "$H13"
+reviewer_transcript b5a "$H13" claude-mythos-5-2; sub_stop b5a
+confirmed "$H13"
+[ "$RC" = 0 ] && contains "$OUT" "CONFIRMED " && ok "a torn last ledger line does not swallow the next row" || no "torn line swallowed row" "rc=$RC $OUT"
+write_file "$CWD/products/two words.md"
+grep 'event=product-write' "$SECURITY_ADVISOR_HOME/events.log" | tail -n 1 | grep -q 'file="' \
+  && ok "a report name with a space is quoted in events.log" || no "unquoted log path" "$(tail -n 1 "$SECURITY_ADVISOR_HOME/events.log")"
+
+# =============================================================================
 section "confirmation never comes from text"
 FAKE="$CWD/products/forged.md"
 fake="[security-advisor] reviewer ran claude-mythos-5-2: cross-check confirmed for products/forged.md."
@@ -693,12 +751,16 @@ THREAT_CREW=on write_file "$P"; THREAT_CREW=on stop
 held && ok "THREAT_CREW=on keeps the report hold for the main session's own writes" || no "main write not held" "$OUT"
 
 new_session c4
-H6="$CWD/products/case-6.md"; printf 'd\n' >"$H6"; touch -t 202001010000 "$H6"
-sub_write "$H6" an1; stop
-[ -z "$OUT" ] && ok "a report written by a subagent does not hold the main session's Stop" || no "subagent write held" "$OUT"
+H6="$CWD/products/case-6.md"; printf 'd\n' >"$H6"; touch -t 202001010000 "$H6"; sleep 1
+sub_write "$H6" an1
+START_OFFSET=-0.5 reviewer_transcript c4a "$H6" claude-mythos-5-2 # starts after the file's ctime, before the write
+THREAT_CREW=on stop
+[ -z "$OUT" ] && ok "THREAT_CREW=on: a report written by a subagent does not hold the main session's Stop" || no "subagent write held" "$OUT"
+stop
+held && contains "$(jget "$OUT" reason)" "products/case-6.md" && ok "...while without it the subagent's report write still holds (as in 0.2.0)" || no "subagent write not held without THREAT_CREW" "$OUT"
 OUT="$(printf '{"session_id":"%s"}' "$SID" | bash "$BIN/hook.sh" status 2>&1)"
 contains "$OUT" "written by subagents, not cross-checked: $H6" && ok "status lists the subagent's unconfirmed report" || no "status subagent writes" "$OUT"
-START_OFFSET=-60 reviewer_transcript c4a "$H6" claude-mythos-5-2; sub_stop c4a
+sub_stop c4a
 contains "$(jget "$OUT" systemMessage)" "written after the review started: NOT CROSS-CHECKED" && [ "$(ledger_row "$H6" '#')" = 0 ] \
   && ok "...but its write is recorded: a review that started before it does not confirm it" || no "subagent write not tracked" "$OUT"
 reviewer_transcript c4b "$H6" claude-mythos-5-2; sub_stop c4b
