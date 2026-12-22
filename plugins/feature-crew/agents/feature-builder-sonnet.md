@@ -154,9 +154,12 @@ Work in this order:
    and what you ran, and tell it to start from the diff, read only the
    log's run headers and tail (or grep it for failures), and open other
    files only where the diff lacks context. Note the commit it
-   reviewed (`git -C <worktree> rev-parse --short HEAD`). Fix what it flags
-   inside your scope. For a behaviour bug it flags, first add a check that
-   fails, logged as a `red` run as step 3 defines, then fix it; where no
+   reviewed (`git -C <worktree> rev-parse --short HEAD`). Check each point it
+   raises against the code; fix the ones that hold, inside your scope. Leave
+   the others unfixed and list each under `open:` as
+   `rejected: <point> — <evidence>`, where the evidence is a file:line or a
+   check's output. A point you cannot disprove counts as one that holds. For
+   a behaviour bug it flags, first add a check that fails, logged as a `red` run as step 3 defines, then fix it; where no
    failing check is possible, say "no red run: <why>" under `verified:`.
    Re-run your checks, commit the fixes, and ask it once
    more only if a fix changed behaviour (code or tests); fixes to docs,
@@ -190,7 +193,7 @@ branch: <branch>
 model: <the model you are running on, as your system prompt names it (its model ID if given); never guess: write unknown if it does not say>
 changed: <files or areas, one line>
 verified: <per acceptance criterion: <criterion> — <check run and its result>[; no red run: <why>] | <criterion> — not verified: <why>; then the log path, /tmp/crew/<slug>/crew-verify.log>
-advisor: <one of: reviewed — <MODEL> | <VERDICT> [— fixed: <what>, not re-asked] | consulted on <topic> only — <MODEL> | <VERDICT> | not consulted: <why>>
+advisor: <one of: reviewed — <MODEL> | <VERDICT> [— fixed: <what>, not re-asked] [— rejected: <count>, see open] | consulted on <topic> only — <MODEL> | <VERDICT> | not consulted: <why>>
 open: <follow-ups, plus every workaround or known-limit shortcut you left in the code (file — limit — proper fix), or none>
 ```
 
