@@ -4,11 +4,10 @@
 
 # z13z4ck-plugins — Claude Code plugin marketplace
 
-Seven plugins for running Claude Code on bigger work: a second-opinion advisor
+Six plugins for running Claude Code on bigger work: a second-opinion advisor
 that the harness actually makes the model use, a crew of background workers
-that build features on their own branches while you keep talking, a model
-picker for the advisor, a way to freeze an agent mid-task and pick it up
-later, a security reviewer on Mythos for code review and vulnerability
+that build features on their own branches while you keep talking, a way to
+freeze an agent mid-task and pick it up later, a security reviewer on Mythos for code review and vulnerability
 analysis, a crew of reader-mode analysts for defensive CVP work (malware, incident and detection cases) checked by that Mythos reviewer, and the icm-architect skill for building folder-structured ICM
 workspaces that any agent can walk.
 
@@ -20,7 +19,6 @@ workspaces that any agent can walk.
 |---|---|
 | [fable-advisor](plugins/fable-advisor/README.md) | A read-only second-opinion advisor on Fable (the `fable` alias — Fable 5.2 today) with a labelled Opus fallback, plus hooks that enforce consulting it: policy at every session start, `ExitPlanMode` gated, unadvised multi-file turns held for review (the plan gate and hold are skipped on Fable/Mythos sessions) — inside background workers too |
 | [feature-crew](plugins/feature-crew/README.md) | Turn one session into an orchestrator: features you ask for are built by background Sonnet or Opus workers (Fable is the advisor only), each on its own `crew/*` branch in its own worktree, while your conversation stays free — with one climb to a deep (Opus `xhigh`) worker when one fails its checks |
-| [advisor-select](plugins/advisor-select/README.md) | Pick which model advises this session (`opus`, `sonnet`, `haiku`, `fable`) — e.g. main conversation on Sonnet, second opinions from Opus |
 | [pause-resume](plugins/pause-resume/README.md) | Freeze a running agent between tool calls and thaw it later with context intact — for moving locations, losing connectivity, or sleeping the laptop mid-task |
 | [security-advisor](plugins/security-advisor/README.md) | Routes security code review and vulnerability analysis to a read-only reviewer pinned to Mythos (needs CVP access), while normal development keeps its usual advisor; a hook labels any review not provably run on Mythos NOT CROSS-CHECKED, and without access the plugin stands down |
 | [icm-architect](plugins/icm-architect/README.md) | The [icm-architect](https://github.com/RinDig/icm-architect) skill (MIT), vendored: designs a process or body of knowledge into an ICM workspace (folder structure as agent architecture) or restructures a folder, repo or vault into one; no hooks, loaded when a request matches it |
@@ -30,8 +28,7 @@ workspaces that any agent can walk.
 side by side: the orchestrator hands features to workers, each worker
 consults Fable on its own design calls and gets its diff reviewed before it
 reports, and fable-advisor's hooks hold any worker that tries to finish a
-large change unreviewed. advisor-select is the lighter alternative when you
-want to choose the advisor model per session instead of always using Fable.
+large change unreviewed.
 pause-resume works with any of them. security-advisor sits beside
 fable-advisor: security code review and vulnerability analysis go to its
 Mythos reviewer (on accounts with CVP access to Mythos), and everything else
@@ -42,6 +39,11 @@ threat-crew needs security-advisor: its gate accepts a deliverable only once
 that Mythos reviewer has confirmed the file's exact sha256. Run it in its own
 private case repo, not alongside feature-crew (the two orchestrators do not
 coordinate); fable-advisor 1.20.0 and later leaves its analysts alone.
+
+**advisor-select was retired.** For a one-off choice of advisor model, use
+`/fable-advisor:consult --model <opus|sonnet|haiku|fable> <question>`; there
+is no per-session model setting any more. Remove an installed copy with
+`claude plugin uninstall advisor-select@z13z4ck-plugins`.
 
 # fable-advisor — a Fable second opinion the harness makes you use
 
@@ -152,34 +154,6 @@ refresher on every 10th prompt is off by default
 Use feature-crew 0.11.0 with fable-advisor 1.14.0 or later.
 Limits and worktree housekeeping:
 [plugins/feature-crew](plugins/feature-crew/README.md).
-
-# advisor-select — pick which model advises your session
-
-<p align="center">
-  <img src="assets/advisor-select.svg" alt="Main conversation on Sonnet; choose the advisor model per session from opus, sonnet, haiku or fable" width="100%">
-</p>
-
-Run your main conversation on any model and choose, per session, which model
-serves as your read-only second-opinion advisor. The canonical setup: main
-session on Sonnet (fast, cheap), advisor on Opus (deep judgment on the calls
-that matter).
-
-```
-/plugin install advisor-select@z13z4ck-plugins
-/advisor-select:use opus            # this session's advisor (opus | sonnet | haiku | fable)
-/advisor-select:health              # confirm the selected model actually answers
-/advisor-select:consult <question>  # get a second opinion (--model <alias> to override once)
-/advisor-select:review-plan         # critique the current plan before executing it
-```
-
-`/advisor-select:use` with no argument shows the current selection and asks
-interactively. The choice is stored per session ID, so it survives context
-compaction and resets automatically in a new session (default: Opus). If the
-selected model is unavailable, the consultation retries once on a fallback
-and labels the verdict "ADVISOR RUNNING DEGRADED" — and every verdict opens
-with a MODEL line, so a silently substituted model can't pass as your
-selection. Proactive (no-command) use and a CLAUDE.md policy snippet:
-[plugins/advisor-select](plugins/advisor-select/README.md).
 
 # pause-resume — stop an agent mid-task and come back to it
 
