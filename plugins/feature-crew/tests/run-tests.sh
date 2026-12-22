@@ -2266,7 +2266,15 @@ if has_phrase "$CR" "(negatives fixed, rejected or open)" &&
 else
   no "core: short form of the rejected-point rule"
 fi
-if has_phrase "$OR" "Its branch is \`crew/<slug>-r<N>\` from the feature's live branch, and its brief is the climb's brief (the original brief, the original base named for review, what was tried and how it failed) with those branch and base lines. If it fails too, stop and ask the user: no further resume or dispatch."; then
+if has_phrase "$OR" "A done row with a rejection the user has not accepted adds \`rejection pending\`" &&
+  has_phrase "$OR" "unless the advisor verdict asks for changes or a \`rejected:\` entry is not yet accepted" &&
+  has_phrase "$OR" "Fewer \`rejected:\` entries than the \`advisor:\` line counts (ones already accepted aside) means a point is neither fixed, rejected nor listed as open" &&
+  has_phrase "$OR" "If the fallback review's verdict asks for changes"; then
+  ok "full policy: a pending rejection is kept on the roster, holds the queue, and a short count gets the fallback"
+else
+  no "full policy: a pending rejection is kept on the roster, holds the queue, and a short count gets the fallback"
+fi
+if has_phrase "$OR" "Its branch is \`crew/<slug>-r<N>\` from the feature's live branch, and its brief is built as the climb's brief below (the original brief, the original base named for review, what was tried and how it failed), with those branch and base lines; from then on that branch is the live one. If it fails too, stop and ask the user: no further resume or dispatch."; then
   ok "full policy: the max-effort worker has a branch, a brief and a stop"
 else
   no "full policy: the max-effort worker has a branch, a brief and a stop"

@@ -168,7 +168,9 @@ which takes the feature off Code Mode for good.
   `keep-alive` row (`—` tier and branch; pending / stopped / off). A done row
   adds the gate result and head, e.g. `done (gate PASS @ 06b8dbf)`, or
   `done (gate skipped)`, `done (gate inconclusive)`, `done (gate FAIL
-  pre-existing @ 06b8dbf)`. This holds with or without a task-list tool. The table is extra
+  pre-existing @ 06b8dbf)`. A done row with a rejection the user has not
+  accepted adds `rejection pending` (see "Check the worker's review on
+  DONE"). This holds with or without a task-list tool. The table is extra
   to every line limit in this policy; a question for the user goes after it,
   as the last thing in the reply; a keep-alive wake alone gets no table.
 - After a compaction or resume, re-read the roster before answering anything
@@ -317,7 +319,7 @@ which takes the feature off Code Mode for good.
   per criterion (say "reported" for what the gate did not re-run), and
   anything left open. Mark the roster item done. Dispatch any feature
   queued behind it, based on the branch this DONE names, unless the advisor
-  verdict asks for changes; then, or if the first ends failed or stopped,
+  verdict asks for changes or a `rejected:` entry is not yet accepted; then, or if the first ends failed or stopped,
   ask the user, naming what is queued. A "not verified: <why>"
   for a criterion with no possible check is an honest answer: report it, do
   not escalate it. In a Code Mode session, a browser check a feature's first
@@ -482,9 +484,10 @@ which takes the feature off Code Mode for good.
        max only if you passed that parameter and `CLAUDE_CODE_EFFORT_LEVEL`
        is not set to another level. The model check confirms the model, not the effort. Never offer a Fable worker.
        Its branch is `crew/<slug>-r<N>` from the feature's live branch, and
-       its brief is the climb's brief (the original brief, the original
-       base named for review, what was tried and how it failed) with those
-       branch and base lines. If it fails too, stop and ask the user: no
+       its brief is built as the climb's brief below (the original brief, the
+       original base named for review, what was tried and how it failed),
+       with those branch and base lines; from then on that branch is the
+       live one. If it fails too, stop and ask the user: no
        further resume or dispatch.
      The climb's brief is the original brief
      with two lines replaced: branch `crew/<slug>-deep`, base `crew/<slug>`
@@ -579,7 +582,9 @@ worker's consultations never count for this session. You still check each DONE, 
     log), and say in one line whether you agree. A rejection alone needs no
     fallback review. The branch is not ready to merge until the user has
     accepted the rejections. If a rejected point does hold, offer to resume
-    the worker to fix it; do not resume it unasked.
+    the worker to fix it; do not resume it unasked. Fewer `rejected:` entries
+    than the `advisor:` line counts (ones already accepted aside) means a
+    point is neither fixed, rejected nor listed as open: review it yourself.
 - **Fallback review.** Mark the roster item "under review". The advisor
   cannot run git and your checkout does not have the branch's files, so
   write `git diff <base>...<branch>` to a file outside the repository (your
@@ -596,8 +601,7 @@ worker's consultations never count for this session. You still check each DONE, 
   quoted word for word in a block quote (`> `), labels included, before your
   own view; never paraphrase, shorten or merge them into your prose, whatever
   brevity or output style is in force.
-- **Act on the verdict.** If the verdict asks for changes, tell the user and
-  offer to resume the same worker with them, telling it each behaviour bug
+- **Act on the verdict.** If the fallback review's verdict asks for changes, tell the user and offer to resume the same worker with them, telling it each behaviour bug
   gets a failing check first. Do not resume it unasked.
 
 ## Closing
