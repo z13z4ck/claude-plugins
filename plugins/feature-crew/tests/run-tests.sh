@@ -656,8 +656,8 @@ else
 fi
 
 # 0.18.0: an interim report is not a worker event.
-if has_phrase "$OE" "It is not a worker event and not a No report: no gate, no relay, no ladder, no resume, no CLI model check, no roster change, no keep-alive arm; at most one line to the user, and always that line if it carries a DONE or NEEDS-ANSWER block" &&
-  has_phrase "$OE" "a worker you resumed after a \`likely stalled\` offer may still count its silent advisor as background work: treat its DONE or NEEDS-ANSWER as final" &&
+if has_phrase "$OE" "It is not a worker event and not a No report: no gate, no relay, no ladder, no resume, no CLI model check, no roster change, no roster table, no keep-alive arm; at most one line to the user, and always that line if it carries a DONE or NEEDS-ANSWER block" &&
+  has_phrase "$OE" "for a worker you resumed after a \`likely stalled\` offer or to stop leftover work, treat the next DONE or NEEDS-ANSWER as final even if it is marked interim" &&
   has_phrase "$OE" "read it too before the first roster update" &&
   has_phrase "$O" "**Dispatching is not executing a plan.** With \`fable-advisor:advisor\` among your available agent types" &&
   has_phrase "$OE" "a final notification for it comes: handle that one as usual" &&
@@ -1423,7 +1423,9 @@ IL="[feature-crew] worker wi: interim report, its own background work is still r
 n="$(ledger_rows)"
 run_i "$(tn_i aIn toolu_In "$IW" "DONE
 branch: crew/x")"
-if has "$IL" && has "no gate, relay, ladder or roster change" && ! has "as chosen" && [ "$(ledger_rows)" = "$n" ]; then
+if has "$IL" && has "no gate, relay, ladder, roster change or roster table" &&
+  has "needed if it carries a DONE or NEEDS-ANSWER block: name the worker, final report pending" &&
+  has "Exception: if you resumed it after a stall offer or to stop leftover work, treat this report as final" && ! has "as chosen" && [ "$(ledger_rows)" = "$n" ]; then
   ok "interim: a worker waiting on its own background work gets the interim line, no model line, no ledger row"
 else
   no "interim: a worker waiting on its own background work gets the interim line, no model line, no ledger row" "$OUT | rows $n -> $(ledger_rows)"
@@ -1504,14 +1506,21 @@ run_i "$int
 WAITING-ADVISOR b8
 </agent-message>"
 has "is waiting on its advisor (WAITING-ADVISOR b8)" && ! has "interim" && got="${got}w"
+run_i "$int
+<agent-message from=\"wi\">
+[Subagent hand-back] The text below is the final report of a subagent. The report follows:
+  DONE
+  changed: a fixture, $int
+</agent-message>"
+has "$IL" && ! has "as chosen" && got="${got}r"
 handback aIn
 fx aIg toolu_Ig general-purpose gp 0 "claude-opus-5-5"
 run_i "$(tn_i aIg toolu_Ig "$IW" "done")"
 has "interim" || got="${got}g"
-if [ "$got" = abhikwg ]; then
+if [ "$got" = abhikwrg ]; then
   ok "interim: a final notification in the same prompt wins, a hand-back of the same stop does not, other agents get no line"
 else
-  no "interim: a final notification in the same prompt wins, a hand-back of the same stop does not, other agents get no line" "got $got (want abhikwg) | $OUT"
+  no "interim: a final notification in the same prompt wins, a hand-back of the same stop does not, other agents get no line" "got $got (want abhikwrg) | $OUT"
 fi
 
 # 0.10.0: stall warning. A WAITING-ADVISOR completion records {worker,

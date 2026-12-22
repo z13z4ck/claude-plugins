@@ -268,10 +268,11 @@ session they get the normal direct tools (Agent, Bash, Edit, Read, Write,
 - **Interim reports (from 0.18.0).** A worker that ends its turn while a
   command it started still runs sends its report at once, marked by Claude
   Code as waiting on its own background work. The model-check hook says so in
-  one line, and the main session waits: no gate, no relay, no ladder. The
-  final notification, once that work ends, is handled as usual. If a worker
+  one line, and the main session waits: no gate, no relay, no ladder; if the
+  report carries a DONE or a question it tells you in one line that the final
+  report is pending. The final notification, once that work ends, is handled as usual. If a worker
   stays interim, ask for its status and the main session can resume it to
-  stop what is left running.
+  stop what is left running; its next report then counts as final.
 - **Browser failures.** From 0.14.0 a feature's first `-code` worker
   whose browser check could not run, or failed, because the browser
   tooling did not work under Code Mode (for example it could not launch

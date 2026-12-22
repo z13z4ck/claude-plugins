@@ -144,20 +144,21 @@ def completions(text):
     before = parts[0]
     for chunk in parts[1:]:
         # Inside a still open <result> or hand-back this is a worker's quote, not
-        # the harness's. shortcut: a stray <result> in an earlier report also makes
-        # a later interim notification read as a plain one (a normal check).
+        # the harness's. shortcut: a stray, unclosed one of those tags earlier in the
+        # prompt makes a real interim notification look quoted too: it gets no line,
+        # and the policy's CLI check then gives the model line.
         quoted = (before.count("<result>") > before.count("</result>")
                   or before.count("<agent-message ") > before.count("</agent-message>"))
         before += chunk
         chunk = chunk.split("</task-notification>")[0]
+        interim = bool(_RE_TN_INTERIM.search(chunk.split("<result>")[0]))
         m = _RE_TN_ID.search(chunk)
-        if not m:
+        if not m or (quoted and interim):
             continue
         u = _RE_TN_USE.search(chunk)
         r = _RE_TN_RESULT.search(chunk)
         waiting = _waiting(r.group(1) if r else chunk)
-        interim = not waiting and not quoted and bool(_RE_TN_INTERIM.search(chunk.split("<result>")[0]))
-        out.append(("notification", m.group(1), u.group(1) if u else None, waiting, interim))
+        out.append(("notification", m.group(1), u.group(1) if u else None, waiting, interim and not waiting))
     starts = list(_RE_AM.finditer(text))
     for i, m in enumerate(starts):
         end = starts[i + 1].start() if i + 1 < len(starts) else len(text)
@@ -411,10 +412,10 @@ FORWARD_LINE = ("[feature-crew] agent %s is the advisor that worker %s (agent %s
                 "event.")
 
 INTERIM_LINE = ("[feature-crew] worker %s: interim report, its own background work is still running. Not a worker "
-                "event, whatever block it carries: no gate, relay, ladder or roster change; one line to the user at "
+                "event, whatever block it carries: no gate, relay, ladder, roster change or roster table; one line to the user at "
                 "most, needed if it carries a DONE or NEEDS-ANSWER block: name the worker, final report pending. "
                 "Its final notification comes when that work ends; handle that one as usual. Exception: if you "
-                "resumed it because its advisor had not answered, treat this report as final.")
+                "resumed it after a stall offer or to stop leftover work, treat this report as final.")
 
 
 def _wait_path(session_id, agent_id=None):

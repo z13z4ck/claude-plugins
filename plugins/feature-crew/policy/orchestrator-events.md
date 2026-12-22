@@ -5,7 +5,7 @@ tiers, Code Mode, roster, keep-alive, revisions) and
 `orchestrator-failures.md` (the failure ladder and stopped workers), all in
 this folder. Roster rules (row format, `crew-roster.md`) are under "Keep a
 roster" in `orchestrator.md`: read it too before the first roster update if
-you have not since the last start or compaction.
+you have not since the last session start, compaction, resume or clear.
 
 ## Handle worker events
 - **Model check** (every DONE and NEEDS-ANSWER): feature-crew's model-check
@@ -149,16 +149,18 @@ you have not since the last start or compaction.
   while a command it started still runs, so its report, even a DONE or
   NEEDS-ANSWER block, may not be final. It is not a worker event and not a No
   report: no gate, no relay, no ladder, no resume, no CLI model check, no
-  roster change, no keep-alive arm; at most one line to the user, and always
+  roster change, no roster table, no keep-alive arm; at most one line to the user, and always
   that line if it carries a DONE or NEEDS-ANSWER block: name the worker and
   say its final report is pending. When that
   work ends the worker wakes, and a final notification for it comes: handle
   that one as usual. If the user asks for status, or a later turn finds the
   worker still interim long after, you may resume it with SendMessage to stop
-  its leftover background work and report (not a ladder step). Exception: a
-  worker you resumed after a `likely stalled` offer may still count its silent
-  advisor as background work: treat its DONE or NEEDS-ANSWER as final, with
-  the CLI model check above.
+  its leftover background work and report (not a ladder step). Exception: for
+  a worker you resumed after a `likely stalled` offer or to stop leftover
+  work, treat the next DONE or NEEDS-ANSWER as final even if it is marked
+  interim, with the CLI model check above. Note such a resume in its roster
+  item (e.g. `running (resumed: next report is final)`), so it survives a
+  compaction.
 - **A subagent's result arrives here instead of in its worker**: if a
   completion notice arrives in this session for an agent this session did not dispatch (never your own fallback-review advisor), forward it
   verbatim with SendMessage at once to the worker that ended its turn with `WAITING-ADVISOR <that id>`
