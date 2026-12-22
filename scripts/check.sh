@@ -152,10 +152,10 @@ start() { # start <name> <command...>
 
 show_failure() { # the failing check lines, or the end of the log if there are none
   local lines
-  # A FAIL line, and the detail line the suites indent below it.
+  # A FAIL line, and the detail lines indented below it.
   lines="$(plain "$LOGS/$1.log" | awk '
     /^ *FAIL / { print "      " substr($0, 1, 300); detail = 1; next }
-    detail && /^       / { print "      " substr($0, 1, 300) }
+    detail && /^       / { print "      " substr($0, 1, 300); next }
     { detail = 0 }')"
   if [ -z "$lines" ]; then
     lines="$(plain "$LOGS/$1.log" | tail -n 15 | cut -c1-300 | sed 's/^/        | /')"
