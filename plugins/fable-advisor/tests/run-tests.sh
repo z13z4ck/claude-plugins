@@ -2399,7 +2399,7 @@ r="$(jget "$HOOK_OUT" reason)"
 
 # -----------------------------------------------------------------------------
 # 1.21.0: a worker judges each advisor point; a rejection is visible.
-JR='check each point the advisor raises against the code: fix the ones that hold, inside your scope, and commit; leave the others unfixed and list each in your final report as `rejected: <point> — <evidence>`'
+JR='check each point against the code: fix the ones that hold, inside your scope, and commit; leave the ones that do not hold unfixed and list each in your final report as `rejected: <point> — <evidence>`'
 JD='A point you cannot disprove counts as one that holds.'
 judged() {  # label, text
   contains "$2" "$JR" && contains "$2" "a file:line or a check's output" && contains "$2" "$JD" && ! contains "$2" "Fix what it flags" \
@@ -2423,9 +2423,12 @@ in_worker t_review
 for f in e.py f.py g.py h.py; do in_worker t_edit "$f"; done
 worker_hook subagent-stop ajp3 "$WK" '"stop_hook_active":false'
 r="$(jget "$HOOK_OUT" reason)"
-contains "$r" "crew-fix.diff" && judged "post-review-fix hold" "$r"
+contains "$r" "crew-fix.diff" && ok "jp3 reaches the post-review-fix hold" || no "jp3 did not reach the fix-diff hold" "$r"
+judged "post-review-fix hold" "$r"
 contains "$r" 'rejected points under `open:`' && contains "$r" '`— rejected: <count>, see open`' \
   && ok "post-review-fix hold places rejections in the DONE block" || no "post-review-fix hold lacks the DONE-block format" "$r"
+contains "$rme" "1.21.0 has workers judge" && contains "$rme" "a point the worker cannot disprove counts as one that holds" \
+  && ok "README carries the 1.21.0 note" || no "README 1.21.0 note missing"
 new_transcript jp4
 t_prompt "implement"; t_edit a.py; t_edit b.py; t_edit c.py; t_edit d.py
 run_hook stop-audit '"stop_hook_active":false'

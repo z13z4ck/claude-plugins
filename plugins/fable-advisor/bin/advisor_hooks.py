@@ -2023,8 +2023,8 @@ def stop_audit(inp):
 
 # How a worker acts on a verdict (policy and hold): it judges, and a rejection is visible.
 JUDGE_RULE = (
-    "When the verdict is back, check each point the advisor raises against the code: fix the ones that "
-    "hold, inside your scope, and commit; leave the others unfixed and list each in your final report as "
+    "On its verdict, check each point against the code: fix the ones that "
+    "hold, inside your scope, and commit; leave the ones that do not hold unfixed and list each in your final report as "
     "`rejected: <point> — <evidence>` (a file:line or a check's output). A point you cannot disprove "
     "counts as one that holds."
 )
