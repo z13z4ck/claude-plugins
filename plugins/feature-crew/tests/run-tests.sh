@@ -349,12 +349,12 @@ else
   no "hooks.json registers the UserPromptSubmit model check through bash, no SubagentStop"
 fi
 
-if grep -q '"version": "0.16.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
+if grep -q '"version": "0.17.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'on Fable' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'Fable worker' "$PLUGIN/.claude-plugin/plugin.json"; then
-  ok "plugin.json is 0.16.0 and no longer says workers run on Fable"
+  ok "plugin.json is 0.17.0 and no longer says workers run on Fable"
 else
-  no "plugin.json is 0.16.0 and no longer says workers run on Fable"
+  no "plugin.json is 0.17.0 and no longer says workers run on Fable"
 fi
 
 # 0.6.0: Fable is the advisor only. No worker agent pins it, no dispatch
@@ -2231,6 +2231,47 @@ if has_phrase "$PLUGIN/policy/orchestrator.md" "telling it each behaviour bug ge
   ok "full policy: a resumed worker gives each flagged bug a failing check first"
 else
   no "full policy: a resumed worker gives each flagged bug a failing check first"
+fi
+# 0.17.0: workers judge each advisor point; a rejection is visible and the
+# orchestrator handles it.
+for f in "$PLUGIN"/agents/feature-builder*.md; do
+  if has_phrase "$f" "Check each point it raises against the code; fix the ones that hold, inside your scope." &&
+    has_phrase "$f" "Leave the others unfixed and list each under \`open:\` as \`rejected: <point> — <evidence>\`, where the evidence is a file:line or a check's output." &&
+    has_phrase "$f" "A point you cannot disprove counts as one that holds." &&
+    has_phrase "$f" "[— fixed: <what>, not re-asked] [— rejected: <count>, see open]" &&
+    ! has_phrase "$f" "Fix what it flags"; then
+    ok "$(basename "$f") judges each advisor point and lists rejections"
+  else
+    no "$(basename "$f") judges each advisor point and lists rejections"
+  fi
+done
+OR="$PLUGIN/policy/orchestrator.md"
+CR="$PLUGIN/policy/orchestrator-core.md"
+ALL="$(tr '\n' ' ' <"$OR" | tr -s ' ')"
+chk="${ALL#*Check the worker*review on DONE.}"; chk="${chk%%Fallback review.*}"
+mrg="${ALL#*## Review and merge}"; mrg="${mrg%%## With fable-advisor*}"
+if case "$chk" in *"or one whose negative points are each listed as fixed, rejected or open"*"a negative verdict with a point that is neither fixed, rejected nor listed as open"*"a rejected point never counts as fixed"*"Quote each \`rejected:\` entry to the user word for word, check its evidence against the branch yourself"*"say in one line whether you agree"*"A rejection alone needs no fallback review"*"not ready to merge until the user has accepted the rejections"*"If a rejected point does hold, offer to resume the worker to fix it; do not resume it unasked"*) true ;; *) false ;; esac &&
+  case "$mrg" in *"nor while the user has not accepted every \`rejected:\` advisor point"*) true ;; *) false ;; esac &&
+  ! has_phrase "$OR" "negative points are listed as fixed" &&
+  ! has_phrase "$OR" "a negative verdict with no fix listed"; then
+  ok "full policy: rejected advisor points are quoted, checked and block merge until accepted"
+else
+  no "full policy: rejected advisor points are quoted, checked and block merge until accepted"
+fi
+if has_phrase "$CR" "(negatives fixed, rejected or open)" &&
+  has_phrase "$CR" "\`rejected:\` isn't fixed: quote each word for word, check its evidence, say if you agree" &&
+  has_phrase "$CR" "Never call a branch merge-ready while a review it qualifies for is missing or against it, or a rejection unaccepted." &&
+  ! has_phrase "$CR" "negatives listed as fixed"; then
+  ok "core: short form of the rejected-point rule"
+else
+  no "core: short form of the rejected-point rule"
+fi
+if grep -qF -- '- **0.17.0** — ' "$PLUGIN/README.md" &&
+  has_phrase "$PLUGIN/README.md" "rejected: <point> — <evidence>" &&
+  has_phrase "$PLUGIN/README.md" "until you accept the rejection"; then
+  ok "README describes rejected advisor points and carries the 0.17.0 entry"
+else
+  no "README describes rejected advisor points and carries the 0.17.0 entry"
 fi
 # 0.8.0: verify-log runs carry a fixed header the orchestrator greps on DONE.
 for f in "$PLUGIN"/agents/feature-builder*.md; do

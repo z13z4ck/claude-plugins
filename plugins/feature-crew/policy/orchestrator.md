@@ -480,8 +480,7 @@ which takes the feature off Code Mode for good.
        its roster tier as `deep (max)` (`deep+code (max)`). Every dispatch
        for any other feature leaves the effort parameter out. Call the run
        max only if you passed that parameter and `CLAUDE_CODE_EFFORT_LEVEL`
-       is not set to another level. The model check confirms the model, not
-       the effort. Never offer a Fable worker.
+       is not set to another level. The model check confirms the model, not the effort. Never offer a Fable worker.
      The climb's brief is the original brief
      with two lines replaced: branch `crew/<slug>-deep`, base `crew/<slug>`
      (the branch the first worker actually reported; if it errored before
@@ -536,7 +535,9 @@ which takes the feature off Code Mode for good.
   review covers every hop, and apply the four-file rule to that cumulative
   diff before calling it ready to merge.
 - Never call a crew branch ready to merge while an advisor review it
-  qualifies for is missing or returned a verdict against it.
+  qualifies for is missing or returned a verdict against it, nor while the
+  user has not accepted every `rejected:` advisor point; an accepted one no
+  longer counts against the branch.
 
 ## With fable-advisor
 Applies when `fable-advisor:advisor` is among your available agent types.
@@ -559,12 +560,21 @@ worker's consultations never count for this session. You still check each DONE, 
   is in force.
   - Four or more files: accept only `advisor: reviewed — ` with a Fable
     MODEL and a verdict for the change, or one whose negative points are
-    listed as fixed. Anything else
+    each listed as fixed, rejected or open. Anything else
     (`consulted on … only`, `not consulted`, a non-Fable MODEL, a negative
-    verdict with no fix listed): review it yourself (next point).
+    verdict with a point that is neither fixed, rejected nor listed as
+    open): review it yourself ("Fallback review" below).
   - Under four files: report DONE directly, unless `changed:` or `open:`
     names a migration, schema, new dependency or public interface and the
     line says `not consulted`; then review it yourself too.
+  - Rejected points (`rejected: <point> — <evidence>` entries under `open:`,
+    whatever the file count): a rejected point never counts as fixed. Quote
+    each `rejected:` entry to the user word for word, check its evidence
+    against the branch yourself (`git show <branch>:<file>`, or the verify
+    log), and say in one line whether you agree. A rejection alone needs no
+    fallback review. The branch is not ready to merge until the user has
+    accepted the rejections. If a rejected point does hold, offer to resume
+    the worker to fix it; do not resume it unasked.
 - **Fallback review.** Mark the roster item "under review". The advisor
   cannot run git and your checkout does not have the branch's files, so
   write `git diff <base>...<branch>` to a file outside the repository (your
