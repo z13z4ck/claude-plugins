@@ -2630,7 +2630,7 @@ if [ -n "$RT" ]; then
 fi
 for mode in timeout fallback; do
   if [ "$mode" = timeout ] && [ -z "$RT" ]; then
-    no "gate: TERM to the gate kills the running command and removes the fresh checkout (timeout)" "no timeout or gtimeout installed"
+    echo "  SKIP gate: TERM to the gate kills the running command and removes the fresh checkout (timeout): no timeout or gtimeout installed"
     continue
   fi
   SLP="47.$$${#mode}"
@@ -2656,7 +2656,10 @@ for mode in timeout fallback; do
 done
 # After a timeout, a descendant that ignores TERM is killed too, on both paths.
 for mode in timeout fallback; do
-  [ "$mode" = timeout ] && [ -z "$RT" ] && continue
+  if [ "$mode" = timeout ] && [ -z "$RT" ]; then
+    echo "  SKIP gate: after a timeout no descendant of the command survives (timeout): no timeout or gtimeout installed"
+    continue
+  fi
   SLP="48.$$${#mode}"
   if [ "$mode" = fallback ]; then
     GOUT="$(cd "$GR" && CREW_GATE_NO_TIMEOUT_CMD=1 CREW_GATE_LOG_ROOT="$GLOGS" TMPDIR="$GTMP" bash "$GATE" --branch crew/g-ok --base main --timeout 1 -- "(trap '' TERM; sleep $SLP); true" 2>&1)"
