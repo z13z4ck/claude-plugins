@@ -86,7 +86,8 @@ else
   wpid=$!
   wait "$pid"
   rc=$?
-  kill "$wpid" 2>/dev/null
+  # reaped here, or bash may print "Terminated" for it on stderr
+  { kill "$wpid"; wait "$wpid"; } 2>/dev/null
 fi
 
 line="$(head -n 1 "$out")"

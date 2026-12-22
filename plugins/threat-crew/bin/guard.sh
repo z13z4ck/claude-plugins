@@ -18,15 +18,19 @@
 # later) for what the script cannot handle itself: it does not start, it is
 # killed, or it outlives the hook timeout.
 #
-# Time budget. Every step has a hard limit, and the script never waits for a
-# process that outlives its SIGKILL (one stuck in the kernel, say):
+# Time budget. Every step has a hard limit, and neither guard.py nor the fallback
+# is waited for when it outlives its SIGKILL (stuck in the kernel, say):
 #   the payload on stdin       5 s   then denied
 #   guard.py, first attempt   10 s   its own alarm denies at 6 s; SIGTERM from
 #                                    timeout -k at 8 s where timeout(1) exists;
 #                                    SIGKILL at 9 s; given up at 10 s
-#   guard.py, second attempt  10 s   only after a crash
+#   guard.py, second attempt  17 s   only after a crash; SIGKILL at 16 s. Longer,
+#                                    because Apple's /usr/bin/python3 looks its
+#                                    tool up on first use, and a lookup that is
+#                                    killed starts over at the next call
 #   the bash fallback          4 s   SIGKILL at 3 s; no answer is a denial
-# 29 s at worst; hooks.json gives the PreToolUse hooks 40 s.
+# 36 s at worst; hooks.json gives the PreToolUse hooks 50 s. The prompt notice
+# makes one attempt: 15 s at worst, of 20.
 # Works with bash 3.2 and without timeout(1) (older macOS), and writes no
 # temporary file (no mktemp, no here-document), so a full or read-only disk
 # does not change a verdict.
@@ -35,6 +39,7 @@ set +o posix # POSIXLY_CORRECT in the environment would turn <( ) into a syntax 
 
 STDIN_LIMIT=5
 PY_LIMIT=8
+RETRY_LIMIT=15
 FB_LIMIT=3
 RETRY_PY=/usr/bin/python3
 CORE_TOOLS='Bash|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit'
@@ -105,20 +110,28 @@ ask() { # ask <seconds> <command...>: VERDICT is the one line the command prints
   )
   if [ "$n" != 1 ] || [ $((SECONDS - t0)) -ge "$limit" ]; then VERDICT=""; fi
 }
-run_py() { # run_py <interpreter> <1: under timeout(1) too, where it exists>
+run_py() { # run_py <interpreter> <seconds> <1: under timeout(1) too, where it exists>
   # -I: no PYTHONPATH, user site or script-directory shadowing of the stdlib.
   local t=""
-  [ "$2" = 1 ] && command -v timeout >/dev/null && t="timeout -k 1 $PY_LIMIT"
+  [ "$3" = 1 ] && command -v timeout >/dev/null && t="timeout -k 1 $2"
   printf '%s' "$input" | {
     exec 3<&0
     # shellcheck disable=SC2086 # $t is a command prefix or empty
-    watchdog $((PY_LIMIT + 1)) $t "$1" -I "$DIR/guard.py" "$mode"
+    watchdog $(($2 + 1)) $t "$1" -I "$DIR/guard.py" "$mode"
   }
 }
-attempt() { # attempt <interpreter> <0|1>: VERDICT from guard.py; false when it ran out of time
-  local t0="$SECONDS"
-  ask $((PY_LIMIT + 2)) run_py "$1" "$2"
-  [ -n "$VERDICT" ] || [ $((SECONDS - t0)) -lt "$PY_LIMIT" ]
+TRIED=""
+attempt() { # attempt <interpreter> <seconds> <0|1>: VERDICT from guard.py; false when it ran out of time
+  local t0="$SECONDS" took
+  ask $(($2 + 2)) run_py "$1" "$2" "$3"
+  took=$((SECONDS - t0))
+  case "$VERDICT" in PASS | "DENY "*) return 0 ;; esac
+  if [ "$took" -lt "$2" ]; then
+    TRIED="$TRIED${TRIED:+, }$1 failed after $took s"
+    return 0
+  fi
+  TRIED="$TRIED${TRIED:+, }$1 ran out of time after $took s"
+  return 1
 }
 judge() { # act on VERDICT; returns only when it is not one
   case "$VERDICT" in
@@ -134,7 +147,7 @@ input="$(
   watchdog "$STDIN_LIMIT" cat
 )" || input=""
 if [ "$mode" = prompt ]; then
-  attempt python3 1
+  attempt python3 "$PY_LIMIT" 1
   [ -n "$VERDICT" ] && printf '%s\n' "$VERDICT"
   exit 0
 fi
@@ -150,12 +163,12 @@ if [ "$mode" = rest ] && [ "$active" = 0 ]; then
   case "$input" in *threat-crew:*) ;; *) pass ;; esac
 fi
 
-if attempt python3 1; then
+if attempt python3 "$PY_LIMIT" 1; then
   judge
   # The retry changes the interpreter and leaves timeout(1) out, so neither a
   # broken python3 nor a timeout without -k sends a working python to the fallback.
   [ -x "$RETRY_PY" ] || RETRY_PY=python3
-  attempt "$RETRY_PY" 0
+  attempt "$RETRY_PY" "$RETRY_LIMIT" 0
 fi
 judge
 
@@ -166,7 +179,7 @@ judge
 # Glob under the project directory. All of it runs under one time limit, because
 # any path it looks up may be on a file system that hangs.
 no() { # no <reason>: the fallback's denial (called in its own process, never in a $(...))
-  printf 'DENY guard.py gave no verdict (python3 missing, broken or too slow), %s: denied\n' "$1"
+  printf 'DENY guard.py gave no verdict (%s), %s: denied\n' "$TRIED" "$1"
   exit 0
 }
 field() { # field <key>: each string value of that key in the payload, as escaped in the JSON
@@ -175,8 +188,16 @@ field() { # field <key>: each string value of that key in the payload, as escape
 tilde() { # ~ and ~/... expanded; anything else (~user too) as it is
   case "$1" in "~" | "~/"*) printf '%s' "$HOME${1#?}" ;; *) printf '%s' "$1" ;; esac
 }
-canon() { # for comparing: lower case, single slashes, no trailing one, no macOS Data-volume prefix
-  printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]' |
+lower() { # stdin in lower case; on macOS, where paths ignore case, letters beyond ASCII as well
+  case "$OSTYPE" in
+    darwin*) LC_ALL=en_US.UTF-8 tr '[:upper:]' '[:lower:]' ;;
+    *) tr '[:upper:]' '[:lower:]' ;;
+  esac
+}
+canon() { # for comparing: lower case, single slashes, no trailing one, no macOS Data-volume prefix; empty on an error
+  local t
+  t="$(printf '%s' "$1" | lower)" || return 1
+  printf '%s\n' "$t" |
     sed -e 's#//*#/#g' -e 's#^/system/volumes/data/#/#' -e 's#^/system/volumes/data$#/#' -e 's#\(.\)/$#\1#'
 }
 under() { # under <path> <directory>
@@ -205,16 +226,27 @@ physical() { # an absolute path with every symlink resolved (it need not exist);
   printf '%s' "${p%/}$rest"
 }
 add_store() { # add_store <path>: to STORES, as written and resolved
-  local s r
+  local s r f
   s="$(tilde "$1")"
   case "$s" in /*) ;; *) no "and a samples store path is not absolute" ;; esac
   r="$(physical "$s")" || no "and a samples store path cannot be resolved"
-  STORES="$STORES$(canon "$s")$NL$(canon "${r:-/}")$NL"
+  for f in "$s" "${r:-/}"; do
+    f="$(canon "$f")"
+    [ -n "$f" ] || no "and a samples store path cannot be compared"
+    STORES="$STORES$f$NL"
+  done
 }
 load_stores() { # STORES: every store guard.py knows, one per line
-  local rec s saved=""
+  local rec d s saved="" unreadable="and the record of samples stores is unreadable"
   rec="$(tilde "${THREAT_CREW_HOME:-~/.claude/threat-crew}")/store-path"
-  if [ -e "$rec" ]; then saved="$(cat "$rec")" || no "and the record of samples stores is unreadable"; fi
+  case "$rec" in /*) ;; *) no "$unreadable" ;; esac
+  if [ -e "$rec" ]; then
+    saved="$(cat "$rec")" || no "$unreadable"
+  else # really absent only when the nearest directory above it can be searched
+    d="${rec%/*}"
+    while [ ! -e "${d:-/}" ]; do d="${d%/*}"; done
+    [ -d "${d:-/}" ] && [ -x "${d:-/}" ] || no "$unreadable"
+  fi
   STORES=""
   add_store "${THREAT_CREW_STORE:-~/threat-crew/samples}"
   [ -d "$HOME/threat-crew/samples" ] && add_store "$HOME/threat-crew/samples"
@@ -225,8 +257,7 @@ load_stores() { # STORES: every store guard.py knows, one per line
 }
 names_store() { # the text rule: quotes and backslashes removed, // and /./ collapsed
   local t h s f
-  t="$(printf '%s' "$input" | tr -d "\"'\\\\" | tr '[:upper:]' '[:lower:]' | sed 's#/\(\.\{0,1\}/\)*#/#g')"
-  [ -n "$t" ] || return 0
+  t="$(printf '%s' "$input" | tr -d "\"'\\\\" | sed 's#/\(\.\{0,1\}/\)*#/#g' | lower)" && [ -n "$t" ] || return 0
   h="$(canon "$HOME")"
   for s in $STORES threat-crew/samples; do
     case "$t" in *"$s"*) return 0 ;; esac
@@ -307,13 +338,15 @@ fallback() { # prints one verdict line, as guard.py does
   LC_ALL=C     # bytes: no tool stops at an invalid character
   export LC_ALL
   for t in cat grep sed tr; do command -v "$t" >/dev/null || no "and the bash fallback needs $t"; done
+  case "$input" in "{"*"}" | "{"*"}$NL") ;; *) no "and the payload is not a whole JSON object" ;; esac
   load_stores
   names_store && no "and the call names the samples store"
   names="$(field tool_name)"
   [ -n "$names" ] || no "and the payload names no tool"
   if [ "$mode" = core ]; then
     printf '%s\n' "$names" | grep -qvxE "$CORE_TOOLS" && no "and tool_name is not one this hook checks"
-    printf '%s' "$input" | grep -q '"tool_input"[[:space:]]*:[[:space:]]*{' || no "and tool_input is not an object"
+    t="$(printf '%s' "$input" | grep -o '"tool_input"[[:space:]]*:[[:space:]]*[^[:space:]]')"
+    [ -n "$t" ] && ! printf '%s\n' "$t" | grep -qv '{$' || no "and tool_input is not an object"
   fi
   case "$input" in *threat-crew:analyst*) no "$analyst" ;; esac
   if [ "$active" = 1 ]; then
@@ -330,4 +363,4 @@ limited_fallback() {
 }
 ask $((FB_LIMIT + 1)) limited_fallback
 judge
-deny "guard.py gave no verdict and the bash fallback could not check this call within $FB_LIMIT s: denied"
+deny "guard.py gave no verdict ($TRIED), and the bash fallback could not check this call within $FB_LIMIT s: denied"

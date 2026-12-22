@@ -8,7 +8,8 @@ no output (never an "allow" decision: the user's own permission rules still
 apply) and DENY into exit 2 with the reason on stderr. Anything else (a crash,
 no python, a kill) is no verdict, and guard.sh falls back to bash-only rules
 that deny whatever they cannot settle. An alarm turns a slow check into a DENY
-before guard.sh's own limit. A payload that is not what the matcher sends (no
+before guard.sh's own limit (Python on Windows has no alarm: there only
+guard.sh's limit holds). A payload that is not what the matcher sends (no
 tool name, a tool the core entry never sees, a tool_input that is not an
 object) is denied.
 
@@ -200,12 +201,17 @@ def stores():
 def record_store():
     """Active sessions add a non-default store to the record for every other
     session; the stores already there stay. Raises OSError or ValueError when
-    it cannot be recorded (health.py reports that)."""
+    it cannot be recorded (health.py reports that). A store that is or contains
+    the home directory is refused: on record, it would deny nearly every call in
+    every later session."""
     s = os.path.normpath(tc.store())
     if s == os.path.normpath(os.path.expanduser("~/threat-crew/samples")) or s in recorded_stores():
         return
     if not s.startswith("/") or "\n" in s:
         raise ValueError("THREAT_CREW_STORE is not an absolute path on one line")
+    home = os.path.expanduser("~")
+    if any(tc.under(norm(h), norm(p)) for h in (home, os.path.realpath(home)) for p in (s, os.path.realpath(s))):
+        raise ValueError("THREAT_CREW_STORE is or contains the home directory")
     p = os.path.join(_dir(), "store-path")
     with open(p, "a+", encoding="utf-8", opener=lambda f, flags: os.open(f, flags, 0o600)) as f:
         f.seek(0)
@@ -246,9 +252,9 @@ def store_forms():
 
 
 def flat(cmd):
-    """Command text with quotes and backslashes removed and slashes collapsed,
+    """Command text with quotes and backslashes removed, // and /./ collapsed and
     lower-cased on macOS: what the text rules compare against."""
-    return norm(re.sub(r"/{2,}", "/", cmd.replace("'", "").replace('"', "").replace("\\", "")))
+    return norm(re.sub(r"/(?:\.?/)+", "/", cmd.replace("'", "").replace('"', "").replace("\\", "")))
 
 
 def text_names_store(cmd):
@@ -643,6 +649,13 @@ def _alarm(*_):
     raise Deny("infra", "guard check timed out")
 
 
+def set_alarm(seconds):
+    """Raise that Deny after so many seconds; 0 cancels it."""
+    if hasattr(signal, "SIGALRM"):
+        signal.signal(signal.SIGALRM, _alarm)
+        signal.alarm(seconds)
+
+
 def clear_case(argv):
     if not sys.stdin.isatty() or os.environ.get("CLAUDECODE"):
         sys.stderr.write("clear-case runs only in your own terminal, outside Claude Code\n")
@@ -679,24 +692,23 @@ def main(argv):
     os.umask(0o077)
     inp = {}
     try:
-        signal.signal(signal.SIGALRM, _alarm)
-        signal.alarm(ALARM)
+        set_alarm(ALARM)
         raw = sys.stdin.read()
         inp = json.loads(raw)
         if not isinstance(inp, dict):
             raise ValueError("payload is not an object")
         decide(mode, inp)
-        signal.alarm(0)
+        set_alarm(0)
         print("PASS")
     except Deny as d:
-        signal.alarm(0)
+        set_alarm(0)
         try:
             audit(inp, inp.get("tool_name"), d.rule, d.detail)
         except Exception:
             pass
         print("DENY %s" % _clean(d.reason, 600))
     except Exception as e:  # fail closed
-        signal.alarm(0)
+        set_alarm(0)
         try:
             audit(inp if isinstance(inp, dict) else {}, inp.get("tool_name") if isinstance(inp, dict) else "",
                   "infra", type(e).__name__)
