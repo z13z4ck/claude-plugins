@@ -2397,6 +2397,45 @@ r="$(jget "$HOOK_OUT" reason)"
 ! contains "$r" "if MODEL is not Fable" && contains "$r" "label it DEGRADED if MODEL is not the model dispatched (here Fable)" \
   && ok "stop hold: a hook-driven review not answered by the dispatched Fable is degraded" || no "stop hold degraded rule wrong" "$r"
 
+# =============================================================================
+section "judging advisor points (1.21.0): a worker judges each point; a rejection is visible"
+JR='On the advisor'\''s verdict, check each point against the code: fix the ones that hold, inside your scope, and commit; leave the ones that do not hold unfixed and list each in your final report as `rejected: <point> — <evidence>`'
+JD='A point you cannot disprove counts as one that holds.'
+judged() {  # label, text
+  contains "$2" "$JR" && contains "$2" "a file:line or a check's output" && contains "$2" "$JD" && ! contains "$2" "Fix what it flags" \
+    && ok "$1 tells the worker to judge each point and list rejections" || no "$1 lacks the judging rule" "$2"
+}
+new_worker jp1 ajp1
+worker_hook subagent-start ajp1 "$WK"
+judged "worker policy" "$(context_of "$HOOK_OUT")"
+new_worker jp2 ajp2
+in_worker t_prompt "Build it"
+for f in a.py b.py c.py d.py; do in_worker t_edit "$f"; done
+worker_hook subagent-stop ajp2 "$WK" '"stop_hook_active":false'
+r="$(jget "$HOOK_OUT" reason)"
+judged "first-review hold" "$r"
+contains "$r" 'rejected points under `open:`' && contains "$r" '`— rejected: <count>, see open`' \
+  && ok "first-review hold places rejections in the DONE block" || no "first-review hold lacks the DONE-block format" "$r"
+new_worker jp3 ajp3
+in_worker t_prompt "Build it"
+for f in a.py b.py c.py d.py; do in_worker t_edit "$f"; done
+in_worker t_review
+for f in e.py f.py g.py h.py; do in_worker t_edit "$f"; done
+worker_hook subagent-stop ajp3 "$WK" '"stop_hook_active":false'
+r="$(jget "$HOOK_OUT" reason)"
+contains "$r" "crew-fix.diff" && ok "jp3 reaches the post-review-fix hold" || no "jp3 did not reach the fix-diff hold" "$r"
+judged "post-review-fix hold" "$r"
+contains "$r" 'rejected points under `open:`' && contains "$r" '`— rejected: <count>, see open`' \
+  && ok "post-review-fix hold places rejections in the DONE block" || no "post-review-fix hold lacks the DONE-block format" "$r"
+contains "$rme" "1.21.0 has workers judge" && contains "$rme" "a point the worker cannot disprove counts as one that holds" \
+  && ok "README carries the 1.21.0 note" || no "README 1.21.0 note missing"
+new_transcript jp4
+t_prompt "implement"; t_edit a.py; t_edit b.py; t_edit c.py; t_edit d.py
+run_hook stop-audit '"stop_hook_active":false'
+r="$(jget "$HOOK_OUT" reason)"
+contains "$r" "(here Fable), fix anything it finds that is clearly right, then finish. This hold fires once per turn." && ! contains "$r" "rejected:" && ! contains "$r" "disprove" \
+  && ok "main-session hold is unchanged" || no "main-session hold changed" "$r"
+
 ! grep -q "event=hook-error" "$FABLE_ADVISOR_HOME/events.log" && ok "no hook failed open during the suite" || no "a hook errored" "$(grep "event=hook-error" "$FABLE_ADVISOR_HOME/events.log" | head -3)"
 
 # =============================================================================
