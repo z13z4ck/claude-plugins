@@ -18,10 +18,14 @@
 # Bash only (no jq, no python of its own).
 set -u
 
-case "$(printf '%s' "${THREAT_CREW:-}" | tr '[:upper:]' '[:lower:]')" in
-  1 | on | true | yes) ;;
-  *) exit 0 ;;
-esac
+on() { # on <value>: true as tc_common.truthy has it (blanks trimmed, any letter case)
+  local v="$1"
+  v="${v#"${v%%[![:space:]]*}"}"
+  v="${v%"${v##*[![:space:]]}"}"
+  case "$v" in 1 | [oO][nN] | [tT][rR][uU][eE] | [yY][eE][sS]) return 0 ;; esac
+  return 1
+}
+on "${THREAT_CREW:-}" || exit 0
 
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 CORE="$ROOT/policy/orchestrator-core.md"
@@ -32,11 +36,9 @@ dir="$(printf '%s' "$input" | grep -o '"cwd"[[:space:]]*:[[:space:]]*"[^"]*"' | 
   sed 's/^"cwd"[[:space:]]*:[[:space:]]*"//; s/"$//; s/\\\\/\\/g')"
 [ -n "$dir" ] && [ -d "$dir" ] || dir="${CLAUDE_PROJECT_DIR:-$PWD}"
 
-case "$(printf '%s' "${FEATURE_CREW:-}" | tr '[:upper:]' '[:lower:]')" in
-  1 | on | true | yes)
-    echo "[threat-crew] WARNING: FEATURE_CREW is also on in this session. The two orchestrators do not coordinate: set FEATURE_CREW=off in this case repo (/threat-crew:init does) and dispatch only threat-crew analysts here."
-    ;;
-esac
+if on "${FEATURE_CREW:-}"; then
+  echo "[threat-crew] WARNING: FEATURE_CREW is also on in this session. The two orchestrators do not coordinate: set FEATURE_CREW=off in this case repo (/threat-crew:init does) and dispatch only threat-crew analysts here."
+fi
 
 if ! command -v git >/dev/null 2>&1 ||
   [ "$(git -C "$dir" rev-parse --is-inside-work-tree 2>/dev/null)" != true ]; then

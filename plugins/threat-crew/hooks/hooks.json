@@ -19,7 +19,8 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/bin/guard.sh\" core",
-            "timeout": 20
+            "timeout": 40,
+            "onFailure": "block"
           }
         ]
       },
@@ -29,7 +30,8 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/bin/guard.sh\" rest",
-            "timeout": 20
+            "timeout": 40,
+            "onFailure": "block"
           }
         ]
       }

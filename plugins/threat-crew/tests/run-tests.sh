@@ -44,8 +44,14 @@ export CLAUDE_CONFIG_DIR="$WORK/claude"
 export GIT_CONFIG_GLOBAL="$WORK/gitconfig"
 export GIT_CONFIG_NOSYSTEM=1
 unset THREAT_CREW THREAT_CREW_WEB FEATURE_CREW CLAUDE_PROJECT_DIR SECURITY_ADVISOR_ROOT SECURITY_ADVISOR_HOME \
-  SECURITY_ADVISOR_MODEL ANTHROPIC_API_KEY CLAUDE_PLUGIN_ROOT
+  SECURITY_ADVISOR_MODEL ANTHROPIC_API_KEY CLAUDE_PLUGIN_ROOT CLAUDE_CODE_EXECPATH
 mkdir -p "$HOME" "$THREAT_CREW_STORE" "$CLAUDE_CONFIG_DIR"
+# health asks claude for its version: a stub here, never the installed one
+CLAUDE_STUB="$WORK/stub"
+mkdir -p "$CLAUDE_STUB"
+printf '#!/bin/sh\necho "2.1.354 (Claude Code)"\n' >"$CLAUDE_STUB/claude"
+chmod +x "$CLAUDE_STUB/claude"
+export PATH="$CLAUDE_STUB:$PATH"
 chmod 700 "$THREAT_CREW_STORE"
 : >"$THREAT_CREW_STORE/.threat-crew-store"
 printf '[user]\n\tname = t\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n' >"$GIT_CONFIG_GLOBAL"
@@ -131,8 +137,8 @@ Absolute path of the case folder: $REPO/cases/demo/"
 section "static files"
 "$PY" -m json.tool "$PLUGIN/.claude-plugin/plugin.json" >/dev/null && ok "plugin.json is valid JSON" || no "plugin.json invalid"
 "$PY" -m json.tool "$PLUGIN/hooks/hooks.json" >/dev/null && ok "hooks.json is valid JSON" || no "hooks.json invalid"
-"$PY" -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if "hooks" not in d and d["version"]=="0.1.0" and d["name"]=="threat-crew" else 1)' \
-  "$PLUGIN/.claude-plugin/plugin.json" && ok "plugin.json: threat-crew 0.1.0, no hooks key" || no "plugin.json name/version/hooks key wrong"
+"$PY" -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if "hooks" not in d and d["version"]=="0.1.1" and d["name"]=="threat-crew" else 1)' \
+  "$PLUGIN/.claude-plugin/plugin.json" && ok "plugin.json: threat-crew 0.1.1, no hooks key" || no "plugin.json name/version/hooks key wrong"
 "$PY" -I -c 'import json,sys; d=json.load(open(sys.argv[1])); e=[p for p in d["plugins"] if p["name"]=="threat-crew"]; sys.exit(0 if e and e[0]["source"]=="./plugins/threat-crew" else 1)' \
   "$PLUGIN/../../.claude-plugin/marketplace.json" && ok "marketplace.json lists threat-crew" || no "marketplace entry missing"
 for a in analyst analyst-deep; do
@@ -329,7 +335,7 @@ grep -q '"rule": "lockout"' "$THREAT_CREW_HOME/audit.log" && grep -q '"rule": "r
 
 section "guard: fail closed"
 mkdir -p "$WORK/nopy"
-for t in bash cat tr grep sed head timeout env; do
+for t in bash cat tr grep sed head timeout env sleep; do
   p="$(command -v "$t")" && ln -sf "$p" "$WORK/nopy/$t"
 done
 # a copy of bin/ whose /usr/bin/python3 retry points nowhere, so the bash fallback is reached
@@ -1123,6 +1129,325 @@ N=$((N + 1))
 P="$(printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","tool_name":"Grep","tool_input":{"pattern":"x","path":"sub"},"tool_use_id":"tu%s"}' "$SID" "$SESS" '/tmp/a\"b' "$N")"
 fb "$P"
 check "fallback: a relative root under a cwd holding a backslash escape is denied" denied
+
+# =============================================================================
+section "guard: fails closed on hook failures (0.1.1)"
+unset THREAT_CREW
+"$PY" -I -c 'import json, sys
+d = json.load(open(sys.argv[1]))["hooks"]
+pre = [h for e in d["PreToolUse"] for h in e["hooks"]]
+assert len(pre) == 2 and all(h.get("onFailure") == "block" for h in pre), "a PreToolUse hook lacks onFailure block"
+assert not any("onFailure" in h for ev in ("SessionStart", "UserPromptSubmit") for e in d[ev] for h in e["hooks"]), "elsewhere"' \
+  "$PLUGIN/hooks/hooks.json" 2>"$WORK/err" &&
+  ok "both PreToolUse hooks set onFailure block (a crash, a timeout or a missing script blocks), and only they do" ||
+  no "hooks.json onFailure" "$(tail -1 "$WORK/err")"
+"$PY" -I -c 'import json, re, sys
+t = open(sys.argv[1]).read()
+n = {k: int(re.search(r"(?m)^%s=(\d+)" % k, t).group(1)) for k in ("STDIN_LIMIT", "PY_LIMIT", "FB_LIMIT")}
+alarm = int(re.search(r"(?m)^ALARM = (\d+)", open(sys.argv[3]).read()).group(1))
+worst = n["STDIN_LIMIT"] + 2 * (n["PY_LIMIT"] + 2) + n["FB_LIMIT"] + 1
+hooks = [h["timeout"] for e in json.load(open(sys.argv[2]))["hooks"]["PreToolUse"] for h in e["hooks"]]
+assert alarm < n["PY_LIMIT"] and all(worst + 5 <= h for h in hooks), (alarm, n, worst, hooks)' \
+  "$BIN/guard.sh" "$PLUGIN/hooks/hooks.json" "$BIN/guard.py" 2>"$WORK/err" &&
+  ok "guard.sh's worst case (payload, two attempts, fallback) ends well inside the PreToolUse hook timeout" ||
+  no "time budget" "$(tail -1 "$WORK/err")"
+
+# tool directories for PATH: without python3 and timeout, then with one of them
+linktools() { # linktools <dir> <tool...>
+  local d="$1" t p
+  shift
+  mkdir -p "$d"
+  for t in "$@"; do p="$(command -v "$t")" && ln -sf "$p" "$d/$t"; done
+}
+TOOLS="bash cat tr grep sed head env mktemp sleep rm readlink"
+# shellcheck disable=SC2086 # a word list
+linktools "$WORK/p-none" $TOOLS
+# shellcheck disable=SC2086
+linktools "$WORK/p-hang" $TOOLS
+printf '#!/bin/sh\nsleep 40\n' >"$WORK/p-hang/python3"
+# shellcheck disable=SC2086
+linktools "$WORK/p-hang-t" $TOOLS timeout
+cp "$WORK/p-hang/python3" "$WORK/p-hang-t/python3"
+# shellcheck disable=SC2086
+linktools "$WORK/p-stubborn" $TOOLS timeout
+printf '#!/bin/sh\ntrap "" TERM\nsleep 40\n' >"$WORK/p-stubborn/python3"
+# shellcheck disable=SC2086
+linktools "$WORK/p-stuck-timeout" $TOOLS
+printf '#!/bin/sh\nexec sleep 40\n' >"$WORK/p-stuck-timeout/timeout"
+cp "$WORK/p-hang/python3" "$WORK/p-stuck-timeout/python3"
+# shellcheck disable=SC2086
+linktools "$WORK/p-nomktemp" $TOOLS
+rm -f "$WORK/p-nomktemp/mktemp"
+printf '#!/bin/sh\nexit 1\n' >"$WORK/p-nomktemp/mktemp"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$PY" >"$WORK/p-nomktemp/python3"
+chmod +x "$WORK"/p-*/python3 "$WORK/p-stuck-timeout/timeout" "$WORK/p-nomktemp/mktemp"
+# copies of bin/: no retry interpreter; a retry that leaves a mark; a kill that does nothing; a cd that hangs
+guardcopy() { # guardcopy <dir> <sed script>
+  mkdir -p "$1"
+  cp -R "$BIN/." "$1/"
+  sed -i.bak -e "$2" "$1/guard.sh" && rm -f "$1/guard.sh.bak"
+}
+NORETRY='s#^RETRY_PY=.*#RETRY_PY=/nonexistent/python3#'
+GNO="$WORK/g-noretry/bin"
+guardcopy "$GNO" "$NORETRY"
+guardcopy "$WORK/g-mark/bin" "s#^RETRY_PY=.*#RETRY_PY=$WORK/retry-py#"
+printf '#!/bin/sh\n: >"%s"\necho PASS\n' "$WORK/retried" >"$WORK/retry-py"
+chmod +x "$WORK/retry-py"
+guardcopy "$WORK/g-nokill/bin" "$NORETRY;s/kill -KILL/: &/g"
+guardcopy "$WORK/g-slowcd/bin" "$NORETRY;/^DIR=/s/\$/; cd() { sleep 15; }/"
+
+# timed <tag> <bin dir> <mode> <stdin file or fifo> <env assignments...>: in the
+# background; exit code, seconds and output land in $WORK/t-<tag>* (both streams
+# are captured, so a process left behind holding either one counts as time)
+timed() {
+  local tag="$1" b="$2" m="$3" p="$4"
+  shift 4
+  (
+    s0=$SECONDS
+    out="$(env "$@" bash "$b/guard.sh" "$m" <"$p" 2>&1)"
+    rc=$?
+    printf '%s\n' "$out" >"$WORK/t-$tag.out"
+    printf '%s %s\n' "$rc" "$((SECONDS - s0))" >"$WORK/t-$tag"
+  ) &
+}
+took() { # took <tag> <want exit code> <max seconds>
+  OUT=""
+  read -r RC EL <"$WORK/t-$1"
+  ERR="exit $RC after ${EL}s: $(cat "$WORK/t-$1.out" 2>/dev/null)"
+  [ "$RC" = "$2" ] && [ "$EL" -le "$3" ]
+}
+N=$((N + 1))
+payload Bash '{"command":"ls /tmp"}' >"$WORK/pl-ls"
+payload Grep "{\"pattern\":\"x\",\"path\":\"$REPO\"}" >"$WORK/pl-grep"
+SLOW="nokill stucktimeout slowcd noretry openstdin fifostore"
+timed nokill "$WORK/g-nokill/bin" core "$WORK/pl-ls" PATH="$WORK/p-hang" THREAT_CREW=
+timed stucktimeout "$GNO" core "$WORK/pl-ls" PATH="$WORK/p-stuck-timeout" THREAT_CREW=
+timed slowcd "$WORK/g-slowcd/bin" core "$WORK/pl-grep" PATH="$WORK/p-none" THREAT_CREW=
+if command -v timeout >/dev/null 2>&1; then
+  SLOW="$SLOW stubborn"
+  timed stubborn "$GNO" core "$WORK/pl-ls" PATH="$WORK/p-stubborn" THREAT_CREW=
+  timed noretry "$WORK/g-mark/bin" core "$WORK/pl-ls" PATH="$WORK/p-hang-t" THREAT_CREW=
+else
+  timed noretry "$WORK/g-mark/bin" core "$WORK/pl-ls" PATH="$WORK/p-hang" THREAT_CREW=
+fi
+mkfifo "$WORK/stdin-fifo"
+(cat "$WORK/pl-ls" && exec sleep 40) >"$WORK/stdin-fifo" 2>/dev/null &
+OPENPID=$!
+timed openstdin "$BIN" core "$WORK/stdin-fifo" PATH="$PATH" THREAT_CREW=
+mkdir -p "$WORK/fifohome"
+mkfifo "$WORK/fifohome/store-path"
+(exec sleep 40) >"$WORK/fifohome/store-path" 2>/dev/null &
+FIFOPID=$!
+timed fifostore "$GNO" core "$WORK/pl-ls" PATH="$WORK/p-none" THREAT_CREW= THREAT_CREW_HOME="$WORK/fifohome"
+for i in $(seq 1 160); do # every hang above ends by itself before that
+  left=0
+  for t in $SLOW; do [ -s "$WORK/t-$t" ] || left=1; done
+  [ "$left" = 0 ] && break
+  sleep 1
+done
+kill "$OPENPID" "$FIFOPID" 2>/dev/null
+check "no timeout(1): a python3 that outlives the kill is not waited for, the fallback decides" took nokill 0 14
+check "a timeout(1) that never returns is not waited for either" took stucktimeout 0 14
+case "$SLOW" in *stubborn*) check "a python3 that ignores SIGTERM is killed by timeout -k" took stubborn 0 14 ;; esac
+check "a payload whose stdin never closes is denied, not waited for" took openstdin 2 8
+check "fallback: a hung directory lookup is cut off and denied" took slowcd 2 8
+check "fallback: a hung read of the store record is cut off and denied" took fifostore 2 8
+took noretry 0 14 && [ ! -e "$WORK/retried" ] && ok "a python3 that timed out is not retried with the second one" ||
+  no "retried after a timeout" "$ERR"
+rm -f "$WORK/retried"
+# shellcheck disable=SC2086
+linktools "$WORK/p-crash" $TOOLS
+printf '#!/bin/sh\nexit 1\n' >"$WORK/p-crash/python3"
+chmod +x "$WORK/p-crash/python3"
+OUT="$(env PATH="$WORK/p-crash" THREAT_CREW=on bash "$WORK/g-mark/bin/guard.sh" core <"$WORK/pl-ls" 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
+passed && [ -e "$WORK/retried" ] && ok "...while one that crashed is" || no "no retry after a crash" "$ERR"
+
+N=$((N + 1))
+P="$(payload Bash "{\"command\":\"python3 -I $GNO/extract.py dump --file $THREAT_CREW_STORE/$PE\"}")"
+OUT="$(printf '%s' "$P" | env PATH="$WORK/p-nomktemp" THREAT_CREW= bash "$GNO/guard.sh" core 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
+check "no timeout(1) and mktemp fails: guard.py's own verdict still counts, not the fallback's" passed
+
+printf '#!/bin/sh\n[ "$1" != -k ] || exit 1\nshift\nexec "$@"\n' >"$WORK/p-nomktemp/timeout"
+chmod +x "$WORK/p-nomktemp/timeout"
+OUT="$(printf '%s' "$P" | env PATH="$WORK/p-nomktemp" THREAT_CREW= bash "$GNO/guard.sh" core 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
+check "a timeout(1) without -k: the retry goes without it and guard.py's verdict counts" passed
+OUT="$(printf '%s' "$P" | env POSIXLY_CORRECT=1 bash "$GNO/guard.sh" core 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
+check "POSIXLY_CORRECT in the environment does not break the wrapper" passed
+
+section "guard fallback: store paths in other spellings"
+fbx() { # fbx <THREAT_CREW> <mode> <payload>: the bash fallback, with readlink on PATH
+  OUT="$(printf '%s' "$3" | env PATH="$WORK/p-none" THREAT_CREW="$1" bash "$GNO/guard.sh" "$2" 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
+}
+incwd() { # incwd <cwd> <tool> <tool_input json>: a payload with another cwd
+  printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":%s,"tool_use_id":"tu%s"}' \
+    "$SID" "$SESS" "$1" "$2" "$3" "$N"
+}
+SN="$(basename "$THREAT_CREW_STORE")"
+ln -s "$THREAT_CREW_STORE/$PE" "$WORK/samplelink"
+ln -s "parentlink/$SN" "$WORK/link-s"
+mkdir -p "$HOME/threat-crew/samples" "$STORE_PARENT/sub"
+printf 'x\n' >"$HOME/threat-crew/samples/x"
+because() { denied && contains "$ERR" "$1"; } # because <words>: denied, and for this reason
+fbdenied() { # fbdenied <name> <words> <cwd> <tool> <tool_input json>: guard.py denies it, and so must the fallback, for that reason
+  local p
+  N=$((N + 1))
+  p="$(incwd "$3" "$4" "$5")"
+  guard core "$p"
+  denied || no "guard.py itself passes: $1" "$ERR"
+  fbx "" core "$p"
+  check "fallback: $1" because "$2"
+}
+fbdenied "Bash naming threat-crew//samples is denied" "names the samples store" "$REPO" Bash '{"command":"ls ~/threat-crew//samples"}'
+fbdenied "...and a moved store with doubled slashes" "names the samples store" "$REPO" Bash "{\"command\":\"cat $STORE_PARENT//$SN/x\"}"
+fbdenied "Read of ~/threat-crew/./samples is denied" "names the samples store" "$REPO" Read '{"file_path":"~/threat-crew/./samples/x"}'
+fbdenied "Read with .. into the store is denied" ". or .. segments" "$REPO" Read "{\"file_path\":\"$STORE_PARENT/sub/../$SN/$PE\"}"
+fbdenied "Read relative to a cwd above the store is denied" "reaches the samples store" "$STORE_PARENT" Read "{\"file_path\":\"$SN/$PE\"}"
+fbdenied "Read through a directory symlink into the store is denied" "reaches the samples store" "$REPO" Read "{\"file_path\":\"$WORK/link-s/$PE\"}"
+fbdenied "Read of a symlink to a sample is denied" "reaches the samples store" "$REPO" Read "{\"file_path\":\"$WORK/samplelink\"}"
+fbdenied "Write through a symlink into the store is denied" "reaches the samples store" "$REPO" Write "{\"file_path\":\"$WORK/link-s/new.txt\",\"content\":\"x\"}"
+fbdenied "NotebookEdit through a symlink into the store is denied" "reaches the samples store" "$REPO" NotebookEdit "{\"notebook_path\":\"$WORK/link-s/n.ipynb\",\"new_source\":\"x\"}"
+fbdenied "Grep in the store through a symlink is denied" "reaches the samples store" "$REPO" Grep "{\"pattern\":\"x\",\"path\":\"$WORK/link-s\"}"
+P="$(incwd "$REPO" Bash "{\"command\":\"cat $STORE_PARENT/./$SN/x\"}")"
+fbx "" core "$P"
+check "fallback: Bash naming the store with /./ is denied" because "names the samples store"
+P="$(incwd "$REPO" Read '{"file_path":"/tmp/../etc/hosts"}')"
+fbx "" core "$P"
+check "fallback: Read of any path with .. is unknown, so denied" because ". or .. segments"
+P="$(incwd "$REPO" Read "{\"file_path\":\"$REPO/.gitignore\"}")"
+fbx "" core "$P"
+check "fallback: Read elsewhere still passes" passed
+P="$(incwd "$REPO" Write "{\"file_path\":\"$WORK/elsewhere/new/dir/f.txt\",\"content\":\"x\"}")"
+fbx "" core "$P"
+check "fallback: Write of a new file elsewhere still passes" passed
+P="$(incwd "$REPO" Read "{\"file_path\":\"$REPO/.gitignore\"}")"
+fbx on core "$P"
+check "fallback, THREAT_CREW=on: Read under the project directory passes" passed
+P="$(incwd "$REPO" Read "{\"file_path\":\"$WORK/gitconfig\"}")"
+fbx on core "$P"
+check "fallback, THREAT_CREW=on: Read outside the project directory is denied" because "only under its project directory"
+P="$(incwd "$REPO" Grep "{\"pattern\":\"x\",\"path\":\"$WORK/elsewhere\"}")"
+fbx on core "$P"
+check "fallback, THREAT_CREW=on: Grep outside the project directory is denied" because "only under its project directory"
+ln -s "$WORK/gitconfig" "$REPO/outlink"
+P="$(incwd "$REPO" Read "{\"file_path\":\"$REPO/outlink\"}")"
+fbx on core "$P"
+check "fallback, THREAT_CREW=on: Read through a project symlink that leads outside is denied" because "only under its project directory"
+rm -f "$REPO/outlink"
+
+section "guard: malformed payloads"
+raw() { # raw <tool_name json or -> <tool_input json or ->: a payload with either field as given or left out
+  local a="" b=""
+  [ "$1" = - ] || a=",\"tool_name\":$1"
+  [ "$2" = - ] || b=",\"tool_input\":$2"
+  printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","hook_event_name":"PreToolUse"%s%s,"tool_use_id":"tu%s"}' \
+    "$SID" "$SESS" "$REPO" "$a" "$b" "$N"
+}
+malformed() { # malformed <name> <tool_name json> <tool_input json>: denied in core mode, by guard.py and the fallback
+  local p
+  N=$((N + 1))
+  p="$(raw "$2" "$3")"
+  guard core "$p"
+  check "core: $1 is denied" denied
+  fbx "" core "$p"
+  check "...by the fallback too" denied
+}
+malformed "a missing tool_name" - '{"command":"ls"}'
+malformed "a tool_name this matcher never sends" '"WebFetch"' '{"url":"https://example.com"}'
+malformed "a tool_name that is not a string" '["Bash"]' '{"command":"ls"}'
+malformed "a tool_input that is a string" '"Bash"' '"ls"'
+malformed "a tool_input that is null" '"Bash"' null
+malformed "a missing tool_input" '"Read"' -
+export THREAT_CREW=on
+P="$(raw '"mcp__x__list"' '{}')"
+guard rest "$P"
+check "rest: an MCP tool with an empty input still passes" passed
+P="$(raw '"TaskList"' -)"
+guard rest "$P"
+check "rest: a tool with no tool_input still passes" passed
+unset THREAT_CREW
+for m in core rest; do
+  guard "$m" ""
+  check "empty stdin is denied ($m)" denied
+  guard "$m" "
+ "
+  check "...and so is blank stdin ($m)" denied
+done
+fbx "" core ""
+check "empty stdin is denied without python3 as well" denied
+P="$(raw '"WebFetch"' '{"url":"https://example.com"}')"
+OUT="$(printf '%s' "$P" | THREAT_CREW=' on
+' bash "$BIN/guard.sh" rest 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
+check "THREAT_CREW with blanks around it is on for guard.sh" denied
+OUT="$(printf '{"cwd":"%s","source":"startup"}' "$REPO" | THREAT_CREW='	on ' bash "$BIN/session-start.sh")"
+contains "$OUT" "threat-crew: orchestrator mode" && ok "...and for session-start.sh" || no "session start with a padded THREAT_CREW" "$OUT"
+
+section "guard: more than one recorded store"
+RH="$WORK/rechome"
+mkdir -p "$RH" "$WORK/sa" "$WORK/sb"
+export THREAT_CREW_HOME="$RH"
+rec() { # rec <store>: one call of an active session with that store
+  N=$((N + 1))
+  P="$(payload Bash '{"command":"ls /tmp"}')"
+  printf '%s' "$P" | THREAT_CREW=on THREAT_CREW_STORE="$1" bash "$BIN/guard.sh" core >/dev/null 2>&1
+}
+other() { # other <store>: Bash naming it from a session without THREAT_CREW_STORE is denied, by guard.py and the fallback
+  N=$((N + 1))
+  P="$(payload Bash "{\"command\":\"ls $1/x\"}")"
+  OUT="$(printf '%s' "$P" | env -u THREAT_CREW_STORE bash "$BIN/guard.sh" core 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
+  denied || return 1
+  OUT="$(printf '%s' "$P" | env -u THREAT_CREW_STORE PATH="$WORK/p-none" bash "$GNO/guard.sh" core 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
+  denied
+}
+rec "$WORK/sa"
+check "a custom store is recorded for sessions that do not set it" other "$WORK/sa"
+rec "$WORK/sb"
+rec "$WORK/sb"
+check "a second store is recorded as well" other "$WORK/sb"
+check "...and the first one stays guarded" other "$WORK/sa"
+[ "$(sort -u "$RH/store-path" | wc -l | tr -d ' ')" = 2 ] && [ "$(wc -l <"$RH/store-path" | tr -d ' ')" = 2 ] &&
+  ok "...each on its own line, once" || no "store record" "$(cat "$RH/store-path")"
+printf '%s' "$WORK/sa" >"$RH/store-path"
+check "an old single-line record (no newline at the end) still works" other "$WORK/sa"
+rec "$WORK/sb"
+other "$WORK/sa" && other "$WORK/sb" && ok "...and gains a second store without losing the first" || no "old record extended" "$(cat "$RH/store-path")"
+rm -f "$RH/store-path"
+mkdir "$RH/store-path"
+N=$((N + 1))
+P="$(payload Bash '{"command":"ls /tmp"}')"
+guard core "$P"
+check "an unreadable store record denies instead of forgetting the stores" denied
+OUT="$(cd "$REPO" && THREAT_CREW=on "$PY" -I "$BIN/health.py" --session-start 2>&1)"
+contains "$OUT" "FAIL: store record" && contains "$OUT" "HEALTH: FAIL" && ok "health FAILs when the store cannot be recorded" || no "store record failure not in health" "$OUT"
+export THREAT_CREW_HOME="$WORK/tchome"
+
+section "health: Claude Code version and the prompt notice"
+hv() { # hv <what claude --version prints>
+  printf '#!/bin/sh\necho "%s"\n' "$1" >"$CLAUDE_STUB/claude"
+  OUT="$(cd "$REPO" && THREAT_CREW=on "$PY" -I "$BIN/health.py" --session-start 2>&1)"
+}
+for v in 2.1.294 2.0.999 1.9.400; do
+  hv "$v (Claude Code)"
+  contains "$OUT" "FAIL: Claude Code version" && contains "$OUT" "2.1.295" && contains "$OUT" "HEALTH: FAIL" && ok "health FAILs on Claude Code $v" || no "old version $v" "$OUT"
+done
+for v in 2.1.295 2.2.0 3.0.1; do
+  hv "$v (Claude Code)"
+  contains "$OUT" "Claude Code $v" && ! contains "$OUT" "HEALTH: FAIL" && ok "...and accepts $v" || no "version $v" "$OUT"
+done
+hv "v22.1.0"
+contains "$OUT" "Claude Code version could not be determined" && contains "$OUT" "HEALTH: ATTENTION" && ok "a version that cannot be read is said plainly" || no "unreadable version" "$OUT"
+mkdir -p "$WORK/pyonly"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$PY" >"$WORK/pyonly/python3"
+chmod +x "$WORK/pyonly/python3"
+OUT="$(cd "$REPO" && PATH="$WORK/pyonly:/usr/bin:/bin" THREAT_CREW=on "$PY" -I "$BIN/health.py" --session-start 2>&1)"
+contains "$OUT" "Claude Code version could not be determined" && ok "...and so is a missing claude" || no "missing claude" "$OUT"
+hv "2.1.354 (Claude Code)"
+printf '#!/bin/sh\necho "2.1.294 (Claude Code)"\n' >"$WORK/oldclaude"
+chmod +x "$WORK/oldclaude"
+OUT="$(cd "$REPO" && CLAUDE_CODE_EXECPATH="$WORK/oldclaude" THREAT_CREW=on "$PY" -I "$BIN/health.py" --session-start 2>&1)"
+contains "$OUT" "FAIL: Claude Code version" && ok "the build this session runs counts before the one on PATH" || no "execpath ignored" "$OUT"
+guardcopy "$WORK/g-noprompt/bin" 's/^if \[ "\$mode" = prompt \]; then$/& exit 0/'
+OUT="$(cd "$REPO" && THREAT_CREW=on "$PY" -I "$WORK/g-noprompt/bin/health.py" --session-start 2>&1)"
+contains "$OUT" "prompt notice" && contains "$OUT" "HEALTH: FAIL" && ok "health FAILs when guard.sh prompt reports nothing" || no "prompt path not checked" "$OUT"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

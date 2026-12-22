@@ -7,8 +7,10 @@ one line, "PASS" or "DENY <reason>", and guard.sh turns PASS into exit 0 with
 no output (never an "allow" decision: the user's own permission rules still
 apply) and DENY into exit 2 with the reason on stderr. Anything else (a crash,
 no python, a kill) is no verdict, and guard.sh falls back to bash-only rules
-that deny by default. An alarm turns a slow check into a DENY before the
-hook's own timeout.
+that deny whatever they cannot settle. An alarm turns a slow check into a DENY
+before guard.sh's own limit. A payload that is not what the matcher sends (no
+tool name, a tool the core entry never sees, a tool_input that is not an
+object) is denied.
 
   guard.py core     Bash, Read, Grep, Glob, Write, Edit, MultiEdit, NotebookEdit,
                     in every session (hooks.json matcher)
@@ -167,36 +169,48 @@ def norm(p):
     return p.lower() if DARWIN else p
 
 
+def recorded_stores():
+    """The custom stores active sessions recorded in <home>/store-path, one
+    absolute path per line ([] without the file). Raises OSError or ValueError
+    when it cannot be read: a store must not drop out of the guard unnoticed."""
+    try:
+        with open(os.path.join(tc.home(), "store-path"), encoding="utf-8") as f:
+            lines = f.read().split("\n")
+    except FileNotFoundError:
+        return []
+    return [p for ln in lines for p in dict.fromkeys((ln, ln.strip())) if p.startswith("/")]
+
+
 def stores():
     """Every samples-store path this guard knows: the configured one, the
-    default, and the one an active session recorded for other sessions."""
+    default, and those active sessions recorded for other sessions."""
     out = [tc.store()]
     default = os.path.expanduser("~/threat-crew/samples")
     if os.path.isdir(default):  # the default store is guarded only once it exists
         out.append(default)
     try:
-        with open(os.path.join(tc.home(), "store-path"), encoding="utf-8") as f:
-            rec = f.read().strip()
-        if rec.startswith("/"):
-            out.append(rec)
-    except OSError:
-        pass
+        out += recorded_stores()
+    except (OSError, ValueError) as e:
+        raise Deny("infra", "the record of samples stores (%s) is unreadable (%s), so the guard cannot tell what to "
+                            "protect; repair or remove it in a terminal"
+                   % (os.path.join(tc.home(), "store-path"), type(e).__name__))
     return list(dict.fromkeys(os.path.normpath(s) for s in out if s))
 
 
 def record_store():
-    """Active sessions record a non-default store for every other session."""
+    """Active sessions add a non-default store to the record for every other
+    session; the stores already there stay. Raises OSError or ValueError when
+    it cannot be recorded (health.py reports that)."""
     s = os.path.normpath(tc.store())
-    if s != os.path.normpath(os.path.expanduser("~/threat-crew/samples")):
-        p = os.path.join(_dir(), "store-path")
-        try:
-            with open(p, encoding="utf-8") as f:
-                if f.read().strip() == s:
-                    return
-        except OSError:
-            pass
-        with open(p, "w", encoding="utf-8") as f:
-            f.write(s + "\n")
+    if s == os.path.normpath(os.path.expanduser("~/threat-crew/samples")) or s in recorded_stores():
+        return
+    if not s.startswith("/") or "\n" in s:
+        raise ValueError("THREAT_CREW_STORE is not an absolute path on one line")
+    p = os.path.join(_dir(), "store-path")
+    with open(p, "a+", encoding="utf-8", opener=lambda f, flags: os.open(f, flags, 0o600)) as f:
+        f.seek(0)
+        old = f.read()
+        f.write(("\n" if old and not old.endswith("\n") else "") + s + "\n")  # appended: old lines are never rewritten
 
 
 def in_store(real):
@@ -523,8 +537,15 @@ def main_session(inp, tool, ti):
 
 
 def decide(mode, inp):
-    tool = str(inp.get("tool_name") or "")
-    ti = inp.get("tool_input") if isinstance(inp.get("tool_input"), dict) else {}
+    tool, ti = inp.get("tool_name"), inp.get("tool_input")
+    if not isinstance(tool, str) or not tool:
+        raise Deny("infra", "the hook payload names no tool, so the guard cannot check this call")
+    if mode == "core" and tool not in CORE_TOOLS:
+        raise Deny("infra", "the hook payload names a tool this check does not know", tool)
+    if not isinstance(ti, dict):
+        if mode == "core" or tool in DISPATCH_TOOLS:
+            raise Deny("infra", "the hook payload's tool_input is not an object, so the guard cannot check this call")
+        ti = {}  # the guard has no rule on this tool's input
     if mode == "rest" and tool in CORE_TOOLS:
         return  # the core entry checks these
     atype = str(inp.get("agent_type") or "")
@@ -532,8 +553,8 @@ def decide(mode, inp):
     if tc.active():
         try:
             record_store()
-        except OSError:
-            pass
+        except (OSError, ValueError):
+            pass  # health.py tries the same and FAILs
     if is_analyst:
         try:
             analyst(inp, tool, ti)
