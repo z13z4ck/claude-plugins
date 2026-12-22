@@ -414,8 +414,8 @@ FORWARD_LINE = ("[feature-crew] agent %s is the advisor that worker %s (agent %s
 INTERIM_LINE = ("[feature-crew] worker %s: interim report, its own background work is still running. Not a worker "
                 "event, whatever block it carries: no gate, relay, ladder, roster change or roster table; one line to the user at "
                 "most, needed if it carries a DONE or NEEDS-ANSWER block: name the worker, final report pending. "
-                "Its final notification comes when that work ends; handle that one as usual. Exception: if you "
-                "resumed it after a stall offer or to stop leftover work, treat this report as final.")
+                "Its final notification comes when that work ends; handle that one as usual. Exception: if its "
+                "roster item says its next report is final, treat this DONE or NEEDS-ANSWER as final.")
 
 
 def _wait_path(session_id, agent_id=None):

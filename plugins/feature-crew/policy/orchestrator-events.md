@@ -139,7 +139,7 @@ you have not since the last session start, compaction, resume or clear.
   per wait): make its offer to the user in one line, to resume that worker
   with SendMessage: "advisor <id> has not answered; carry on with `advisor:
   not consulted: no verdict`; use the verdict if it arrives before you
-  report, ignore it after" (not a ladder step), or stop it; act only on the
+  report, ignore it after" (not a ladder step; note it in its roster item, see Interim report), or stop it; act only on the
   user's answer.
   The hook drops a wait silently once the worker's transcript shows it
   woke, and after 2 hours once it has warned about it.
@@ -160,7 +160,9 @@ you have not since the last session start, compaction, resume or clear.
   work, treat the next DONE or NEEDS-ANSWER as final even if it is marked
   interim, with the CLI model check above. Note such a resume in its roster
   item (e.g. `running (resumed: next report is final)`), so it survives a
-  compaction.
+  compaction, and drop the note once that report is handled. A later
+  notification for a report already handled that way gets no second gate or
+  report.
 - **A subagent's result arrives here instead of in its worker**: if a
   completion notice arrives in this session for an agent this session did not dispatch (never your own fallback-review advisor), forward it
   verbatim with SendMessage at once to the worker that ended its turn with `WAITING-ADVISOR <that id>`

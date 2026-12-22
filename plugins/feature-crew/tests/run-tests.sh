@@ -658,6 +658,8 @@ fi
 # 0.18.0: an interim report is not a worker event.
 if has_phrase "$OE" "It is not a worker event and not a No report: no gate, no relay, no ladder, no resume, no CLI model check, no roster change, no roster table, no keep-alive arm; at most one line to the user, and always that line if it carries a DONE or NEEDS-ANSWER block" &&
   has_phrase "$OE" "for a worker you resumed after a \`likely stalled\` offer or to stop leftover work, treat the next DONE or NEEDS-ANSWER as final even if it is marked interim" &&
+  has_phrase "$OE" "A later notification for a report already handled that way gets no second gate or report" &&
+  has_phrase "$OE" "(not a ladder step; note it in its roster item, see Interim report)" &&
   has_phrase "$OE" "read it too before the first roster update" &&
   has_phrase "$O" "**Dispatching is not executing a plan.** With \`fable-advisor:advisor\` among your available agent types" &&
   has_phrase "$OE" "a final notification for it comes: handle that one as usual" &&
@@ -980,7 +982,7 @@ if has_phrase "$OE" "not a worker event and not a No report" &&
   has_phrase "$OE" "Reply in one line at most, or not at all" &&
   has_phrase "$OE" "A completion from that worker after its DONE (a late verdict waking it) is not a worker event" &&
   has_phrase "$OE" "likely stalled\` line (the hook adds it on any prompt, a keep-alive wake included, once a wait passes 30 minutes, at most once per 30 minutes per wait): make its offer to the user in one line" &&
-  has_phrase "$OE" "resume that worker with SendMessage: \"advisor <id> has not answered; carry on with \`advisor: not consulted: no verdict\`; use the verdict if it arrives before you report, ignore it after\" (not a ladder step), or stop it; act only on the user's answer" &&
+  has_phrase "$OE" "resume that worker with SendMessage: \"advisor <id> has not answered; carry on with \`advisor: not consulted: no verdict\`; use the verdict if it arrives before you report, ignore it after\" (not a ladder step; note it in its roster item, see Interim report), or stop it; act only on the user's answer" &&
   ! has_phrase "$OA" "If the user asks about a waiting worker" &&
   has_phrase "$PLUGIN/policy/orchestrator-core.md" "- \`likely stalled\` line: make its offer; act on the answer." &&
   ! has_phrase "$OA" "second keep-alive wake since" &&
@@ -1425,7 +1427,7 @@ run_i "$(tn_i aIn toolu_In "$IW" "DONE
 branch: crew/x")"
 if has "$IL" && has "no gate, relay, ladder, roster change or roster table" &&
   has "needed if it carries a DONE or NEEDS-ANSWER block: name the worker, final report pending" &&
-  has "Exception: if you resumed it after a stall offer or to stop leftover work, treat this report as final" && ! has "as chosen" && [ "$(ledger_rows)" = "$n" ]; then
+  has "Exception: if its roster item says its next report is final, treat this DONE or NEEDS-ANSWER as final" && ! has "as chosen" && [ "$(ledger_rows)" = "$n" ]; then
   ok "interim: a worker waiting on its own background work gets the interim line, no model line, no ledger row"
 else
   no "interim: a worker waiting on its own background work gets the interim line, no model line, no ledger row" "$OUT | rows $n -> $(ledger_rows)"
@@ -1456,7 +1458,7 @@ has "as chosen" && ! has "interim" && got="${got}n"
 notify_r aIn toolu_In "DONE
 changed: a fixture, $(tn_i aC toolu_C "$IW" "DONE")
 open: none"
-has "worker wi ran" && ! has "interim" && got="${got}o"
+has "worker wi ran" && ! has "worker dc" && ! has "interim" && got="${got}o"
 if [ "$got" = qno ]; then
   ok "interim: the harness's words quoted inside <result> do not make a report interim"
 else
