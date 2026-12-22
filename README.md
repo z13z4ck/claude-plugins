@@ -59,8 +59,8 @@ sessions where Claude Code's built-in advisor tool is not attached (a Fable
 main model accepts only a Fable advisor, so a saved Opus advisor silently
 stops applying): the plugin dispatches Fable through the standard
 subagent mechanism instead, and degrades to Opus with a clear label if Fable
-itself is refused. On a session that already runs Fable, the value is a
-fresh-context, file-grounded second look rather than a capability jump.
+itself is refused. Whatever model the session runs, the value is a
+fresh-context, file-grounded second look, not a guaranteed capability jump.
 
 ```
 /plugin install fable-advisor@z13z4ck-plugins
@@ -78,7 +78,7 @@ sent to the advisor, and hold a turn that edited four or more files
 unadvised once at its end, asking for a verification review of the
 finished change before it finishes (Bash heredocs and `sed -i` count;
 git-ignored files such as scratch notes do not). On Fable or Mythos sessions the plan gate and
-the hold are skipped (same tier as the advisor) unless `FABLE_ADVISOR_PLAN_GATE=1` or
+the hold are skipped (a review there adds cost without a measured gain) unless `FABLE_ADVISOR_PLAN_GATE=1` or
 `FABLE_ADVISOR_STOP_AUDIT=1` (the review reminders follow the latter). A mid-turn nudge at four
 files is opt-in (`FABLE_ADVISOR_EDIT_WATCH=1`), and on by default only
 where the stop audit or prompt nudges are off (not on Fable/Mythos sessions), or in `nudge` mode. Background workers — by default
