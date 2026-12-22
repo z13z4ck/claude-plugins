@@ -2266,6 +2266,11 @@ if has_phrase "$CR" "(negatives fixed, rejected or open)" &&
 else
   no "core: short form of the rejected-point rule"
 fi
+if has_phrase "$OR" "Its branch is \`crew/<slug>-r<N>\` from the feature's live branch, and its brief is the climb's brief (the original brief, the original base named for review, what was tried and how it failed) with those branch and base lines. If it fails too, stop and ask the user: no further resume or dispatch."; then
+  ok "full policy: the max-effort worker has a branch, a brief and a stop"
+else
+  no "full policy: the max-effort worker has a branch, a brief and a stop"
+fi
 if grep -qF -- '- **0.17.0** — ' "$PLUGIN/README.md" &&
   has_phrase "$PLUGIN/README.md" "rejected: <point> — <evidence>" &&
   has_phrase "$PLUGIN/README.md" "until you accept the rejection"; then

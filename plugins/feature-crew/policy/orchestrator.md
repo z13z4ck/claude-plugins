@@ -481,6 +481,11 @@ which takes the feature off Code Mode for good.
        for any other feature leaves the effort parameter out. Call the run
        max only if you passed that parameter and `CLAUDE_CODE_EFFORT_LEVEL`
        is not set to another level. The model check confirms the model, not the effort. Never offer a Fable worker.
+       Its branch is `crew/<slug>-r<N>` from the feature's live branch, and
+       its brief is the climb's brief (the original brief, the original
+       base named for review, what was tried and how it failed) with those
+       branch and base lines. If it fails too, stop and ask the user: no
+       further resume or dispatch.
      The climb's brief is the original brief
      with two lines replaced: branch `crew/<slug>-deep`, base `crew/<slug>`
      (the branch the first worker actually reported; if it errored before
