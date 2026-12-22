@@ -488,7 +488,8 @@ which takes the feature off Code Mode for good.
        original base named for review, what was tried and how it failed),
        with those branch and base lines; from then on that branch is the
        live one. If it fails too, stop and ask the user: no
-       further resume or dispatch.
+       further resume or dispatch. The verify-log path in that brief is the
+       failed worker's.
      The climb's brief is the original brief
      with two lines replaced: branch `crew/<slug>-deep`, base `crew/<slug>`
      (the branch the first worker actually reported; if it errored before
