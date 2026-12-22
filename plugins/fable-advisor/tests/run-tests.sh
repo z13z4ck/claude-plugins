@@ -2397,9 +2397,9 @@ r="$(jget "$HOOK_OUT" reason)"
 ! contains "$r" "if MODEL is not Fable" && contains "$r" "label it DEGRADED if MODEL is not the model dispatched (here Fable)" \
   && ok "stop hold: a hook-driven review not answered by the dispatched Fable is degraded" || no "stop hold degraded rule wrong" "$r"
 
-# -----------------------------------------------------------------------------
-# 1.21.0: a worker judges each advisor point; a rejection is visible.
-JR='check each point against the code: fix the ones that hold, inside your scope, and commit; leave the ones that do not hold unfixed and list each in your final report as `rejected: <point> — <evidence>`'
+# =============================================================================
+section "judging advisor points (1.21.0): a worker judges each point; a rejection is visible"
+JR='On the advisor'\''s verdict, check each point against the code: fix the ones that hold, inside your scope, and commit; leave the ones that do not hold unfixed and list each in your final report as `rejected: <point> — <evidence>`'
 JD='A point you cannot disprove counts as one that holds.'
 judged() {  # label, text
   contains "$2" "$JR" && contains "$2" "a file:line or a check's output" && contains "$2" "$JD" && ! contains "$2" "Fix what it flags" \
