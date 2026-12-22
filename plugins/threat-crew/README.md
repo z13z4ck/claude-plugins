@@ -198,12 +198,16 @@ Two layers, one inside the hook script and one in Claude Code:
   fails. `/threat-crew:health` and the session start check FAIL on an older
   version and say so when they cannot tell the version.
 
-Not verified live: the tests drive the script as Claude Code does, but that
-Claude Code blocks on a failed hook is taken from its documentation (read
-2026-12-22), and so is the version. How builds before 2.1.295 treat the setting
-they do not know was not tested either. SessionStart and UserPromptSubmit hooks
-do not block: if they fail, the policy or the denial notice is missing, nothing
-more.
+Verified live on Claude Code 2.1.354 (2026-12-22) with small probe plugins, not
+with this guard itself: with `onFailure` set to `block`, a hook that exits 1, a
+hook that outlives its timeout and a missing script each blocked the Read; without
+the setting, the first two let it through. The 2.1.295 minimum comes from the
+documentation, and how older builds treat the setting was not tested. SessionStart
+and UserPromptSubmit hooks do not block: if they fail, the policy or the denial
+notice is missing, nothing more.
+
+Known gap on macOS: `guard.py` does not recognise a store path written through
+`/System/Volumes/Data/...`, so a Read spelled that way passes.
 
 **If a broken install blocks every tool**, Claude cannot repair it from inside
 the session. In a terminal, run `claude plugin disable threat-crew@z13z4ck-plugins`
