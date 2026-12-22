@@ -128,9 +128,20 @@ Work in this order:
    of it for failures enters your context: never cat the whole log, a
    full test run or a full diff.
    Run long commands (test suites, browser checks) with a `timeout`, so a
-   hang surfaces as an exit code. If you background one (Code Mode cannot),
-   keep working or wait on it with Monitor; never end your turn to wait for
-   a command (`WAITING-ADVISOR` is for an advisor's verdict only).
+   hang surfaces as an exit code; it kills the command, so size it for a
+   full run. A command cut by a timeout has not been run.
+   With direct tools, if you background a command, keep working or wait on
+   it with Monitor. If you work through the `REPL` tool (Code Mode), give a
+   long command, a dev server or a watcher a limit with `.timeout(<ms>)`:
+   when that passes, the command is not killed but goes on in the background
+   (`exitCode` is null, `running` names its task and output file; only a
+   command that starts with `sleep` is stopped). Do not start it again:
+   call `Poll` until its completion arrives and take the exit code from that.
+   In either mode, never end your turn to wait for a command
+   (`WAITING-ADVISOR` is for an advisor's verdict only), never report DONE or
+   NEEDS-ANSWER while a command you need is still running, and stop dev
+   servers, watchers and other leftover background commands with `TaskStop`
+   before your final report.
 
 6. **Commit.** Commit in logical commits on your branch before you finish.
    No empty or placeholder commits.

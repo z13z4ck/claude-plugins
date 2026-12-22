@@ -3,8 +3,10 @@
 #
 # Claude Code caps plain hook stdout at 10,000 characters; anything longer is
 # saved to a file and only a 2,000-character preview reaches context. So this
-# prints the compact core policy plus the absolute path of the full one, which
-# the core tells the orchestrator to Read, and keeps every path under 8,000
+# prints the compact core policy plus the absolute path of the directory with
+# the full one's three files, which the core tells the orchestrator when to
+# Read (each at most 25,000 bytes, so a Code Mode script can show it whole),
+# and keeps every path under 8,000
 # bytes, with 500 to spare for a 200-character plugin path (tests/run-tests.sh
 # asserts both).
 #
@@ -17,7 +19,7 @@
 #                           adds one "keep-alive is off" line
 #   - not a git work tree   one line saying the plugin is inactive (workers
 #                           need worktrees, so every dispatch would fail)
-#   - startup               the core policy + full policy path
+#   - startup               the core policy + full policy directory
 #   - compact               a "re-read the roster" note, then the same
 #   - resume / fork / clear a reconcile section listing the crew/* branches
 #                           that exist, because workers from the earlier
@@ -31,7 +33,7 @@ set -u
 
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 CORE="$ROOT/policy/orchestrator-core.md"
-POLICY="$ROOT/policy/orchestrator.md"
+POLICY="$ROOT/policy/"
 
 input="$(cat 2>/dev/null || true)"
 
@@ -54,7 +56,7 @@ if ! command -v git >/dev/null 2>&1 ||
   exit 0
 fi
 
-for f in "$CORE" "$POLICY"; do
+for f in "$CORE" "${POLICY}orchestrator.md" "${POLICY}orchestrator-events.md" "${POLICY}orchestrator-failures.md"; do
   if [ ! -f "$f" ]; then
     echo "[feature-crew] Policy file missing ($f); orchestrator mode is off for this session."
     exit 0
@@ -62,7 +64,7 @@ for f in "$CORE" "$POLICY"; do
 done
 
 # Root line and session note go first, the core last (it ends with the full
-# policy's path), so a cut would drop the core's tail before the note.
+# policy's directory), so a cut would drop the core's tail before the note.
 printf 'feature-crew root (for the model check CLI): %s\n' "$ROOT"
 # Print mode (claude -p) sets CLAUDE_CODE_SESSION_ATTENDED=0 and would stay
 # open for each 45-minute sleep.
@@ -130,15 +132,15 @@ crew_branches() {
 case "$source_kind" in
   compact)
     printf '\n## Session note: context was just compacted\n'
-    printf 'Workers dispatched earlier are still running. Re-read the roster in your task list before answering about worker status.\n'
+    printf 'Workers dispatched earlier are still running. Re-read the roster before answering about worker status: your task list or, with no task-list tool (Code Mode), crew-roster.md in your scratchpad directory.\n'
     ;;
   resume | fork | clear)
     printf '\n## Session note: this session started from "%s"\n' "$source_kind"
-    printf 'Workers from the earlier conversation stopped when it ended. Roster items marked running, waiting or under review are stale: mark them stopped, and resume nothing by name or ID from before.\n'
+    printf 'Workers from the earlier conversation stopped when it ended. Roster items marked running, waiting or under review are stale: mark them stopped; resume nothing by name or ID from before.\n'
     branches="$(crew_branches)"
     if [ -n "$branches" ]; then
       printf 'Crew branches, newest first:\n%s\n' "$branches"
-      printf 'Before your first reply, tell the user in a line or two which crew branches exist and offer to continue unfinished ones with a new feature-builder based on that branch.\n'
+      printf 'Before your first reply, tell the user in a line or two which exist and offer to continue unfinished ones with a new feature-builder based on that branch.\n'
     else
       printf 'No crew/* branches exist in this repository.\n'
     fi

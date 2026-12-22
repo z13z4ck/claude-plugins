@@ -243,10 +243,10 @@ for src in compact resume; do
   core="${OUT%%orchestrator mode (core rules)*}"
   root="${OUT%%feature-crew root (for the model check CLI)*}"
   if [ "${#note}" -lt "${#core}" ] && [ "${#root}" -lt "${#core}" ] && [ "${#core}" -lt "${#OUT}" ] &&
-    [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "$PLUGIN/policy/orchestrator.md" ]; then
-    ok "$src: session note and root line come before the core, full-policy path last"
+    [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "$PLUGIN/policy/" ]; then
+    ok "$src: session note and root line come before the core, full-policy directory last"
   else
-    no "$src: session note and root line come before the core, full-policy path last"
+    no "$src: session note and root line come before the core, full-policy directory last"
   fi
 done
 run_hook startup "$PLAIN"
@@ -297,24 +297,47 @@ OUT="$(cd "$REPO" && printf '{"source":"startup"}' | CLAUDE_PLUGIN_ROOT="$TMP/no
 RC=$?
 if [ "$RC" -eq 0 ] && has "Policy file missing" && [ "$(bytes)" -lt 8000 ]; then ok "missing policy file is reported, exit 0, short"; else no "missing policy file is reported, exit 0, short"; fi
 
+# 0.18.0: a Code Mode script shows at most about 30,000 characters of each
+# value it returns, so every policy file stays readable in one piece.
+for f in "$PLUGIN"/policy/*.md; do
+  sz="$(wc -c <"$f" | tr -d ' ')"
+  if [ "$sz" -le 25000 ]; then ok "policy/$(basename "$f") is at most 25,000 bytes ($sz)"; else no "policy/$(basename "$f") is at most 25,000 bytes" "got $sz"; fi
+done
+for f in orchestrator.md orchestrator-events.md orchestrator-failures.md; do
+  NOPOL="$TMP/nopol-$f"
+  mkdir -p "$NOPOL"
+  cp -R "$PLUGIN/policy" "$NOPOL/policy"
+  rm -f "$NOPOL/policy/$f"
+  OUT="$(cd "$REPO" && printf '{"source":"startup"}' | CLAUDE_PLUGIN_ROOT="$NOPOL" bash "$HOOK")"
+  RC=$?
+  if [ -f "$PLUGIN/policy/$f" ] && [ "$RC" -eq 0 ] && has "Policy file missing ($NOPOL/policy/$f)" && ! has "orchestrator mode (core"; then
+    ok "a missing policy/$f is reported, exit 0"
+  else
+    no "a missing policy/$f is reported, exit 0" "rc=$RC ${OUT:0:120}"
+  fi
+done
+
 # The hook prints the core, not the full policy, and ends the core with the
-# absolute path of the full policy and when to Read it.
+# absolute path of its directory and when to Read which file.
 run_hook startup "$REPO"
 if has "orchestrator mode (core rules)" && ! has "## Handle worker events" &&
-  printf '%s\n' "$OUT" | grep -qxF "$PLUGIN/policy/orchestrator.md" &&
-  hasf "Before the first dispatch, worker event, or revision, review or merge request after every session start, compaction, resume or clear, Read the full policy once;" &&
-  hasf "Read it again only before acting on a worker failure or escalation, a FELL BACK or missing model-check line, a stopped worker, or a fallback review. Use the Read tool on this path (if the Read fails, tell the user):" &&
+  printf '%s\n' "$OUT" | grep -qxF "$PLUGIN/policy/" &&
+  hasf "After every session start, compaction, resume or clear, Read each file before its first use:" &&
+  hasf "- \`orchestrator.md\`: dispatches, revisions." &&
+  hasf "- \`orchestrator-events.md\`: worker events, review or merge requests; again for a missing model-check line or fallback review." &&
+  hasf "- \`orchestrator-failures.md\`: each time, before acting on a failed DONE or rare event." &&
+  hasf "In Code Mode return each file as its own key; if cut, read the rest by line range. If a Read fails, tell the user. Directory:" &&
   ! hasf "a stopped worker, a revision"; then
-  ok "startup prints the core and the absolute full-policy path with when to Read it"
+  ok "startup prints the core, the absolute full-policy directory, which file to Read when, and how in Code Mode"
 else
-  no "startup prints the core and the absolute full-policy path with when to Read it"
+  no "startup prints the core, the absolute full-policy directory, which file to Read when, and how in Code Mode"
 fi
 for phrase in "## Delegate, don't implement" "branch \`crew/<slug>\`" "## Pick the worker tier" \
   "| deep | \`feature-crew:feature-builder-deep\`" "## Roster" "**DONE**" "**NEEDS-ANSWER**" \
   "**Failed or unverified DONE**" "Never merge crew branches, push, or delete branches unless the user asks" \
   "accept only \`advisor: reviewed — \` with a Fable MODEL" "never resume unasked" \
-  "read the full policy's ladder first" "climb once to deep (never from deep)" \
-  "**Rare events** (read the full policy before acting on any): a rate-limit or overload error (one retry), a requested model unavailable or a \`FELL BACK\` line, no model-check line, a deep-tier worker failing again (the max-effort offer), a worker stopped by the user (save its patch at once)"; do
+  "read \`orchestrator-failures.md\` first" "climb once to deep (never from deep)" \
+  "**Rare events** (before acting on any, read its file below): a rate-limit or overload error (one retry), a requested model unavailable or a \`FELL BACK\` line, no model-check line, a deep-tier worker failing again (the max-effort offer), a worker stopped by the user (save its patch at once)"; do
   if hasf "$phrase"; then ok "startup core carries: $phrase"; else no "startup core carries: $phrase"; fi
 done
 
@@ -329,6 +352,16 @@ has_phrase() {
 }
 
 echo "plugin files"
+
+# 0.18.0: the full policy is three files. O: dispatching, tiers, roster,
+# keep-alive, revisions; OE: worker events, gate, advisor check, merge; OF: the
+# failure ladder and stopped workers. OA is all three joined, for "no longer
+# says" checks.
+O="$PLUGIN/policy/orchestrator.md"
+OE="$PLUGIN/policy/orchestrator-events.md"
+OF="$PLUGIN/policy/orchestrator-failures.md"
+OA="$TMP/policy-all.md"
+cat "$O" "$OE" "$OF" >"$OA"
 
 if grep -q 'bash \\"${CLAUDE_PLUGIN_ROOT}/bin/session-start.sh\\"' "$PLUGIN/hooks/hooks.json"; then
   ok "hooks.json runs bin/session-start.sh through bash"
@@ -349,22 +382,22 @@ else
   no "hooks.json registers the UserPromptSubmit model check through bash, no SubagentStop"
 fi
 
-if grep -q '"version": "0.17.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
+if grep -q '"version": "0.18.0"' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'on Fable' "$PLUGIN/.claude-plugin/plugin.json" &&
   ! grep -qi 'Fable worker' "$PLUGIN/.claude-plugin/plugin.json"; then
-  ok "plugin.json is 0.17.0 and no longer says workers run on Fable"
+  ok "plugin.json is 0.18.0 and no longer says workers run on Fable"
 else
-  no "plugin.json is 0.17.0 and no longer says workers run on Fable"
+  no "plugin.json is 0.18.0 and no longer says workers run on Fable"
 fi
 
 # 0.6.0: Fable is the advisor only. No worker agent pins it, no dispatch
 # passes it, and the policy says so.
 if ! grep -rqx 'model: [f]able' "$PLUGIN/agents" &&
-  ! grep -q 'model: "fable"' "$PLUGIN/policy/orchestrator.md" "$PLUGIN/policy/orchestrator-core.md" &&
-  ! grep -qiE 'fable[- ]tier|fable trigger' "$PLUGIN/policy/orchestrator.md" "$PLUGIN/policy/orchestrator-core.md" "$PLUGIN/agents"/*.md &&
+  ! grep -q 'model: "fable"' "$PLUGIN"/policy/*.md &&
+  ! grep -qiE 'fable[- ]tier|fable trigger' "$PLUGIN"/policy/*.md "$PLUGIN/agents"/*.md &&
   has_phrase "$PLUGIN/policy/orchestrator-core.md" "Workers run on Sonnet or Opus, never on Fable: Fable is the advisor (\`fable-advisor:advisor\`) only" &&
-  has_phrase "$PLUGIN/policy/orchestrator.md" "Workers run on Sonnet or Opus, never on Fable: Fable is the advisor (\`fable-advisor:advisor\`) only" &&
-  has_phrase "$PLUGIN/policy/orchestrator.md" "Fable for a feature → deep tier, and tell the user in the dispatch reply that Fable is the advisor only"; then
+  has_phrase "$O" "Workers run on Sonnet or Opus, never on Fable: Fable is the advisor (\`fable-advisor:advisor\`) only" &&
+  has_phrase "$O" "Fable for a feature → deep tier, and tell the user in the dispatch reply that Fable is the advisor only"; then
   ok "no worker runs on Fable; a request for Fable gets the deep tier and the advisor-only note"
 else
   no "no worker runs on Fable; a request for Fable gets the deep tier and the advisor-only note"
@@ -395,9 +428,9 @@ else
 fi
 
 # A worker that ran on Fable is called out, never offered consent for.
-if has_phrase "$PLUGIN/policy/orchestrator.md" "If any model it ran is a Fable model, a worker built code on Fable, which must not happen" &&
-  has_phrase "$PLUGIN/policy/orchestrator.md" "never offer to keep Fable or consent to it for a worker" &&
-  has_phrase "$PLUGIN/policy/orchestrator.md" "for a worker that ran on Fable ask the user whether to resume it or re-dispatch"; then
+if has_phrase "$OE" "If any model it ran is a Fable model, a worker built code on Fable, which must not happen" &&
+  has_phrase "$OE" "never offer to keep Fable or consent to it for a worker" &&
+  has_phrase "$OE" "for a worker that ran on Fable ask the user whether to resume it or re-dispatch"; then
   ok "policy calls out a worker that ran on Fable"
 else
   no "policy calls out a worker that ran on Fable"
@@ -452,7 +485,8 @@ for a in feature-builder-sonnet feature-builder feature-builder-deep; do
   c="$PLUGIN/agents/$a-code.md"
   { [ -f "$c" ] && ! sed -n '2,/^---$/p' "$c" | grep -q '^disallowedTools:' &&
     sed -n '2,/^---$/p' "$c" | tr '\n' ' ' | grep -q "Code Mode variant of $a " &&
-    has_phrase "$c" "by default in a Code Mode session" && has_phrase "$c" "long-running dev server or watcher" &&
+    has_phrase "$c" "by default in a Code Mode session" && ! has_phrase "$c" "over 10 minutes" &&
+    ! has_phrase "$c" "long-running dev server" &&
     has_phrase "$c" "or the feature is frontend work or its checks need a browser"; } || bad="$bad $a-code"
 done
 has_phrase "$PLUGIN/agents/feature-builder.md" "variant instead by default, except for frontend work or checks that need a browser" ||
@@ -519,9 +553,9 @@ fi
 # type, its brief line, roster label and climb.
 for f in orchestrator.md orchestrator-core.md; do
   P2="$PLUGIN/policy/$f"
-  if has_phrase "$P2" "10 min" &&
+  if ! has_phrase "$P2" "10 min full verify" && ! has_phrase "$P2" "~10 minutes" && ! has_phrase "$P2" "long-running dev server or watcher" &&
     { [ "$f" = orchestrator.md ] || { has_phrase "$P2" "In a Code Mode session" && has_phrase "$P2" "only on request" &&
-      has_phrase "$P2" "unless declined, frontend/browser work, or a stated >10 min full verify or dev server"; }; } &&
+      has_phrase "$P2" "unless declined or frontend/browser work"; }; } &&
     has_phrase "$P2" "plus \`-code\`, same \`model\`" && has_phrase "$P2" "\"Code mode: on\"" &&
     has_phrase "$P2" "roster tier e.g. \`sonnet+code\`" && has_phrase "$P2" "a climb goes to deep-code" &&
     { [ "$f" = orchestrator-core.md ] || { has_phrase "$P2" "\"Code mode: off\"" &&
@@ -530,8 +564,8 @@ for f in orchestrator.md orchestrator-core.md; do
       has_phrase "$P2" "default applies only in a Code Mode session" &&
       has_phrase "$P2" "that choice sticks for the feature" &&
       has_phrase "$P2" "A session-wide opt-out gets its own roster item" &&
-      has_phrase "$P2" "If the user asks for Code Mode for such a feature (a long verify or frontend work), that request wins" &&
-      has_phrase "$P2" "or when the feature is frontend work or its checks need a browser" &&
+      has_phrase "$P2" "If the user asks for Code Mode for frontend work, that request wins" &&
+      has_phrase "$P2" "pick the base type up front only when the feature is frontend work or its checks need a browser" &&
       has_phrase "$P2" "headless Chrome or Chromium, Playwright, Puppeteer, Cypress, Selenium, Claude in Chrome" &&
       has_phrase "$P2" "Backend work (APIs, services, DB access, CLIs, libraries, scripts, infra) keeps the \`-code\` type" &&
       has_phrase "$P2" "may be split into two workers, the backend on the \`-code\` type and the frontend on the base type" &&
@@ -540,10 +574,10 @@ for f in orchestrator.md orchestrator-core.md; do
       has_phrase "$P2" "Each half is then its own feature, with its own slug, branch, roster item and failure ladder" &&
       has_phrase "$P2" "A feature whose area is unclear and whose brief names no browser check is backend work" &&
       has_phrase "$P2" "the failure ladder still takes the feature off Code Mode" &&
-      has_phrase "$P2" "Never guess at a verify's length" &&
+      has_phrase "$P2" "A long full verify, a dev server or a watcher does not by itself select the base type" &&
       has_phrase "$P2" "a \`-code\` worker simply runs with the normal tools" &&
       has_phrase "$P2" "keeps its Code Mode choice" &&
-      has_phrase "$P2" "(the deep tier), or \`feature-crew:feature-builder-deep-code\` if the worker was a \`-code\` type" &&
+      has_phrase "$OF" "(the deep tier), or \`feature-crew:feature-builder-deep-code\` if the worker was a \`-code\` type" &&
       has_phrase "$P2" "A Code Mode session cannot run it"; }; }; then
     ok "$f: Code Mode per worker, -code by default in a Code Mode session (base for frontend/browser work), else on request, opt-out, brief line, roster label, climb"
   else
@@ -551,42 +585,83 @@ for f in orchestrator.md orchestrator-core.md; do
   fi
 done
 
-# 0.10.1: a -code worker whose full verify command ended unrun or hit a
-# timeout is re-dispatched once on its base type, never climbed to deep-code.
-O="$PLUGIN/policy/orchestrator.md"
-if has_phrase "$O" "Check the four rules below first" &&
-  has_phrase "$O" "Code Mode verify timeout or browser failure (check before step 1)" &&
-  has_phrase "$O" "A browser failure means a browser check" &&
-  has_phrase "$O" "because the browser tooling did not work under Code Mode" &&
-  has_phrase "$O" "whose report, error or verify log shows either" &&
-  has_phrase "$O" "except after a verify timeout or browser failure" &&
-  has_phrase "$O" "ended unrun or was killed by a timeout" &&
-  has_phrase "$O" "not resumed in Code Mode and not climbed to deep-code" &&
-  has_phrase "$O" "the same tier's base agent type" &&
-  has_phrase "$O" "\`crew/<slug>-r<N>\` from the \`-code\` worker's branch" &&
-  has_phrase "$O" "Code Mode was dropped for that worker because its verify hit the script time limit or its browser tooling did not work under Code Mode (name which)" &&
-  has_phrase "$O" "counts as the feature's one ladder step" &&
-  has_phrase "$O" "if the worker was a \`-code\` type and its failure was not a verify timeout or browser failure (those follow the Code Mode rule above)" &&
-  has_phrase "$O" "presume a browser failure unless the log shows no browser installed at all" &&
-  has_phrase "$O" "in a DONE or a NEEDS-ANSWER, comes here too" &&
-  has_phrase "$O" "asking because a browser check is blocked or cannot run goes to the Code Mode verify timeout or browser failure rule" &&
-  has_phrase "$O" "In a Code Mode session, a browser check a feature's first \`-code\` worker reports as not run, not verified or blocked goes to the Code Mode verify timeout or browser failure rule instead" &&
-  has_phrase "$O" "relay any other question in the block. If its log shows no browser installed at all, relay it as usual" &&
-  has_phrase "$O" "In a Code Mode session, when the cause is unclear" &&
+# 0.10.1, 0.14.0: a first -code worker whose browser tooling failed is
+# re-dispatched once on its base type, never climbed to deep-code. 0.18.0: a
+# verify timeout has its own rule (one resume, then the user).
+if has_phrase "$OF" "Check the five rules below first" &&
+  has_phrase "$OF" "Code Mode browser failure (check before step 1; the Transient-error rule wins over this one)" &&
+  has_phrase "$OF" "A browser failure means a browser check" &&
+  has_phrase "$OF" "because the browser tooling did not work under Code Mode" &&
+  has_phrase "$OF" "whose report, error or verify log shows one" &&
+  has_phrase "$O" "except after a browser failure" &&
+  has_phrase "$OF" "not resumed in Code Mode and not climbed to deep-code" &&
+  has_phrase "$OF" "the same tier's base agent type" &&
+  has_phrase "$OF" "\`crew/<slug>-r<N>\` from the \`-code\` worker's branch" &&
+  has_phrase "$OF" "Code Mode was dropped for that worker because its browser tooling did not work under Code Mode" &&
+  has_phrase "$OF" "counts as the feature's one ladder step" &&
+  has_phrase "$OF" "if the worker was a \`-code\` type and its failure was not a browser failure or a cut or unrun verify (those follow their own rules above)" &&
+  has_phrase "$OF" "presume a browser failure unless the log shows no browser installed at all" &&
+  has_phrase "$OF" "in a DONE or a NEEDS-ANSWER, comes here too" &&
+  has_phrase "$OE" "asking because a browser check is blocked or cannot run goes to the Code Mode browser failure rule in \`orchestrator-failures.md\`" &&
+  has_phrase "$OE" "In a Code Mode session, a browser check a feature's first \`-code\` worker reports as not run, not verified or blocked goes to the Code Mode browser failure rule in \`orchestrator-failures.md\` instead" &&
+  has_phrase "$OE" "relay any other question in the block. If its log shows no browser installed at all, relay it as usual" &&
+  has_phrase "$OF" "In a Code Mode session, when the cause is unclear" &&
   has_phrase "$PLUGIN/policy/orchestrator-core.md" "named full verify command not run, a \`-code\` browser check blocked (even as NEEDS-ANSWER))" &&
-  has_phrase "$O" "This rule wins over the pre-existing exception (a baseline killed by the same limit, or a browser check blocked by browser tooling under Code Mode, is neither pre-existing nor a missing tool); Requested-model-unavailable wins over it" &&
-  has_phrase "$O" "exit 124 or 143" &&
-  has_phrase "$O" "A feature's first \`-code\` worker, before any resume or climb" &&
-  has_phrase "$O" "if it fails too, go to step 3 (no resume, no climb" &&
-  has_phrase "$O" "A timeout or browser failure from a later \`-code\` worker (after a resume or a climb to deep-code) goes to step 3 as well" &&
-  has_phrase "$O" "the Transient-error rule wins over this one" &&
-  has_phrase "$O" "a transient retry or a restart after a stop does not count" &&
-  has_phrase "$O" "the feature stays off Code Mode and its live branch is \`crew/<slug>-r<N>\`" &&
-  has_phrase "$O" "rule above applies, or the Code Mode verify timeout or browser failure rule does" &&
+  has_phrase "$OF" "This rule wins over the pre-existing exception (a browser check blocked by browser tooling under Code Mode is neither pre-existing nor a missing tool); Requested-model-unavailable wins over it" &&
+  has_phrase "$OF" "A feature's first \`-code\` worker, before any resume or climb" &&
+  has_phrase "$OF" "if it fails too, go to step 3 (no resume, no climb" &&
+  has_phrase "$OF" "A browser failure from a later \`-code\` worker (after a resume or a climb to deep-code) goes to step 3 as well" &&
+  has_phrase "$OF" "the Transient-error rule wins over this one" &&
+  has_phrase "$OF" "a transient retry, a restart after a stop or a cut-verify resume does not count" &&
+  has_phrase "$OF" "the feature stays off Code Mode and its live branch is \`crew/<slug>-r<N>\`" &&
+  has_phrase "$OF" "rule above applies, or the Code Mode browser failure rule or the cut or unrun verify rule does" &&
   has_phrase "$PLUGIN/policy/orchestrator-core.md" "\`-code\` verify timeout or browser failure"; then
-  ok "policy: a -code worker's verify timeout or browser failure re-dispatches its base type once (no Code Mode resume, no deep-code climb)"
+  ok "policy: a -code worker's browser failure re-dispatches its base type once (no Code Mode resume, no deep-code climb)"
 else
-  no "policy: a -code worker's verify timeout or browser failure re-dispatches its base type once (no Code Mode resume, no deep-code climb)"
+  no "policy: a -code worker's browser failure re-dispatches its base type once (no Code Mode resume, no deep-code climb)"
+fi
+
+# 0.18.0: a -code worker's cut or unrun full verify gets one resume, then the
+# user, never a climb; it is no longer part of the browser rule.
+if has_phrase "$OF" "Cut or unrun verify on a \`-code\` worker (check before step 1)" &&
+  has_phrase "$OF" "exit 124 or 143, the REPL's 10-minute script stop) or ended unrun because the worker did not wait for it" &&
+  has_phrase "$OF" "Resume that worker once for this, whichever \`-code\` worker of the feature it is" &&
+  has_phrase "$OF" "let it go on in the background once its REPL timeout passes, and wait for its completion notification before it reports" &&
+  has_phrase "$OF" "stop and ask the user, with the evidence; a base-type worker is one option" &&
+  has_phrase "$OF" "Never climb to a higher tier for a timeout" &&
+  has_phrase "$OF" "The Transient-error, Requested-model-unavailable and browser failure rules win over this one; it wins over the pre-existing exception (a baseline cut by a timeout is not pre-existing)" &&
+  ! has_phrase "$OA" "verify timeout or browser failure"; then
+  ok "policy: a -code worker's cut or unrun verify gets one resume, then the user, never a climb"
+else
+  no "policy: a -code worker's cut or unrun verify gets one resume, then the user, never a climb"
+fi
+
+# 0.18.0: a Code Mode session has no task-list tool: the roster is a file.
+if has_phrase "$O" "With no task-list tool at all (a Code Mode session has none), keep the roster in one file, \`crew-roster.md\` in this session's scratchpad directory" &&
+  has_phrase "$O" "Write the whole file on every event" &&
+  has_phrase "$O" "(feature, name or ID, tier, branch, status, gate result, any \`rejection pending\` with the rejected point), the \"Code Mode: off for this session\" choice, and the keep-alive state" &&
+  has_phrase "$O" "With neither a task-list tool nor a scratchpad directory, the table below is the only copy" &&
+  has_phrase "$O" "Keep one task-list item per worker in this session's task-list tool" &&
+  has_phrase "$PLUGIN/policy/orchestrator-core.md" "(no such tool, e.g. Code Mode: \`crew-roster.md\` in your scratchpad directory)"; then
+  ok "roster: crew-roster.md in the scratchpad when there is no task-list tool, task-list sessions unchanged"
+else
+  no "roster: crew-roster.md in the scratchpad when there is no task-list tool, task-list sessions unchanged"
+fi
+run_hook compact "$REPO"
+if hasf "Re-read the roster before answering about worker status: your task list or, with no task-list tool (Code Mode), crew-roster.md in your scratchpad directory."; then
+  ok "compact note: re-read the task list, or crew-roster.md without one"
+else
+  no "compact note: re-read the task list, or crew-roster.md without one"
+fi
+
+# 0.18.0: an interim report is not a worker event.
+if has_phrase "$OE" "It is not a worker event and not a No report: no gate, no relay, no ladder, no resume, no CLI model check, no roster change, no keep-alive arm; at most one line to the user" &&
+  has_phrase "$OE" "a final notification for it comes: handle that one as usual" &&
+  has_phrase "$OE" "still interim long after, you may resume it with SendMessage to stop its leftover background work and report (not a ladder step)" &&
+  has_phrase "$PLUGIN/policy/orchestrator-core.md" "\`interim report\`: no event, await the final one"; then
+  ok "policy: an interim report is not a worker event; the final notification is"
+else
+  no "policy: an interim report is not a worker event; the final notification is"
 fi
 
 # 0.14.0: the README explains the backend/frontend split in a Code Mode session.
@@ -650,8 +725,8 @@ else
   no "exactly six worker agent files" "$(ls "$PLUGIN/agents")"
 fi
 
-if has_phrase "$PLUGIN/policy/orchestrator.md" "feature-crew:feature-builder" &&
-  has_phrase "$PLUGIN/policy/orchestrator.md" "fable-advisor:advisor"; then
+if has_phrase "$O" "feature-crew:feature-builder" &&
+  has_phrase "$O" "fable-advisor:advisor"; then
   ok "policy names the worker and the advisor by their qualified agent names"
 else
   no "policy names the worker and the advisor by their qualified agent names"
@@ -683,18 +758,17 @@ fi
 
 # 0.5.0: the label comes from the model-check hook line, not the worker's
 # model: line, and a fallback reads WORKER FELL BACK TO <model>.
-O="$PLUGIN/policy/orchestrator.md"
-if has_phrase "$O" "WORKER FELL BACK TO <model>" && ! has_phrase "$O" "WORKER RAN DEGRADED" &&
-  has_phrase "$O" "not the worker's \`model:\` line (informational only), decides the label" &&
-  has_phrase "$O" "as chosen (<tier> tier)" && has_phrase "$O" "FELL BACK: requested <requested>, ran <model>" &&
-  has_phrase "$O" "model could not be confirmed"; then
+if has_phrase "$OE" "WORKER FELL BACK TO <model>" && ! has_phrase "$OA" "WORKER RAN DEGRADED" &&
+  has_phrase "$OE" "not the worker's \`model:\` line (informational only), decides the label" &&
+  has_phrase "$OE" "as chosen (<tier> tier)" && has_phrase "$OE" "FELL BACK: requested <requested>, ran <model>" &&
+  has_phrase "$OE" "model could not be confirmed"; then
   ok "orchestrator labels from the model-check line: as chosen / WORKER FELL BACK TO / unconfirmed"
 else
   no "orchestrator labels from the model-check line: as chosen / WORKER FELL BACK TO / unconfirmed"
 fi
 
-if has_phrase "$O" "If no \`[feature-crew]\` line arrives with the report, run the check yourself" &&
-  has_phrase "$O" "bin/model-check.sh\" --agent <agent ID>" &&
+if has_phrase "$OE" "If no \`[feature-crew]\` line arrives with the report, run the check yourself" &&
+  has_phrase "$OE" "bin/model-check.sh\" --agent <agent ID>" &&
   has_phrase "$PLUGIN/bin/session-start.sh" "feature-crew root (for the model check CLI)"; then
   ok "orchestrator falls back to the model-check CLI, and the hook prints the plugin root"
 else
@@ -709,11 +783,11 @@ else
 fi
 
 # A fell-back run or a refused model never climbs onto the same model.
-if has_phrase "$O" "Requested model unavailable (check before step 1)" &&
-  ! has_phrase "$O" "Fable unavailable" &&
-  has_phrase "$O" "skip the whole ladder: no resume, no climb onto the same unavailable model" &&
-  has_phrase "$O" "the model check says the worker FELL BACK" &&
-  has_phrase "$O" "billing or authentication error"; then
+if has_phrase "$OF" "Requested model unavailable (check before step 1)" &&
+  ! has_phrase "$OA" "Fable unavailable" &&
+  has_phrase "$OF" "skip the whole ladder: no resume, no climb onto the same unavailable model" &&
+  has_phrase "$OF" "the model check says the worker FELL BACK" &&
+  has_phrase "$OF" "billing or authentication error"; then
   ok "orchestrator asks instead of escalating when the requested model is unavailable"
 else
   no "orchestrator asks instead of escalating when the requested model is unavailable"
@@ -741,7 +815,7 @@ if has_phrase "$TMP/rt.txt" "pass the tier's model alias as the Agent tool's \`m
   has_phrase "$TMP/rt.txt" "\`feature-crew:feature-builder-sonnet\` (Sonnet, effort medium) | \`sonnet\`" &&
   has_phrase "$TMP/rt.txt" "\`feature-crew:feature-builder\` (Opus, effort medium) | \`opus\`" &&
   has_phrase "$TMP/rt.txt" "\`feature-crew:feature-builder-deep\` (Opus, effort xhigh) | \`opus\`" &&
-  ! has_phrase "$O" "First dispatch is always"; then
+  ! has_phrase "$OA" "First dispatch is always"; then
   ok "routing: every dispatch passes the tier's model alias as the Agent model parameter"
 else
   no "routing: every dispatch passes the tier's model alias as the Agent model parameter"
@@ -749,17 +823,17 @@ fi
 
 # One climb: sonnet/opus climb once to the deep tier; the deep tier asks,
 # offering a fresh deep-tier worker at max effort (never a Fable worker).
-if has_phrase "$O" "From the sonnet or opus tier: dispatch a fresh \`feature-crew:feature-builder-deep\` with \`model: \"opus\"\` (the deep tier)" &&
-  has_phrase "$O" "From the deep or deep+code tier: no climb" &&
-  has_phrase "$O" "offer as one of the options a fresh deep-tier worker at \`max\` effort" &&
-  has_phrase "$O" "Dispatch it only once the user picks it" &&
-  has_phrase "$O" "with \`model: \"opus\"\` and \`effort: \"max\"\`" &&
-  has_phrase "$O" "Every dispatch for any other feature leaves the effort parameter out" &&
-  has_phrase "$O" "needs Claude Code 2.1.292 or later" &&
-  has_phrase "$O" "say that max is not available there" &&
-  has_phrase "$O" "Never offer a Fable worker" &&
-  ! has_phrase "$O" "offer a fresh worker at \`xhigh\` effort" &&
-  has_phrase "$O" "At most one model climb happens per feature"; then
+if has_phrase "$OF" "From the sonnet or opus tier: dispatch a fresh \`feature-crew:feature-builder-deep\` with \`model: \"opus\"\` (the deep tier)" &&
+  has_phrase "$OF" "From the deep or deep+code tier: no climb" &&
+  has_phrase "$OF" "offer as one of the options a fresh deep-tier worker at \`max\` effort" &&
+  has_phrase "$OF" "Dispatch it only once the user picks it" &&
+  has_phrase "$OF" "with \`model: \"opus\"\` and \`effort: \"max\"\`" &&
+  has_phrase "$OF" "Every dispatch for any other feature leaves the effort parameter out" &&
+  has_phrase "$OF" "needs Claude Code 2.1.292 or later" &&
+  has_phrase "$OF" "say that max is not available there" &&
+  has_phrase "$OF" "Never offer a Fable worker" &&
+  ! has_phrase "$OA" "offer a fresh worker at \`xhigh\` effort" &&
+  has_phrase "$OF" "At most one model climb happens per feature"; then
   ok "ladder: one climb from sonnet/opus to the deep tier; the deep tier asks, offering effort max"
 else
   no "ladder: one climb from sonnet/opus to the deep tier; the deep tier asks, offering effort max"
@@ -767,12 +841,12 @@ fi
 
 # Rate-limit/overload errors are transient: exactly one retry of the same
 # worker and brief, never the ladder, then the user.
-if has_phrase "$O" "Transient error (check before step 1)" &&
-  has_phrase "$O" "rate-limit or overload error, retry exactly once per feature" &&
-  has_phrase "$O" "same worker type with the same brief" &&
-  has_phrase "$O" "unless the Transient-error or Requested-model-unavailable rule above applies" &&
-  has_phrase "$O" "do not climb the ladder on transient errors" &&
-  ! has_phrase "$O" "billing, rate-limit or overload error"; then
+if has_phrase "$OF" "Transient error (check before step 1)" &&
+  has_phrase "$OF" "rate-limit or overload error, retry exactly once per feature" &&
+  has_phrase "$OF" "same worker type with the same brief" &&
+  has_phrase "$OF" "unless the Transient-error or Requested-model-unavailable rule above applies" &&
+  has_phrase "$OF" "do not climb the ladder on transient errors" &&
+  ! has_phrase "$OA" "billing, rate-limit or overload error"; then
   ok "orchestrator retries a rate-limit/overload failure once, then asks; billing/auth go straight to the user"
 else
   no "orchestrator retries a rate-limit/overload failure once, then asks; billing/auth go straight to the user"
@@ -801,16 +875,15 @@ case "$r7" in
   *) no "worker hands the advisor its verify log with the review diff" ;;
 esac
 
-O="$PLUGIN/policy/orchestrator.md"
 if has_phrase "$O" "names the verify command" && has_phrase "$O" "ownership of the test files"; then
   ok "orchestrator briefs grant test-file ownership and name verify commands"
 else
   no "orchestrator briefs grant test-file ownership and name verify commands"
 fi
 
-if has_phrase "$O" "feature-crew:feature-builder-deep" && has_phrase "$O" "crew/<slug>-deep" &&
-  has_phrase "$O" "Resume the same worker once" && has_phrase "$O" "ask the user how to proceed" &&
-  has_phrase "$O" "baseline run"; then
+if has_phrase "$OF" "feature-crew:feature-builder-deep" && has_phrase "$OF" "crew/<slug>-deep" &&
+  has_phrase "$OF" "Resume the same worker once" && has_phrase "$OF" "ask the user how to proceed" &&
+  has_phrase "$OF" "baseline run"; then
   ok "orchestrator escalates: resume once, then feature-builder-deep on crew/<slug>-deep, then ask"
 else
   no "orchestrator escalates: resume once, then feature-builder-deep on crew/<slug>-deep, then ask"
@@ -836,13 +909,13 @@ else
   no "worker reviews after committing" "commit=$c review=$r"
 fi
 
-if has_phrase "$PLUGIN/policy/orchestrator.md" "accept only \`advisor: reviewed" && has_phrase "$W" "advisor: <one of: reviewed"; then
+if has_phrase "$OE" "accept only \`advisor: reviewed" && has_phrase "$W" "advisor: <one of: reviewed"; then
   ok "orchestrator accepts only a 'reviewed' advisor line, which the worker can emit"
 else
   no "orchestrator accepts only a 'reviewed' advisor line, which the worker can emit"
 fi
 
-if has_phrase "$PLUGIN/policy/orchestrator.md" "Fallback review" && has_phrase "$PLUGIN/policy/orchestrator.md" "worktree list --porcelain"; then
+if has_phrase "$OE" "Fallback review" && has_phrase "$OE" "worktree list --porcelain"; then
   ok "orchestrator falls back to its own review against the worker's worktree"
 else
   no "orchestrator falls back to its own review against the worker's worktree"
@@ -873,41 +946,58 @@ if [ -z "$bad" ]; then
 else
   no "every worker waits for the async verdict with WAITING-ADVISOR (fable-advisor's text), never DONE before it" "$bad"
 fi
-if ! grep -rlw 'Poll' "$PLUGIN/agents" "$PLUGIN/policy" "$PLUGIN/README.md" >/dev/null; then
-  ok "no Poll mention in the agents, policy or README"
+# 0.18.0: Poll is named once per worker, for a command the REPL moved to the
+# background (step 5), never for the advisor's verdict.
+bad="$(grep -rlw 'Poll' "$PLUGIN/policy" "$PLUGIN/README.md")"
+for f in "$PLUGIN"/agents/*.md; do
+  { [ "$(grep -cw 'Poll' "$f")" -eq 1 ] && sed -n '/^5\. \*\*Verify/,/^6\. /p' "$f" | grep -qw 'Poll'; } || bad="$bad $(basename "$f")"
+done
+if [ -z "$bad" ]; then
+  ok "Poll is named only in the workers' step 5, once; not in the policy or README"
 else
-  no "no Poll mention in the agents, policy or README" "$(grep -rlw 'Poll' "$PLUGIN/agents" "$PLUGIN/policy" "$PLUGIN/README.md")"
+  no "Poll is named only in the workers' step 5, once; not in the policy or README" "$bad"
+fi
+if has_phrase "$W" "when that passes, the command is not killed but goes on in the background" &&
+  has_phrase "$W" "Do not start it again: call \`Poll\` until its completion arrives and take the exit code from that" &&
+  has_phrase "$W" "never report DONE or NEEDS-ANSWER while a command you need is still running" &&
+  has_phrase "$W" "with \`TaskStop\` before your final report" &&
+  has_phrase "$W" "it kills the command, so size it for a full run" &&
+  has_phrase "$W" "With direct tools, if you background a command, keep working or wait on it with Monitor" &&
+  ! has_phrase "$W" "Code Mode cannot"; then
+  ok "worker: how to wait for a long command in Code Mode and with direct tools"
+else
+  no "worker: how to wait for a long command in Code Mode and with direct tools"
 fi
 # The orchestrator: a WAITING-ADVISOR completion is not a worker event and
 # not a No report; a misrouted notice goes only to the worker waiting on it.
-if has_phrase "$O" "not a worker event and not a No report" &&
-  has_phrase "$O" "no CLI model check, no roster table and no keep-alive arm; leave its roster item unchanged" &&
-  has_phrase "$O" "Reply in one line at most, or not at all" &&
-  has_phrase "$O" "A completion from that worker after its DONE (a late verdict waking it) is not a worker event" &&
-  has_phrase "$O" "likely stalled\` line (the hook adds it on any prompt, a keep-alive wake included, once a wait passes 30 minutes, at most once per 30 minutes per wait): make its offer to the user in one line" &&
-  has_phrase "$O" "resume that worker with SendMessage: \"advisor <id> has not answered; carry on with \`advisor: not consulted: no verdict\`; use the verdict if it arrives before you report, ignore it after\" (not a ladder step), or stop it; act only on the user's answer" &&
-  ! has_phrase "$O" "If the user asks about a waiting worker" &&
+if has_phrase "$OE" "not a worker event and not a No report" &&
+  has_phrase "$OE" "no CLI model check, no roster table and no keep-alive arm; leave its roster item unchanged" &&
+  has_phrase "$OE" "Reply in one line at most, or not at all" &&
+  has_phrase "$OE" "A completion from that worker after its DONE (a late verdict waking it) is not a worker event" &&
+  has_phrase "$OE" "likely stalled\` line (the hook adds it on any prompt, a keep-alive wake included, once a wait passes 30 minutes, at most once per 30 minutes per wait): make its offer to the user in one line" &&
+  has_phrase "$OE" "resume that worker with SendMessage: \"advisor <id> has not answered; carry on with \`advisor: not consulted: no verdict\`; use the verdict if it arrives before you report, ignore it after\" (not a ladder step), or stop it; act only on the user's answer" &&
+  ! has_phrase "$OA" "If the user asks about a waiting worker" &&
   has_phrase "$PLUGIN/policy/orchestrator-core.md" "- \`likely stalled\` line: make its offer; act on the answer." &&
-  ! has_phrase "$O" "second keep-alive wake since" &&
-  has_phrase "$O" "no DONE or NEEDS-ANSWER block (or \`WAITING-ADVISOR\` line)" &&
-  has_phrase "$O" "for an agent this session did not dispatch (never your own fallback-review advisor)" &&
-  has_phrase "$O" "to the worker that ended its turn with \`WAITING-ADVISOR <that id>\`" &&
-  ! has_phrase "$O" "while a worker says it is waiting on one" &&
+  ! has_phrase "$OA" "second keep-alive wake since" &&
+  has_phrase "$OE" "no DONE or NEEDS-ANSWER block (or \`WAITING-ADVISOR\` line)" &&
+  has_phrase "$OE" "for an agent this session did not dispatch (never your own fallback-review advisor)" &&
+  has_phrase "$OE" "to the worker that ended its turn with \`WAITING-ADVISOR <that id>\`" &&
+  ! has_phrase "$OA" "while a worker says it is waiting on one" &&
   has_phrase "$O" "no worker owns" &&
   has_phrase "$PLUGIN/policy/orchestrator-core.md" "unowned" &&
-  has_phrase "$O" "inside every feature-builder worker type, \`-code\` workers included" &&
+  has_phrase "$OE" "inside every feature-builder worker type, \`-code\` workers included" &&
   has_phrase "$PLUGIN/policy/orchestrator-core.md" "(no DONE/NEEDS-ANSWER block or \`WAITING-ADVISOR\` line, no error, not stopped)"; then
   ok "policy: WAITING-ADVISOR is not a worker event or a No report; forwarding only to the worker waiting on that id"
 else
   no "policy: WAITING-ADVISOR is not a worker event or a No report; forwarding only to the worker waiting on that id"
 fi
 # The max-effort offer for a deep-code worker names the deep-code agent type.
-if has_phrase "$O" "From the deep or deep+code tier: no climb" &&
-  has_phrase "$O" "(\`feature-crew:feature-builder-deep-code\` for a \`-code\` worker)" &&
-  has_phrase "$O" "Code Mode may not suit a feature whose full verify command runs long"; then
-  ok "policy: the max-effort offer names feature-builder-deep-code for a -code worker; long verify commands are flagged"
+if has_phrase "$OF" "From the deep or deep+code tier: no climb" &&
+  has_phrase "$OF" "(\`feature-crew:feature-builder-deep-code\` for a \`-code\` worker)" &&
+  ! has_phrase "$OA" "Code Mode may not suit a feature whose full verify command runs long"; then
+  ok "policy: the max-effort offer names feature-builder-deep-code for a -code worker; a long verify no longer rules out Code Mode"
 else
-  no "policy: the max-effort offer names feature-builder-deep-code for a -code worker; long verify commands are flagged"
+  no "policy: the max-effort offer names feature-builder-deep-code for a -code worker; a long verify no longer rules out Code Mode"
 fi
 
 if has_phrase "$W" "ask it once more only if a fix changed"; then
@@ -938,9 +1028,9 @@ else
   no "worker re-checks its open: items on a revision"
 fi
 
-if has_phrase "$PLUGIN/policy/orchestrator.md" "Stopped by the user" &&
-  has_phrase "$PLUGIN/policy/orchestrator.md" "arrives here instead of in its worker" &&
-  has_phrase "$PLUGIN/policy/orchestrator.md" "diff --cached --binary"; then
+if has_phrase "$OF" "Stopped by the user" &&
+  has_phrase "$OE" "arrives here instead of in its worker" &&
+  has_phrase "$OF" "diff --cached --binary"; then
   ok "orchestrator handles stopped workers and forwards misrouted subagent results"
 else
   no "orchestrator handles stopped workers and forwards misrouted subagent results"
@@ -992,7 +1082,7 @@ if has_phrase "$W" "deliver your report with \`SubagentHandback\`, send the whol
 else
   no "worker sends its report through SubagentHandback, plain text if refused"
 fi
-for f in orchestrator.md orchestrator-core.md; do
+for f in orchestrator-events.md orchestrator-core.md; do
   P2="$PLUGIN/policy/$f"
   if has_phrase "$P2" "**No report**" && has_phrase "$P2" "not a ladder step" && has_phrase "$P2" "failed DONE" &&
     ! grep -q 'git -C <worktree> rev-parse --absolute-git-dir' "$P2"; then
@@ -1001,7 +1091,7 @@ for f in orchestrator.md orchestrator-core.md; do
     no "$f resumes a worker once for a missing report and does not look for its log in <gitdir>"
   fi
 done
-if has_phrase "$O" "the path its DONE block's \`verified:\` line names" && has_phrase "$PLUGIN/policy/orchestrator-core.md" "verify log: the path in its DONE block"; then
+if has_phrase "$OE" "the path its DONE block's \`verified:\` line names" && has_phrase "$PLUGIN/policy/orchestrator-core.md" "verify log: the path in its DONE block"; then
   ok "fallback review takes the worker's verify log path from its DONE block"
 else
   no "fallback review takes the worker's verify log path from its DONE block"
@@ -1277,7 +1367,7 @@ fi
 # A wake batched with a WAITING completion: the waiting line must not cancel
 # the keep-alive line's re-arm.
 if case "$o1" in *"it arms no keep-alive itself; obey a keep-alive line in the same prompt"*) true ;; *) false ;; esac &&
-  has_phrase "$O" "(it arms no keep-alive itself; obey a keep-alive line in the same prompt)"; then
+  has_phrase "$OE" "(it arms no keep-alive itself; obey a keep-alive line in the same prompt)"; then
   ok "the waiting line and the policy defer to a keep-alive line in the same prompt"
 else
   no "the waiting line and the policy defer to a keep-alive line in the same prompt" "$o1"
@@ -1303,6 +1393,105 @@ if case "$o1" in *"worker wt ran claude-opus-5-5 as chosen (opus tier)."*) true 
   ok "a DONE batched with or quoting a WAITING-ADVISOR line is checked as a report"
 else
   no "a DONE batched with or quoting a WAITING-ADVISOR line is checked as a report" "$o1 | $OUT | rows $n -> $(ledger_rows)"
+fi
+
+# 0.18.0: a worker that stops with its own background command still running
+# sends a completion at once, marked by the harness's <summary> (and <note>)
+# before <result> (format as seen on 2.1.341 and 2.1.355). Its report may be
+# interim: one line, no check, no ledger row; the final one is checked.
+#   tn_i <agent id> <tool-use id> <summary tail> <result>
+tn_i() {
+  printf '%s' "<task-notification>
+<task-id>$1</task-id>
+<tool-use-id>$2</tool-use-id>
+<output-file>/tmp/tasks/$1.output</output-file>
+<status>completed</status>
+<summary>Agent \"Build it\" $3</summary>
+<note>This agent stopped with background work of its own still running. It may resume on its own when that work completes or reports, and the same task-id notifies again if it does; the result below may be interim.</note>
+<result>$4</result>
+</task-notification>"
+}
+IW="is waiting on its own background work"
+run_i() { OUT="$(hook_in "$1" | CLAUDE_CONFIG_DIR="$CFG" bash "$MC" 2>&1)"; }
+fx aIn toolu_In feature-crew:feature-builder-code wi 0 "claude-opus-5-5"
+IL="[feature-crew] worker wi: interim report, its own background work is still running."
+n="$(ledger_rows)"
+run_i "$(tn_i aIn toolu_In "$IW" "DONE
+branch: crew/x")"
+if has "$IL" && has "no gate, relay, ladder or roster change" && ! has "as chosen" && [ "$(ledger_rows)" = "$n" ]; then
+  ok "interim: a worker waiting on its own background work gets the interim line, no model line, no ledger row"
+else
+  no "interim: a worker waiting on its own background work gets the interim line, no model line, no ledger row" "$OUT | rows $n -> $(ledger_rows)"
+fi
+notify aIn toolu_In
+if has "worker wi ran claude-opus-5-5 as chosen (opus tier)." && ! has "interim" && [ "$(ledger_rows)" = $((n + 1)) ]; then
+  ok "interim: the final notification gets the normal model line and ledger row"
+else
+  no "interim: the final notification gets the normal model line and ledger row" "$OUT | rows $n -> $(ledger_rows)"
+fi
+run_i "$(tn_i aIn toolu_In "$IW" "WAITING-ADVISOR b7")"
+if has "worker wi is waiting on its advisor" && ! has "interim"; then
+  ok "interim: a WAITING-ADVISOR report keeps its own line when both match"
+else
+  no "interim: a WAITING-ADVISOR report keeps its own line when both match" "$OUT"
+fi
+# Quoted text inside <result>, a whole quoted notification included, is not
+# the harness's: the report is checked as usual.
+got=""
+notify_r aIn toolu_In "DONE
+changed: matches <summary>Agent \"x\" $IW</summary> and
+<note>This agent stopped with background work of its own still running.</note>"
+has "as chosen" && ! has "interim" && got="${got}q"
+notify_r aIn toolu_In "DONE
+changed: a fixture, $(tn_i aIn toolu_In "$IW" "DONE")
+open: none"
+has "as chosen" && ! has "interim" && got="${got}n"
+notify_r aIn toolu_In "DONE
+changed: a fixture, $(tn_i aC toolu_C "$IW" "DONE")
+open: none"
+has "worker wi ran" && ! has "interim" && got="${got}o"
+if [ "$got" = qno ]; then
+  ok "interim: the harness's words quoted inside <result> do not make a report interim"
+else
+  no "interim: the harness's words quoted inside <result> do not make a report interim" "got $got (want qno) | $OUT"
+fi
+# In one prompt: a final notification beats the interim one, in either order;
+# the interim one beats the same stop's hand-back; other agents get no line.
+got=""
+fin="<task-notification>
+<task-id>aIn</task-id>
+<tool-use-id>toolu_In</tool-use-id>
+<status>completed</status>
+<summary>Agent \"Build it\" finished</summary>
+<result>DONE</result>
+</task-notification>"
+int="$(tn_i aIn toolu_In "$IW" "DONE")"
+run_i "$int
+$fin"
+has "as chosen" && ! has "interim" && got="${got}a"
+run_i "$fin
+$int"
+has "as chosen" && ! has "interim" && got="${got}b"
+n="$(ledger_rows)"
+run_i "$int
+<agent-message from=\"wi\">
+[Subagent hand-back] The text below is the final report of a subagent. The report follows:
+  DONE
+</agent-message>"
+has "$IL" && ! has "as chosen" && [ "$(ledger_rows)" = "$n" ] && got="${got}h"
+run_i "$int
+<agent-message from=\"aIn\">
+[Subagent hand-back] The text below is the final report of a subagent. The report follows:
+  DONE
+</agent-message>"
+has "$IL" && ! has "as chosen" && [ "$(ledger_rows)" = "$n" ] && got="${got}i"
+fx aIg toolu_Ig general-purpose gp 0 "claude-opus-5-5"
+run_i "$(tn_i aIg toolu_Ig "$IW" "done")"
+has "interim" || got="${got}g"
+if [ "$got" = abhig ]; then
+  ok "interim: a final notification in the same prompt wins, a hand-back of the same stop does not, other agents get no line"
+else
+  no "interim: a final notification in the same prompt wins, a hand-back of the same stop does not, other agents get no line" "got $got (want abhig) | $OUT"
 fi
 
 # 0.10.0: stall warning. A WAITING-ADVISOR completion records {worker,
@@ -1917,14 +2106,14 @@ while [ "$i" -le 25 ]; do
   fi
   i=$((i + 1))
 done
-fixed="${first%"$PLUGIN/policy/orchestrator.md"}"
+fixed="${first%"$PLUGIN/policy/"}"
 if [ "$got" = " 10 20" ] && [ "$same" -eq 1 ] && [ "$fixed" != "$first" ] &&
   [ "$(printf '%s' "$fixed" | wc -c)" -lt 560 ] &&
   case "$first" in *"Never merge, push or delete branches unless the user asks"*"Relay NEEDS-ANSWER question and options verbatim"*) true ;; *) false ;; esac &&
   case "$first" in *"do small unowned edits yourself"*"run and passing"*"advisor:"*"word for word"*) true ;; *) false ;; esac; then
-  ok "refresher: only on the 10th and 20th genuine prompt, byte-identical, ending with the full-policy path"
+  ok "refresher: only on the 10th and 20th genuine prompt, byte-identical, ending with the full-policy directory"
 else
-  no "refresher: only on the 10th and 20th genuine prompt, byte-identical, ending with the full-policy path" "at:$got same=$same [$first]"
+  no "refresher: only on the 10th and 20th genuine prompt, byte-identical, ending with the full-policy directory" "at:$got same=$same [$first]"
 fi
 
 # Wakes, task notifications and worker reports in between: no count, no
@@ -2057,7 +2246,7 @@ OUT="$(cd "$LONG" && printf '{"source":"resume","cwd":"%s"}' "$LONG" |
 # the printed branch lines swapped for the whole cap read from the hook.
 CAP="$(grep -o 'total" -gt [0-9]*' "$HOOK" | grep -o '[0-9]*$')"
 ceil=$(($(bytes) - $(printf '%s\n' "$OUT" | grep '^- crew/' | wc -c) + ${CAP:-99999}))
-if [ "${#LROOT}" -eq 200 ] && has "$CM_OFF" && has "more not shown" && has "$LROOT/policy/orchestrator.md" &&
+if [ "${#LROOT}" -eq 200 ] && has "$CM_OFF" && has "more not shown" && has "$LROOT/policy/" &&
   [ "$ceil" -le 7500 ]; then
   ok "session-start worst case with a 200-character plugin path leaves 500 bytes under 8,000 (ceiling $ceil, measured $(bytes))"
 else
@@ -2088,28 +2277,28 @@ for f in orchestrator.md orchestrator-core.md; do
   fi
 done
 
-if has_phrase "$O" "A DONE whose checks pass is otherwise reported as normal" &&
-  has_phrase "$O" "Call the run max only if you passed that parameter and \`CLAUDE_CODE_EFFORT_LEVEL\` is not set to another level" &&
-  has_phrase "$O" "Before offering it, check" &&
-  has_phrase "$O" "or the variable is set at all, do not offer it" &&
-  has_phrase "$O" "and \`effort: \"max\"\` if its roster tier says \`(max)\`" &&
-  has_phrase "$O" "on the same tier (a \`(max)\` one with \`effort: \"max\"\` again)" &&
+if has_phrase "$OE" "A DONE whose checks pass is otherwise reported as normal" &&
+  has_phrase "$OF" "Call the run max only if you passed that parameter and \`CLAUDE_CODE_EFFORT_LEVEL\` is not set to another level" &&
+  has_phrase "$OF" "Before offering it, check" &&
+  has_phrase "$OF" "or the variable is set at all, do not offer it" &&
+  has_phrase "$OF" "and \`effort: \"max\"\` if its roster tier says \`(max)\`" &&
+  has_phrase "$OF" "on the same tier (a \`(max)\` one with \`effort: \"max\"\` again)" &&
   has_phrase "$O" "A \`(max)\` feature's new worker is dispatched with \`effort: \"max\"\` too" &&
-  has_phrase "$O" "write its roster tier as \`deep (max)\`" &&
+  has_phrase "$OF" "write its roster tier as \`deep (max)\`" &&
   has_phrase "$O" "so that line applies unless \`CLAUDE_CODE_EFFORT_LEVEL\` is set" &&
   has_phrase "$O" "Leave the Agent tool's \`effort\` parameter out" &&
   ! grep -rqi --exclude-dir=tests 'no effort' "$PLUGIN" &&
-  ! has_phrase "$O" "Read that file's \`effort:\` line" &&
+  ! has_phrase "$OA" "Read that file's \`effort:\` line" &&
   ! has_phrase "$PLUGIN/README.md" "a restart may be needed" &&
   has_phrase "$PLUGIN/README.md" "Claude Code 2.1.292 or later (optional)" &&
   has_phrase "$PLUGIN/README.md" "the offer is not made while \`CLAUDE_CODE_EFFORT_LEVEL\`" &&
   has_phrase "$PLUGIN/README.md" "unless \`CLAUDE_CODE_EFFORT_LEVEL\` is set" &&
   grep -qF -- '- **0.16.0** — The max-effort offer passes' "$PLUGIN/README.md" &&
   has_phrase "$PLUGIN/README.md" "To change a tier's model or effort, edit \`model:\` and \`effort:\`" &&
-  ! has_phrase "$O" "needs the user to set" &&
-  ! has_phrase "$O" "set \`effort: max\` in" &&
-  ! has_phrase "$O" "until reverted" &&
-  ! has_phrase "$O" "a restart may be needed" &&
+  ! has_phrase "$OA" "needs the user to set" &&
+  ! has_phrase "$OA" "set \`effort: max\` in" &&
+  ! has_phrase "$OA" "until reverted" &&
+  ! has_phrase "$OA" "a restart may be needed" &&
   ! has_phrase "$PLUGIN/README.md" "you set \`effort: max\`" &&
   ! has_phrase "$PLUGIN/README.md" "until you revert it" &&
   has_phrase "$PLUGIN/README.md" "with \`effort: \"max\"\`" &&
@@ -2127,20 +2316,19 @@ fi
 
 echo
 # 0.7.1: advisor verdicts are relayed word for word.
-FB="$(tr '\n' ' ' <"$PLUGIN/policy/orchestrator.md" | tr -s ' ')"
+FB="$(tr '\n' ' ' <"$OA" | tr -s ' ')"
 fb="${FB#*Fallback review.}"; fb="${fb%%Act on the verdict*}"
 if case "$fb" in *"word for word"*"block quote"*"labels included"*"whatever brevity or output style"*) true ;; *) false ;; esac; then
   ok "full policy's fallback review quotes the advisor lines word for word in a block quote, labels included, over any brevity"
 else
   no "full policy's fallback review quotes the advisor lines word for word in a block quote, labels included, over any brevity"
 fi
-O2="$PLUGIN/policy/orchestrator.md"
 C2="$PLUGIN/policy/orchestrator-core.md"
 DN="${FB#*Check the worker*review on DONE.}"; DN="${DN%%Fallback review.*}"
-if has_phrase "$O2" "quote it word for word in a block quote" &&
+if has_phrase "$OE" "quote it word for word in a block quote" &&
   case "$DN" in *"block quote"*"whatever brevity or output style is in force"*) true ;; *) false ;; esac &&
-  has_phrase "$O2" "plus the worker's \`advisor:\` line quoted word for word" &&
-  has_phrase "$O2" "with its \`advisor:\` line, if it has one, quoted word for word"; then
+  has_phrase "$OE" "plus the worker's \`advisor:\` line quoted word for word" &&
+  has_phrase "$OE" "with its \`advisor:\` line, if it has one, quoted word for word"; then
   ok "full policy: DONE and NEEDS-ANSWER relay the advisor: line word for word, over any brevity"
 else
   no "full policy: DONE and NEEDS-ANSWER relay the advisor: line word for word, over any brevity"
@@ -2172,25 +2360,25 @@ echo
 # dependent features base on the first one's branch.
 DG="${FB#*"## Delegate, don't implement"}"; DG="${DG%%"## Pick the worker tier"*}"
 if case "$DG" in *"Ground the brief."*"ONE batched round of Grep, Glob and Read"*) true ;; *) false ;; esac &&
-  has_phrase "$O2" "every round trip here re-reads 150-300k of cached context" &&
-  has_phrase "$O2" "each named with its path" &&
-  has_phrase "$O2" "the existing pattern to copy (\`path:line\`)" &&
-  has_phrase "$O2" "mark each one in the brief as in scope or out of scope" &&
-  has_phrase "$O2" "the brief says what is still unknown; that is an open decision, so rule 3 cannot pick sonnet" &&
-  has_phrase "$O2" "one per request and never a second" &&
-  has_phrase "$O2" "Dispatch no Explore or research subagent" &&
-  has_phrase "$O2" "Skip the round when the user named the files, and on revisions and resumes" &&
-  has_phrase "$O2" "if it is not the brief's base branch, read the base in the same round with \`git grep <pattern> <base>\`"; then
+  has_phrase "$O" "every round trip here re-reads 150-300k of cached context" &&
+  has_phrase "$O" "each named with its path" &&
+  has_phrase "$O" "the existing pattern to copy (\`path:line\`)" &&
+  has_phrase "$O" "mark each one in the brief as in scope or out of scope" &&
+  has_phrase "$O" "the brief says what is still unknown; that is an open decision, so rule 3 cannot pick sonnet" &&
+  has_phrase "$O" "one per request and never a second" &&
+  has_phrase "$O" "Dispatch no Explore or research subagent" &&
+  has_phrase "$O" "Skip the round when the user named the files, and on revisions and resumes" &&
+  has_phrase "$O" "if it is not the brief's base branch, read the base in the same round with \`git grep <pattern> <base>\`"; then
   ok "full policy: ground the brief in one batched scan, paths, siblings in or out of scope, no sonnet on unknowns, skip cases"
 else
   no "full policy: ground the brief in one batched scan, paths, siblings in or out of scope, no sonnet on unknowns, skip cases"
 fi
 if case "$DG" in *"even when they share no files"*) true ;; *) false ;; esac &&
-  has_phrase "$O2" "workers start from the base branch and nothing merges unasked" &&
-  has_phrase "$O2" "dispatch a dependent second feature only after the first's DONE is handled as a normal DONE, based on the branch that DONE names" &&
-  has_phrase "$O2" "keep it as a roster item \"queued behind <first>\" and tell the user it is held" &&
-  has_phrase "$O2" "Dispatch any feature queued behind it" &&
-  has_phrase "$O2" "the file or symbol that creates the dependency" &&
+  has_phrase "$O" "workers start from the base branch and nothing merges unasked" &&
+  has_phrase "$O" "dispatch a dependent second feature only after the first's DONE is handled as a normal DONE, based on the branch that DONE names" &&
+  has_phrase "$O" "keep it as a roster item \"queued behind <first>\" and tell the user it is held" &&
+  has_phrase "$OE" "Dispatch any feature queued behind it" &&
+  has_phrase "$O" "the file or symbol that creates the dependency" &&
   has_phrase "$C2" "One needing another's new code waits for its DONE, then bases on its branch (name the code)"; then
   ok "policy and core: a dependent second feature is queued until the first's normal DONE, then bases on its branch"
 else
@@ -2227,7 +2415,7 @@ for f in "$PLUGIN"/agents/feature-builder*.md; do
     no "$(basename "$f") adds no unasked-for markdown"
   fi
 done
-if has_phrase "$PLUGIN/policy/orchestrator.md" "telling it each behaviour bug gets a failing check first"; then
+if has_phrase "$OE" "telling it each behaviour bug gets a failing check first"; then
   ok "full policy: a resumed worker gives each flagged bug a failing check first"
 else
   no "full policy: a resumed worker gives each flagged bug a failing check first"
@@ -2245,15 +2433,14 @@ for f in "$PLUGIN"/agents/feature-builder*.md; do
     no "$(basename "$f") judges each advisor point and lists rejections"
   fi
 done
-OR="$PLUGIN/policy/orchestrator.md"
 CR="$PLUGIN/policy/orchestrator-core.md"
-ALL="$(tr '\n' ' ' <"$OR" | tr -s ' ')"
+ALL="$(tr '\n' ' ' <"$OE" | tr -s ' ')"
 chk="${ALL#*Check the worker*review on DONE.}"; chk="${chk%%Fallback review.*}"
 mrg="${ALL#*## Review and merge}"; mrg="${mrg%%## With fable-advisor*}"
 if case "$chk" in *"or one whose negative points are each listed as fixed, rejected or open"*"a negative verdict with a point that is neither fixed, rejected nor listed as open"*"a rejected point never counts as fixed"*"Quote each \`rejected:\` entry to the user word for word, check its evidence against the branch yourself"*"say in one line whether you agree"*"A rejection alone needs no fallback review"*"not ready to merge until the user has accepted the rejections"*"If a rejected point does hold, offer to resume the worker to fix it; do not resume it unasked"*) true ;; *) false ;; esac &&
   case "$mrg" in *"nor while the user has not accepted every \`rejected:\` advisor point"*) true ;; *) false ;; esac &&
-  ! has_phrase "$OR" "negative points are listed as fixed" &&
-  ! has_phrase "$OR" "a negative verdict with no fix listed"; then
+  ! has_phrase "$OA" "negative points are listed as fixed" &&
+  ! has_phrase "$OA" "a negative verdict with no fix listed"; then
   ok "full policy: rejected advisor points are quoted, checked and block merge until accepted"
 else
   no "full policy: rejected advisor points are quoted, checked and block merge until accepted"
@@ -2266,15 +2453,15 @@ if has_phrase "$CR" "(negatives fixed, rejected or open)" &&
 else
   no "core: short form of the rejected-point rule"
 fi
-if has_phrase "$OR" "A done row with a rejection the user has not accepted adds \`rejection pending\`" &&
-  has_phrase "$OR" "unless the advisor verdict asks for changes or a \`rejected:\` entry is not yet accepted" &&
-  has_phrase "$OR" "Fewer \`rejected:\` entries than the \`advisor:\` line counts (ones already accepted aside) means a point is neither fixed, rejected nor listed as open" &&
-  has_phrase "$OR" "If the fallback review's verdict asks for changes"; then
+if has_phrase "$O" "A done row with a rejection the user has not accepted adds \`rejection pending\`" &&
+  has_phrase "$OE" "unless the advisor verdict asks for changes or a \`rejected:\` entry is not yet accepted" &&
+  has_phrase "$OE" "Fewer \`rejected:\` entries than the \`advisor:\` line counts (ones already accepted aside) means a point is neither fixed, rejected nor listed as open" &&
+  has_phrase "$OE" "If the fallback review's verdict asks for changes"; then
   ok "full policy: a pending rejection is kept on the roster, holds the queue, and a short count gets the fallback"
 else
   no "full policy: a pending rejection is kept on the roster, holds the queue, and a short count gets the fallback"
 fi
-if has_phrase "$OR" "Its branch is \`crew/<slug>-r<N>\` from the feature's live branch, and its brief is built as the climb's brief below (the original brief, the original base named for review, what was tried and how it failed), with those branch and base lines; from then on that branch is the live one. If it fails too, stop and ask the user: no further resume or dispatch."; then
+if has_phrase "$OF" "Its branch is \`crew/<slug>-r<N>\` from the feature's live branch, and its brief is built as the climb's brief below (the original brief, the original base named for review, what was tried and how it failed), with those branch and base lines; from then on that branch is the live one. If it fails too, stop and ask the user: no further resume or dispatch."; then
   ok "full policy: the max-effort worker has a branch, a brief and a stop"
 else
   no "full policy: the max-effort worker has a branch, a brief and a stop"
@@ -2300,7 +2487,7 @@ done
 DE="${FB#*"**DONE**: label it"}"; DE="${DE%%"**NEEDS-ANSWER**"*}"
 # 0.15.0: every DONE runs bin/crew-gate.sh (the full verify re-run at the
 # branch head); the header grep is only the fallback when the gate is skipped.
-if case "$DE" in *"On every DONE whose brief named a full verify command, with or without the advisor, run the gate"*"Bash timeout at 600000 ms"*"bash \"<feature-crew root>/bin/crew-gate.sh\" --branch <branch> --base <base> --timeout 540 -- '<full verify command>'"*"the command is one quoted argument, several full commands joined with \` && \` inside it"*"Any \`GATE: FAIL\`"*"is a \"Failed or unverified DONE\" below: quote the gate line and \`tail -n 40\` of its log as the evidence"*"A gate timeout (\`timed out after ...\`) gets one resume of the worker, quoting the gate line, then ask the user; never climb for it, in a Code Mode session too"*) true ;; *) false ;; esac; then
+if case "$DE" in *"On every DONE whose brief named a full verify command, with or without the advisor, run the gate"*"Bash timeout at 600000 ms"*"bash \"<feature-crew root>/bin/crew-gate.sh\" --branch <branch> --base <base> --timeout 540 -- '<full verify command>'"*"the command is one quoted argument, several full commands joined with \` && \` inside it"*"Any \`GATE: FAIL\`"*"is a \"Failed or unverified DONE\" (\`orchestrator-failures.md\`): quote the gate line and \`tail -n 40\` of its log as the evidence"*"A gate timeout (\`timed out after ...\`) gets one resume of the worker, quoting the gate line, then ask the user; never climb for it, in a Code Mode session too"*) true ;; *) false ;; esac; then
   ok "full policy: every DONE with a named full verify command runs the gate; GATE: FAIL goes to the ladder with the gate line and log tail"
 else
   no "full policy: every DONE with a named full verify command runs the gate; GATE: FAIL goes to the ladder with the gate line and log tail"
@@ -2310,27 +2497,27 @@ if case "$DE" in *"Skip the gate, saying \"gate skipped: <why>\""*"named no full
 else
   no "full policy: the gate's skip cases fall back to the ### crew-verify: header grep, a missing log is only reported"
 fi
-if case "$DE" in *"run the gate once more with \`--on-base\` added"*"the same failure there sends the DONE to the exception below"*"a pass or a different failure there leaves it on the ladder"*"the same missing-tool error there makes the gate inconclusive"*) true ;; *) false ;; esac &&
+if case "$DE" in *"run the gate once more with \`--on-base\` added"*"the same failure there sends the DONE to that file's pre-existing exception"*"a pass or a different failure there leaves it on the ladder"*"the same missing-tool error there makes the gate inconclusive"*) true ;; *) false ;; esac &&
   case "$DE" in *"is not a code failure: resume the worker once to commit or clean up"*"never climb for it"*) true ;; *) false ;; esac &&
   case "$DE" in *"\`no such base\` or \`could not create a fresh checkout\` is the call's or the gate's own problem"*"no resume, no climb"*) true ;; *) false ;; esac &&
-  has_phrase "$O2" "(for a gate FAIL, only when the \`--on-base\` run hits the same one)" &&
-  has_phrase "$O2" "that its \`--on-base\` run confirms" &&
+  has_phrase "$OF" "(for a gate FAIL, only when the \`--on-base\` run hits the same one)" &&
+  has_phrase "$OF" "that its \`--on-base\` run confirms" &&
   case "$DE" in *"\`gate re-ran <command>: PASS\`"*) true ;; *) false ;; esac &&
   ! case "$DE" in *"you did not re-run it"*) true ;; *) false ;; esac &&
-  has_phrase "$O2" "\`done (gate PASS @ 06b8dbf)\`"; then
+  has_phrase "$O" "\`done (gate PASS @ 06b8dbf)\`"; then
   ok "full policy: a pre-existing failure is confirmed with --on-base; the report says gate re-ran <command>: PASS; roster done (gate PASS @ head)"
 else
   no "full policy: a pre-existing failure is confirmed with --on-base; the report says gate re-ran <command>: PASS; roster done (gate PASS @ head)"
 fi
-if ! has_phrase "$O2" "noted count" && ! has_phrase "$O2" "header count" && ! has_phrase "$O2" "log: 8 runs" &&
-  ! has_phrase "$O2" "On a later DONE naming the same log"; then
+if ! has_phrase "$OA" "noted count" && ! has_phrase "$OA" "header count" && ! has_phrase "$OA" "log: 8 runs" &&
+  ! has_phrase "$OA" "On a later DONE naming the same log"; then
   ok "full policy: no header-count bookkeeping left"
 else
   no "full policy: no header-count bookkeeping left"
 fi
-if has_phrase "$O2" "file count is the \`files changed vs <base>\` number in the gate line" &&
-  ! has_phrase "$O2" "Count \`git diff --name-only <base>...<branch> | wc -l\`" &&
-  has_phrase "$O2" "the gate log (the path in the gate line, if the gate ran)"; then
+if has_phrase "$OE" "file count is the \`files changed vs <base>\` number in the gate line" &&
+  ! has_phrase "$OA" "Count \`git diff --name-only <base>...<branch> | wc -l\`" &&
+  has_phrase "$OE" "the gate log (the path in the gate line, if the gate ran)"; then
   ok "full policy: the review check takes the file count from the gate line; the fallback review gets the gate log"
 else
   no "full policy: the review check takes the file count from the gate line; the fallback review gets the gate log"
@@ -2362,8 +2549,8 @@ if has_phrase "$C2" "(queued / running / waiting on you / under review / escalat
 else
   no "core: roster status list starts with queued, as in the full policy"
 fi
-if has_phrase "$O2" "\`| Worker | Tier | Branch | Status |\`" &&
-  has_phrase "$O2" "The table is extra to every line limit in this policy" &&
+if has_phrase "$O" "\`| Worker | Tier | Branch | Status |\`" &&
+  has_phrase "$O" "The table is extra to every line limit in this policy" &&
   has_phrase "$C2" "dispatch, resume, report and status reply with a Worker|Tier|Branch|Status table"; then
   ok "roster table: full and core require it on dispatch, resume, reports and status answers"
 else
