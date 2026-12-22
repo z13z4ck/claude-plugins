@@ -20,6 +20,10 @@ that wait passes 30 minutes with no report from the worker, any prompt gets
 one "... likely stalled" line (at most once per 30 minutes), unless the
 worker's transcript shows it woke; after 2 hours a warned wait is dropped
 (a never-warned one warns once first); see stalls().
+A notification whose own <summary> says the worker "is waiting on its own
+background work" (it stopped while a command it started still runs) gets one
+"... interim report" line instead, with no check and no ledger row: the same
+worker notifies again when that work ends, and that one is checked.
 On a keep-alive wake (the orchestrator's background "feature-crew keep-alive"
 sleep finished) it also injects one "[feature-crew] keep-alive: re-arm",
 "... re-arm only if a worker is still working" or "... keep-alive: stop
@@ -112,6 +116,9 @@ _RE_AM = re.compile(r"<agent-message\s+from=\"([^\"]+)\"\s*>")
 _RE_REPORT = re.compile(r"^\s*`*\s*(DONE|NEEDS-ANSWER)\b", re.M)
 _RE_WAITING = re.compile(r"^\s*`*\s*WAITING-ADVISOR\s+([^\s`]+)\s*`*\s*$", re.M)
 _RE_TN_RESULT = re.compile(r"<result>(.*?)</result>", re.S)
+# The harness's own words, in the fields it writes before <result> (seen on
+# 2.1.341 and 2.1.355); the final notification's summary says "finished".
+_RE_TN_INTERIM = re.compile(r'<summary>\s*Agent ".*" is waiting on its own background work\s*</summary>')
 
 
 def _waiting(report):
@@ -124,21 +131,34 @@ def _waiting(report):
 
 
 def completions(text):
-    """[(kind, agent_ref, tool_use_id, waiting)] for each worker completion in
-    a prompt. kind is "notification" (agent_ref is the agent id) or
-    "hand-back" (agent_ref is an agent id or name); waiting is the advisor id
-    of a WAITING-ADVISOR completion, else None. Each ref is listed once, a
-    report before any waiting completion, so a report always wins."""
+    """[(kind, agent_ref, tool_use_id, waiting, interim)] for each worker
+    completion in a prompt. kind is "notification" (agent_ref is the agent id)
+    or "hand-back" (agent_ref is an agent id or name); waiting is the advisor
+    id of a WAITING-ADVISOR completion, else None; interim is True for a
+    notification that says the worker waits on its own background work. Each
+    ref is listed once (an interim one beside its report), a report before any
+    waiting completion and that before an interim one, so a report always wins;
+    run() has the one exception."""
     out = []
     parts = text.split("<task-notification>")
+    before = parts[0]
     for chunk in parts[1:]:
+        # Inside a still open <result> or hand-back this is a worker's quote, not
+        # the harness's. shortcut: a stray, unclosed one of those tags earlier in the
+        # prompt makes a real interim notification look quoted too: it gets no line,
+        # and the policy's CLI check then gives the model line.
+        quoted = (before.count("<result>") > before.count("</result>")
+                  or before.count("<agent-message ") > before.count("</agent-message>"))
+        before += chunk
         chunk = chunk.split("</task-notification>")[0]
+        interim = bool(_RE_TN_INTERIM.search(chunk.split("<result>")[0]))
         m = _RE_TN_ID.search(chunk)
-        if not m:
+        if not m or (quoted and interim):
             continue
         u = _RE_TN_USE.search(chunk)
         r = _RE_TN_RESULT.search(chunk)
-        out.append(("notification", m.group(1), u.group(1) if u else None, _waiting(r.group(1) if r else chunk)))
+        waiting = _waiting(r.group(1) if r else chunk)
+        out.append(("notification", m.group(1), u.group(1) if u else None, waiting, interim and not waiting))
     starts = list(_RE_AM.finditer(text))
     for i, m in enumerate(starts):
         end = starts[i + 1].start() if i + 1 < len(starts) else len(text)
@@ -147,12 +167,12 @@ def completions(text):
         # worker is not.
         if not (re.search(r"hand-back", body, re.I) or _RE_REPORT.search(body)):
             continue
-        out.append(("hand-back", m.group(1), None, _waiting(body)))
-    out.sort(key=lambda c: c[3] is not None)  # stable: reports before waiting
+        out.append(("hand-back", m.group(1), None, _waiting(body), False))
+    out.sort(key=lambda c: (c[4], c[3] is not None))  # stable: reports, waiting, interim
     seen, uniq = set(), []
     for c in out:
-        if c[1] not in seen:
-            seen.add(c[1])
+        if (c[1], c[4]) not in seen:  # an interim one stays beside a report, for run()
+            seen.add((c[1], c[4]))
             uniq.append(c)
     return uniq
 
@@ -391,6 +411,12 @@ FORWARD_LINE = ("[feature-crew] agent %s is the advisor that worker %s (agent %s
                 "forward this completion to that worker with SendMessage at once, verbatim; it is not a worker "
                 "event.")
 
+INTERIM_LINE = ("[feature-crew] worker %s: interim report, its own background work is still running. Not a worker "
+                "event, whatever block it carries: no gate, relay, ladder, roster change or roster table; one line to the user at "
+                "most, needed if it carries a DONE or NEEDS-ANSWER block: name the worker, final report pending. "
+                "Its final notification comes when that work ends; handle that one as usual. Exception: if its "
+                "roster item says its next report is final, treat this DONE or NEEDS-ANSWER as final.")
+
 
 def _wait_path(session_id, agent_id=None):
     """The wait file of one worker; with no agent id, a glob for all of the
@@ -510,7 +536,7 @@ def forwards(parent_transcript, session_id, refs, now=None):
     now = time.time() if now is None else now
     sub = subagent_root(parent_transcript)
     # Only other subagents (an advisor has its own transcript here); not workers, not Bash tasks.
-    ids = [r for kind, r, _, _ in refs if kind == "notification"
+    ids = [r for kind, r, _, _, _ in refs if kind == "notification"
            and os.path.isfile(os.path.join(sub, "agent-%s.jsonl" % r))
            and not tier_of(read_meta(sub, r).get("agentType"))]
     if not ids:
@@ -574,11 +600,17 @@ def stalls(session_id, parent_transcript=None, now=None):
 
 def run(parent_transcript, session_id, refs, ledger=True):
     lines, done = [], set()
-    for _, ref, use_id, waiting in refs:
-        who = resolve(parent_transcript, ref, use_id)
-        if not who or not tier_of(who["agent_type"]) or who["agent_id"] in done:
+    found = [(c, resolve(parent_transcript, c[1], c[2])) for c in refs]
+    found = [(c, who) for c, who in found if who and tier_of(who["agent_type"])]
+    still_busy = {who["agent_id"] for c, who in found if c[4]}
+    for (kind, _, _, waiting, interim), who in found:
+        # A hand-back report beside an interim notification is the same stop's.
+        if who["agent_id"] in done or (kind == "hand-back" and not waiting and who["agent_id"] in still_busy):
             continue
         done.add(who["agent_id"])  # a notification and a hand-back for one worker give one line
+        if interim:
+            lines.append(INTERIM_LINE % (who["name"] or who["description"] or who["agent_id"]))
+            continue
         if waiting:
             # No check or row: the worker's later report covers its whole transcript.
             lines.append(WAITING_LINE % (who["name"] or who["description"] or who["agent_id"], waiting))
@@ -732,8 +764,8 @@ REFRESHER = (
     "- DONE needs every named full verify command run and passing, plus the advisor check.\n"
     "- Quote `advisor:` and fallback MODEL/VERDICT/RISKS lines word for word.\n"
     "- Relay NEEDS-ANSWER question and options verbatim.\n"
-    "- Read the full policy before acting on a worker failure or escalation, a FELL BACK or "
-    "missing model-check line, a stopped worker or a fallback review: %s"
+    "- Read orchestrator-failures.md before acting on a worker failure, FELL BACK or stop; "
+    "orchestrator-events.md for no model-check line or a fallback review. In: %s"
 )
 
 
@@ -757,17 +789,18 @@ def refresher(text, sid, cwd):
     _ka_save(path, dict(st, prompts=n))
     if n % REFRESH_EVERY:
         return None
-    policy = os.path.join(_plugin_root(), "policy", "orchestrator.md")
+    policy = os.path.join(_plugin_root(), "policy")
     # Like session-start.sh: no orchestrator mode outside a git work tree
     # (judged by the prompt-time cwd, not the SessionStart verdict).
     try:
         git = subprocess.run(["git", "-C", cwd or ".", "rev-parse", "--is-inside-work-tree"],
                              capture_output=True, text=True, timeout=5)
-        if git.stdout.strip() != "true" or not os.path.isfile(policy):
+        if git.stdout.strip() != "true" or not all(
+                os.path.isfile(os.path.join(policy, f)) for f in ("orchestrator-events.md", "orchestrator-failures.md")):
             return None
     except Exception:
         return None
-    return REFRESHER % policy
+    return REFRESHER % (policy + os.sep)
 
 
 def hook():
@@ -826,7 +859,7 @@ def cli(argv):
         return 0
     sid = args.get("session") or os.path.basename(tp)[:-6]
     try:
-        lines = run(tp, sid, [("cli", ref, None, None)], ledger=not args.get("no-ledger"))
+        lines = run(tp, sid, [("cli", ref, None, None, False)], ledger=not args.get("no-ledger"))
     except Exception as e:  # the policy reads silence as "no Python 3"
         print("[feature-crew] worker %s: model could not be confirmed (check error: %s)." % (ref, type(e).__name__))
         return 0

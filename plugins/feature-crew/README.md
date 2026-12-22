@@ -36,7 +36,11 @@ No commands to learn. Install, enable in a project, and talk normally.
     Fable 5.2 or a later model;
   - not available in the VS Code panel, the Desktop app, cloud sessions or
     `claude -p`;
-  - per-worker Code Mode was verified live on Claude Code 2.1.341 only;
+  - per-worker Code Mode was verified live on Claude Code 2.1.341, and long
+    commands in the background on 2.1.355 (see [Code Mode per
+    worker](#code-mode-per-worker)); on an older version a long verify may
+    still be cut;
+  - a Code Mode session has no task-list tool, so the roster is a file there;
   - the keep-alive is off in Code Mode sessions (see
     [Keep the cache warm](#keep-the-cache-warm)).
 - **Windows** is not supported yet: it has not been tested in a live session.
@@ -50,11 +54,13 @@ No commands to learn. Install, enable in a project, and talk normally.
 | `agents/feature-builder-deep.md` | The deep tier: the same prompt at `model: opus`, `effort: xhigh`. Dispatched first for briefs with a deep trigger, and as the one climb when a sonnet- or opus-tier worker still fails its checks after one resume. Plugin agent files cannot share text, so the tiers are copies: keep all six worker files identical apart from `name`, `description`, `model`, `effort` and `disallowedTools` — `tests/run-tests.sh` fails if they drift. |
 | `agents/feature-builder-code.md`, `-sonnet-code.md`, `-deep-code.md` | The Code Mode variants of the three tiers: the same prompt, model and effort, without `disallowedTools`, so in a Code Mode session they keep the REPL tool. Dispatched by default in a Code Mode session, except for frontend or browser-driven work, elsewhere only when you ask for Code Mode (see [Code Mode per worker](#code-mode-per-worker)). |
 | `hooks/hooks.json` | A `SessionStart` hook, on every start source, that runs `bin/session-start.sh`, and a `UserPromptSubmit` hook that runs `bin/model-check.sh`. |
-| `bin/model-check.py` (+ `model-check.sh`) | The model check. On a worker's completion notice it reads the worker's transcript, compares the models it ran on with the tier it was dispatched as, adds one `[feature-crew]` line for the main session, and appends a ledger row with the worker's token use. A completion that is only a `WAITING-ADVISOR <id>` line gets a "waiting on its advisor" line instead, with no check and no row, and a "likely stalled" line once that wait passes 30 minutes; it also finds waits by scanning the workers' transcripts for a final `WAITING-ADVISOR` row, and names the waiting worker when its advisor's completion arrives in the main session. On a keep-alive wake it adds the re-arm or stop line (see [Keep the cache warm](#keep-the-cache-warm)), and, with `FEATURE_CREW_REFRESH=on`, on every 10th user prompt the [Refresher](#refresher) block. Also a CLI (`--agent <id>`) the policy falls back to. Python 3, no dependencies, fail-open. |
-| `bin/session-start.sh` | Injects `policy/orchestrator-core.md` and the absolute path of `policy/orchestrator.md` so the main session delegates instead of implementing, keeps a roster, and resumes workers with your answers. Adds a session note after `compact` (re-read the roster), and after `resume`, `fork` or `clear` (earlier workers are gone or out of reach; here are the `crew/*` branches that exist, with their worktrees). Outside a git work tree it prints a one-line "inactive" note instead, since workers need worktrees. With `FEATURE_CREW_KEEPALIVE=off`, in an unattended session (`CLAUDE_CODE_SESSION_ATTENDED=0`) or in a Code Mode session (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` set to 1, true, yes or on) it adds a line saying keep-alive is off (the Code Mode reason wins when several apply, since the orchestrator reads it to default workers to Code Mode). Bash and git only, no jq or Python. |
+| `bin/model-check.py` (+ `model-check.sh`) | The model check. On a worker's completion notice it reads the worker's transcript, compares the models it ran on with the tier it was dispatched as, adds one `[feature-crew]` line for the main session, and appends a ledger row with the worker's token use. A completion that is only a `WAITING-ADVISOR <id>` line gets a "waiting on its advisor" line instead, with no check and no row, and a "likely stalled" line once that wait passes 30 minutes; a notification that says the worker "is waiting on its own background work" gets an "interim report" line, also with no check and no row (the final one is checked); it also finds waits by scanning the workers' transcripts for a final `WAITING-ADVISOR` row, and names the waiting worker when its advisor's completion arrives in the main session. On a keep-alive wake it adds the re-arm or stop line (see [Keep the cache warm](#keep-the-cache-warm)), and, with `FEATURE_CREW_REFRESH=on`, on every 10th user prompt the [Refresher](#refresher) block. Also a CLI (`--agent <id>`) the policy falls back to. Python 3, no dependencies, fail-open. |
+| `bin/session-start.sh` | Injects `policy/orchestrator-core.md` and the absolute path of the `policy/` directory, with which of the full policy's files to read when, so the main session delegates instead of implementing, keeps a roster, and resumes workers with your answers. Adds a session note after `compact` (re-read the roster: the task list, or `crew-roster.md`), and after `resume`, `fork` or `clear` (earlier workers are gone or out of reach; here are the `crew/*` branches that exist, with their worktrees). Outside a git work tree it prints a one-line "inactive" note instead, since workers need worktrees. With `FEATURE_CREW_KEEPALIVE=off`, in an unattended session (`CLAUDE_CODE_SESSION_ATTENDED=0`) or in a Code Mode session (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` set to 1, true, yes or on) it adds a line saying keep-alive is off (the Code Mode reason wins when several apply, since the orchestrator reads it to default workers to Code Mode). Bash and git only, no jq or Python. |
 | `bin/crew-gate.sh` | The DONE gate. On a worker's DONE the main session runs `bash "<feature-crew root>/bin/crew-gate.sh" --branch <branch> --base <base> [--timeout <secs>] [--on-base] -- '<full verify command>'` (always one quoted argument: a command split into several arguments is refused, and an unquoted `a && b` would have the caller's shell run `b` outside the gate). It re-runs the brief's full verify command itself at the branch's committed head: in the worker's worktree, which must be clean (uncommitted or untracked-not-ignored files fail it, unrun) and at the branch head, or, with no worktree for the branch, in a temporary detached checkout under `${TMPDIR:-/tmp}/crew-gate/` that it removes after (reported as "fresh checkout", since installed dependencies are missing there). The command's output goes only to `/tmp/crew/<slug>/crew-gate.log`, under a `### crew-gate: @ <head> :: <command>` header; stdout is one line, `GATE: PASS <branch> @ <head>: exit 0 in 41s; files changed vs <base>: 5; log ...` or `GATE: FAIL ...` with the reason (exit code, timed out, uncommitted changes, worktree not at branch head, no such branch) and the last failure line of the output. Exit 0 on PASS, 1 on FAIL, 2 on a usage error. `--on-base` runs the command at the branch's fork point from the base instead (always a fresh checkout), to confirm a failure the worker calls pre-existing. Timeout 600s by default (`timeout`, else `gtimeout`, else a background job and a watchdog). Bash and git only. |
-| `policy/orchestrator.md` | The full orchestrator rules. Edit this file to change how the main session behaves. |
-| `policy/orchestrator-core.md` | The compact core the hook injects on every start. Keep it in step with `orchestrator.md` (the tests compare their tier tables). |
+| `policy/orchestrator.md` | The full orchestrator rules, part 1: dispatching, tiers, Code Mode, roster, keep-alive, revisions. Edit these three files to change how the main session behaves; the tests fail if one passes 25,000 bytes. |
+| `policy/orchestrator-events.md` | Part 2: worker reports, the gate, the advisor check, review and merge. |
+| `policy/orchestrator-failures.md` | Part 3: the failure ladder and stopped workers. |
+| `policy/orchestrator-core.md` | The compact core the hook injects on every start. Keep it in step with the full policy (the tests compare the tier tables). |
 | `tests/run-tests.sh` | `bash tests/run-tests.sh` — exercises the hook against throwaway repos and checks the plugin files agree. |
 
 ## Install
@@ -231,6 +237,13 @@ session they get the normal direct tools (Agent, Bash, Edit, Read, Write,
   A retry, the climb (to `feature-builder-deep-code`), a revision or a
   restart after a stop keeps the feature's choice. A session-wide opt-out
   gets its own roster item so it survives a compaction.
+- **Roster file (from 0.18.0).** A Code Mode session has no task-list tool,
+  so the main session keeps the roster in `crew-roster.md` in its scratchpad
+  directory: workers, tiers, branches, status, pending rejections, a
+  session-wide Code Mode opt-out and the keep-alive state. It rewrites the
+  file on every event and re-reads it after a compaction. With neither a
+  task-list tool nor a scratchpad, the table in its replies is the only copy.
+  Sessions with a task-list tool work as before.
 - **Only in a Code Mode session.** A `-code` worker in a session without
   Code Mode simply runs with the normal tools, like its base tier, which is
   why the default follows the session.
@@ -241,28 +254,47 @@ session they get the normal direct tools (Agent, Bash, Edit, Read, Write,
   the `-code` names to `FABLE_ADVISOR_SUBAGENTS`. Waiting for the advisor's
   verdict works the same in both modes (see
   [Limits](#limits-from-the-claude-code-docs)).
-- **Long verify commands.** Background Bash is refused in Code Mode and a
-  command that hits its timeout is killed, so a feature whose full verify
-  command runs long may end with it unrun (which starts the failure
-  ladder). Keep such features on the base tiers: from 0.11.0, when the brief
-  or you state that the full verify runs over ~10 minutes or the feature needs
-  a long-running dev server or watcher, the orchestrator picks the base type
-  up front and tells you in one line; it never guesses. From 0.10.1 a feature's
-  first `-code` worker whose full verify command ended unrun or was killed by a timeout
-  is not resumed in Code Mode or climbed to deep-code: the orchestrator
-  re-dispatches the same tier's base type with the same brief (branch
-  `crew/<slug>-r<N>`), tells you Code Mode was dropped for that worker, and
-  counts that as the feature's one ladder step; the feature then stays off
-  Code Mode. A timeout or browser failure from a later `-code` worker goes to you, and a
-  verify skipped or blocked for another reason is not a timeout. A baseline killed by the same limit does not count as
-  pre-existing. From 0.14.0 the same exit covers a first `-code` worker
+- **Long verify commands (from 0.18.0).** A long full verify, a dev server
+  or a watcher no longer sends a feature to the base agent. A command a
+  `-code` worker starts from the REPL with `.timeout(<ms>)` is not killed
+  when that passes: it goes on in the background, and a notification with its
+  exit code reaches the worker (a command that starts with `sleep` is the
+  exception and is stopped). The worker waits for that notification, never
+  starts the command twice, reports only once the commands it needs have
+  ended, and stops dev servers before it reports. A shell-level `timeout`
+  still kills. If a `-code` worker's full verify still ends unrun or cut by a
+  timeout, the main session resumes it once with that advice, then asks you
+  (a base-agent worker is one option); it never climbs a tier for a timeout.
+- **Interim reports (from 0.18.0).** A worker that ends its turn while a
+  command it started still runs sends its report at once, marked by Claude
+  Code as waiting on its own background work. The model-check hook says so in
+  one line, and the main session waits: no gate, no relay, no ladder; if the
+  report carries a DONE or a question it tells you in one line that the final
+  report is pending. The final notification, once that work ends, is handled as usual. If a worker
+  stays interim, ask for its status and the main session can resume it to
+  stop what is left running; its next report then counts as final.
+- **Browser failures.** From 0.14.0 a feature's first `-code` worker
   whose browser check could not run, or failed, because the browser
   tooling did not work under Code Mode (for example it could not launch
-  headless Chrome from the REPL); the one-line note names which reason
-  applied. A browser check such a worker reports as blocked or not run,
-  even as a question to you, goes the same way. Other failures climb to deep-code as before.
-- **No keep-alive.** Background Bash is refused inside the REPL, so the
-  keep-alive sleep cannot run in a Code Mode orchestrator session (see
+  headless Chrome from the REPL) is not resumed in Code Mode or climbed to
+  deep-code: the orchestrator re-dispatches the same tier's base type with
+  the same brief (branch `crew/<slug>-r<N>`), tells you Code Mode was dropped
+  for that worker, and counts that as the feature's one ladder step; the
+  feature then stays off Code Mode. A browser check such a worker reports as
+  blocked or not run, even as a question to you, goes the same way. A browser
+  failure from a later `-code` worker goes to you. Other failures climb to
+  deep-code as before.
+- **What was checked on 2.1.355.** Probed live (2026-12-22, in a main
+  session and a Sonnet `-code` worker): a command past its REPL timeout goes
+  on in the background and reports its exit code, an 11-minute command
+  included; a dev server started that way serves later commands; the interim
+  and final notifications; no task-list tool; a script's output is cut at
+  about 30,000 characters per part. Not checked live: the 0.18.0 policy and
+  worker prompt themselves, which have only been through the test suite; whether a worker's
+  running advisor also marks its report as interim; a hand-back arriving
+  beside an interim notification; and `TaskStop` from a worker's REPL.
+- **No keep-alive.** `run_in_background` is refused inside the REPL and a
+  `sleep` past its timeout is stopped, so the keep-alive sleep cannot run in a Code Mode orchestrator session (see
   [Keep the cache warm](#keep-the-cache-warm)).
 
 ## Quality and escalation
@@ -404,8 +436,9 @@ The model-check hook adds `[feature-crew] keep-alive: re-arm` (wake 1),
 In a Code Mode session (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` set to 1, true,
 yes or on, any case) the SessionStart hook says `Keep-alive is off (Code Mode
 session: background Bash is unavailable)`, so the orchestrator never arms
-it: background Bash is refused inside the REPL, and a `sleep` given a
-timeout there is killed rather than backgrounded.
+it: `run_in_background` is refused inside the REPL, and a `sleep` that passes
+its timeout there is stopped, unlike other commands, which go on in the
+background.
 
 If the hook cannot tell (no transcript, a parse error) it says re-arm. In
 auto mode the sleep needs no permission; other permission modes may prompt
@@ -418,14 +451,14 @@ whole cold context. The plugin cannot trigger compaction itself.
 
 ## Refresher
 
-Each Read of the full policy adds roughly 10k tokens (41.5 KB, estimated at 4 bytes
+Reading the full policy adds roughly 11k tokens (three files, about 45 KB in all, estimated at 4 bytes
 a token), which brings the next
-compaction (and a full cache rebuild) closer. So the orchestrator Reads it
-once per start, compaction, resume or clear and again only for the rare
+compaction (and a full cache rebuild) closer. So the orchestrator Reads each file
+only when it is first needed after a start, compaction, resume or clear and again only for the rare
 events, and the model-check hook adds a short fixed refresher of the
 most-forgotten core rules (delegate, never merge or push unasked, what a
 DONE needs, quote the advisor lines word for word, relay NEEDS-ANSWER
-verbatim, when to Read the full policy) to
+verbatim, when to Read which policy file) to
 every 10th user prompt when `FEATURE_CREW_REFRESH=on`. Since 0.13.0 it is off by default: the core policy is re-injected after compaction and current models keep rules stated once. Keep-alive wakes, task notifications and worker
 reports neither count nor get it. The block is byte-identical every time
 and appended to the conversation, so the cached prompt prefix is untouched.
@@ -437,15 +470,16 @@ folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=on` tu
 
 - Hook output added to context is capped at 10,000 characters; longer stdout
   is saved to a file and only a 2,000-character preview reaches the model.
-  The full policy is about 41.5 KB, so the hook prints a compact core
+  The full policy is about 45 KB, so the hook prints a compact core
   (`policy/orchestrator-core.md`: delegation and briefs, tier table and
   rules, roster, one line per worker event, triggers for the rare events,
-  the merge rule and the advisor check on DONE) and the absolute path of
-  `policy/orchestrator.md`, which the core tells the orchestrator to Read
-  once before the first dispatch, worker event, revision, review or merge
-  request after every start, compaction, resume or clear, and again only on failures, escalations,
-  fallbacks, missing model-check lines, stopped workers and fallback
-  reviews. The root line
+  the merge rule and the advisor check on DONE) and the absolute path of the
+  `policy/` directory. The core tells the orchestrator to Read
+  `orchestrator.md` before the first dispatch or revision and
+  `orchestrator-events.md` before the first worker event, review or merge
+  request after every start, compaction, resume or clear, and
+  `orchestrator-failures.md` each time before it acts on a failure or another
+  rare event. The root line
   and any session note come before the core, so a cut would drop the core's
   tail before the note. Every start source stays under 8,000 bytes, with at
   least 500 to spare even for a 200-character plugin path: the branch list
@@ -453,6 +487,9 @@ folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=on` tu
   before), so it shows fewer long branches and ends with a line pointing to
   `git branch --list 'crew/*'`; subjects are cut to 72 bytes without
   splitting a UTF-8 character (pure bash, any locale).
+- In Code Mode, what a script returns is shown at most about 30,000
+  characters per part, with the middle cut. Each policy file therefore stays
+  at or under 25,000 bytes, and the core says to return each as its own key.
 
 - Up to 20 subagents run at once per session by default
   (`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`).
@@ -613,6 +650,7 @@ model check; the worker agents stay available for explicit use.
 
 ## Changelog
 
+- **0.18.0** — Code Mode as it behaves on Claude Code 2.1.355. (1) The full policy, 41.5 KB in one file, is split in three (`orchestrator.md`, `orchestrator-events.md`, `orchestrator-failures.md`, each at most 25,000 bytes, tested), because a Code Mode script shows at most about 30,000 characters of each value it returns, so one Read lost most of the gate rules and the start of the failure ladder; the core says which file to read when, and to return each as its own key. (2) A Code Mode session has no task-list tool, so the roster lives in `crew-roster.md` in the session's scratchpad directory and is re-read after a compaction. (3) A long full verify, a dev server or a watcher no longer selects the base agent: a REPL command that passes its timeout goes on in the background, and the worker prompt says how to wait for it. The ladder's Code Mode rule is now about browser failures only; a `-code` worker's cut or unrun verify gets one resume, then the user, never a climb. Frontend and browser work still goes to the base agents. (4) A report from a worker that is still waiting on its own background work gets an "interim report" line from the model-check hook, with no model check and no ledger row, and is not handled as a worker event; the final one is. The Claude Code behaviour was probed live on 2.1.355; the new policy and worker prompt text has not been run live.
 - **0.17.0** — Workers check each advisor point instead of fixing whatever it flags. A worker fixes the points that hold (one it cannot disprove counts as holding) and lists each other one under `open:` as `rejected: <point> — <evidence>`; the `advisor:` line gains `[— rejected: <count>, see open]`. The orchestrator quotes each rejection word for word, checks its evidence against the branch, says whether it agrees, and does not call the branch ready to merge until you accept it; a rejected point never counts as fixed, and a negative point that is neither fixed, rejected nor open still gets the fallback review. While a rejection is pending the roster row says so and queued dependent features are held; a short `rejected:` count gets the fallback review. Why: Anthropic's Opus 5.6 guidance notes that the model can take another agent's warning as a rule. Also, the max-effort worker offered after a deep-tier failure now has a stated branch (`crew/<slug>-r<N>` from the live branch), brief (the climb's) and stop (if it fails too, ask you).
 - **0.16.0** — The max-effort offer passes `effort: "max"` on the Agent call. After a deep-tier failure, picking the offer dispatches a fresh `feature-builder-deep` (or `-deep-code` for a `-code` worker) with `model: "opus"` and `effort: "max"`; no agent file is edited, and nothing needs reverting or a restart. It needs Claude Code 2.1.292 or later (on older versions the orchestrator says max is not available), and `CLAUDE_CODE_EFFORT_LEVEL` takes precedence over the parameter, so the offer is not made while it is set. Every other dispatch leaves the parameter out and runs at the level in its agent file, unless that variable is set.
 - **0.15.0** — A deterministic DONE gate. New `bin/crew-gate.sh` (bash and git only): on every DONE whose brief named a full verify command, the orchestrator re-runs that command itself at the branch's committed head, in the worker's worktree or a temporary fresh checkout, with a timeout, and gets one `GATE: PASS` / `GATE: FAIL` line (exit code or timeout, uncommitted changes, worktree not at the branch head, no such branch; the changed-file count for the advisor's four-file rule; the log path and last failure line). The command's output goes only to `/tmp/crew/<slug>/crew-gate.log`. `GATE: FAIL` goes to the failure ladder; uncommitted changes, a worktree not at the branch head, no such branch and a gate timeout get one resume of the worker, then the user, never a climb; a failure the worker calls pre-existing is confirmed with `--on-base`. The report now says "gate re-ran <command>: PASS" instead of "reported", and the roster row `done (gate PASS @ <head>)`. The gate is skipped (and the report says so) when the brief names no full verify command, the verify runs over ~8 minutes (so it would not finish inside the orchestrator's `--timeout 540` gate call) or needs a dev server or watcher, or it is a browser check; the old header grep stays as that fallback, without its header-count bookkeeping. Workers are told to commit before their final full run and leave `git status` clean at DONE. Why: a scan of 59 past DONE reports found no false DONE, but several final verify runs were made on a dirty tree (the committed head was never tested) and one log had no run headers at all; the gate closes those process gaps. The idea of scripts, not the agent's word, deciding whether a branch works comes from a "software factory" project's gate; this is an independent implementation.

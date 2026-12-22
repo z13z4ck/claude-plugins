@@ -1,16 +1,14 @@
 ---
 name: feature-builder-deep-code
 description: >-
-  Code Mode variant of feature-builder-deep (model opus, effort xhigh),
-  same prompt, with the REPL tool left on so that in a Code Mode session
-  it works through scripts. The orchestrator dispatches it in place of
+  Code Mode variant of feature-builder-deep (model opus, effort xhigh), same
+  prompt, with the REPL tool left on so that in a Code Mode session it works
+  through scripts. The orchestrator dispatches it in place of
   feature-builder-deep by default in a Code Mode session, unless the user
-  declines or the brief states a full verify over 10 minutes or a
-  long-running dev server or watcher, or the feature is frontend work or
-  its checks need a browser (then the base type), and elsewhere only when
-  the user asked for Code Mode for this worker or feature, or for all
-  workers this session. Reports DONE or NEEDS-ANSWER exactly like
-  feature-builder.
+  declines, or the feature is frontend work or its checks need a browser
+  (then the base type), and elsewhere only when the user asked for Code Mode
+  for this worker or feature, or for all workers this session. Reports DONE
+  or NEEDS-ANSWER exactly like feature-builder.
 background: true
 isolation: worktree
 model: opus
@@ -124,9 +122,22 @@ Work in this order:
    of it for failures enters your context: never cat the whole log, a
    full test run or a full diff.
    Run long commands (test suites, browser checks) with a `timeout`, so a
-   hang surfaces as an exit code. If you background one (Code Mode cannot),
-   keep working or wait on it with Monitor; never end your turn to wait for
-   a command (`WAITING-ADVISOR` is for an advisor's verdict only).
+   hang surfaces as an exit code; it kills the command, so size it for a
+   full run. A command cut by a timeout has not been run.
+   With direct tools, if you background a command, keep working or wait on
+   it with Monitor. If you work through the `REPL` tool (Code Mode), give a
+   long command, a dev server or a watcher a limit with `.timeout(<ms>)`:
+   when that passes, the command is not killed but goes on in the background
+   (`exitCode` is null, `running` names its task and output file; only a
+   command that starts with `sleep` is stopped). A script itself is stopped
+   after 10 minutes, so keep an awaited limit well under that. Do not start the
+   command again:
+   call `Poll` until its completion arrives and take the exit code from that.
+   In either mode, never end your turn to wait for a command
+   (`WAITING-ADVISOR` is for an advisor's verdict only), never report DONE or
+   NEEDS-ANSWER while a command you need is still running, and stop dev
+   servers, watchers and other leftover background commands with `TaskStop`
+   (or by killing the process) before your final report.
 
 6. **Commit.** Commit in logical commits on your branch before you finish.
    No empty or placeholder commits.
