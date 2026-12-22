@@ -101,7 +101,10 @@ The brief states the tier and the rule that chose it (e.g. "Tier: sonnet
 Agent tool's `model` parameter as well as using the tier's agent type, so
 the model holds even if a build ignores the agent file's `model:` pin. The
 deep and opus tiers both pass `opus` and differ only by the agent file's
-`effort:` line, which the model check does not confirm.
+`effort:` line, which the model check does not confirm. Leave the Agent
+tool's `effort` parameter out, so that line applies unless
+`CLAUDE_CODE_EFFORT_LEVEL` is set (one exception: the max-effort offer in the
+failure ladder, and later dispatches of a feature that took it).
 
 Code Mode follows the session. In a session running Code Mode
 (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`, signalled by a session start line
@@ -374,8 +377,9 @@ which takes the feature off Code Mode for good.
     failed with a rate-limit or overload error, retry exactly once per
     feature, whichever worker hit it: resume the worker with SendMessage if
     it can be resumed; otherwise dispatch the same worker type with the
-    same brief and `model` parameter, saving uncommitted work first as under "Stopped by the
-    user". If it already committed work, replace the brief's branch and
+    same brief and `model` parameter (and `effort: "max"` if its roster
+    tier says `(max)`), saving uncommitted work first as under "Stopped by
+    the user". If it already committed work, replace the brief's branch and
     base lines with `crew/<slug>-r<N>` from its branch and name the
     original feature's base as its review base; if not, the brief stays
     unchanged (a taken branch name becomes `-r2` by the worker's step 1). This
@@ -461,15 +465,23 @@ which takes the feature off Code Mode for good.
        failure (those follow the Code Mode rule above); details below.
      - From the deep or deep+code tier: no climb (the same model and effort would only
        be a retry). Go to step 3, and offer as one of the options a fresh
-       deep-tier worker at `max` effort: the Agent tool has no effort
-       parameter, so that needs the user to set `effort: max` in
-       `<feature-crew root>/agents/feature-builder-deep.md` first
-       (`<feature-crew root>/agents/feature-builder-deep-code.md` for a
-       `-code` worker; it then
-       applies to every later dispatch of that agent until reverted, a plugin update
-       overwrites it, and a restart may be needed). Read that file's
-       `effort:` line before dispatching; never call a run max unless it
-       says max. Never offer a Fable worker.
+       deep-tier worker at `max` effort. Before offering it, check that
+       the Agent tool shows an `effort` parameter (it needs Claude Code
+       2.1.292 or later) and run `printenv CLAUDE_CODE_EFFORT_LEVEL` (no
+       output: unset). That variable takes precedence over the parameter.
+       If the parameter is missing, or the variable is set at all, do not
+       offer it: say that max is not available there, and why, in one line
+       (with the variable at `max`: the failed worker already ran at max).
+       Dispatch it only once the user picks it: a fresh
+       `feature-crew:feature-builder-deep`
+       (`feature-crew:feature-builder-deep-code` for a `-code` worker) with
+       `model: "opus"` and `effort: "max"`. The parameter overrides the
+       agent file's `effort:` line for that worker, resumes included; write
+       its roster tier as `deep (max)` (`deep+code (max)`). Every dispatch
+       for any other feature leaves the effort parameter out. Call the run
+       max only if you passed that parameter and `CLAUDE_CODE_EFFORT_LEVEL`
+       is not set to another level. The model check confirms the model, not
+       the effort. Never offer a Fable worker.
      The climb's brief is the original brief
      with two lines replaced: branch `crew/<slug>-deep`, base `crew/<slug>`
      (the branch the first worker actually reported; if it errored before
@@ -498,7 +510,8 @@ which takes the feature off Code Mode for good.
   Then say what it had done and propose the one next step: dispatch a new
   feature-builder on `crew/<slug>-r<N>` from the old branch, telling it to
   apply the patch with `git apply --index` and naming the original
-  feature's base as the base for its review step, on the same tier.
+  feature's base as the base for its review step, on the same tier (a
+  `(max)` one with `effort: "max"` again).
   Dispatch it once the user agrees, since they stopped the worker on
   purpose.
 - Permission prompts from workers appear in this session and name the worker;
@@ -511,7 +524,8 @@ which takes the feature off Code Mode for good.
   `crew/<slug>-deep` after an escalation; in general the feature's live
   branch) and new branch `crew/<slug>-r<N>`,
   and name the original feature's base in the brief as the base for its
-  review step, so its review covers the whole feature.
+  review step, so its review covers the whole feature. A `(max)` feature's
+  new worker is dispatched with `effort: "max"` too.
 
 ## Review and merge
 - Never merge crew branches, push, or delete branches unless the user asks.
