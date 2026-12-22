@@ -16,9 +16,9 @@ and hold a turn that edited four or more
 files without advice once at its end, with an instruction to get the change
 set reviewed before finishing. Since 1.9.0 the first session on a device also
 writes a short fallback policy block into your user-level CLAUDE.md, once
-(see [layer 3](#the-four-layers-in-increasing-reliability)). Same advisor workflow as
-[advisor-select](../advisor-select), but the advisor model is fixed to Fable
-and the consultation is enforced rather than left to judgment.
+(see [layer 3](#the-four-layers-in-increasing-reliability)). The advisor model
+defaults to Fable, and the consultation is enforced rather than left to
+judgment.
 
 ## Requirements
 
