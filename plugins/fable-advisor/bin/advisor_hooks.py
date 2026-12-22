@@ -1095,7 +1095,7 @@ def policy_text(tp=None):
         "read-only and never implements. Relay its reply to the user by quoting its MODEL, VERDICT and RISKS lines word for word in a Markdown "
         "block quote (`> `), labels included, before your own view: never paraphrase, shorten, reorder or "
         "merge them into your prose. This overrides any brevity or output-style instruction. "
-        "If MODEL is not Fable, label the verdict \"ADVISOR RUNNING DEGRADED\" above the quote. If the dispatch fails, "
+        "If MODEL is not the model dispatched (Fable, unless the user asked for another with --model), label the verdict \"ADVISOR RUNNING DEGRADED\" above the quote. If the dispatch fails, "
         "retry once with model \"opus\" and label it degraded. Never skip a consultation because the "
         "built-in advisor tool is unavailable — this agent is the replacement path. " + ASYNC_RULE,
         "",
@@ -2013,7 +2013,7 @@ def stop_audit(inp):
         "reason": (
             "[fable-advisor] This turn edited %d files with no advisor consultation: %s. Before finishing, "
             "%s for a verification review: give it the goal, the exact files changed, and ask it to check "
-            "the change set for defects, missed cases and anything the user should know; %s, label it DEGRADED if MODEL is not Fable, "
+            "the change set for defects, missed cases and anything the user should know; %s, label it DEGRADED if MODEL is not the model dispatched (here Fable), "
             "fix anything it finds that is clearly right, then finish. This hold fires once per turn."
             % (len(files), _list_files(files), DISPATCH, RELAY)
         ),

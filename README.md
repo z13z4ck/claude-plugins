@@ -59,8 +59,8 @@ sessions where Claude Code's built-in advisor tool is not attached (a Fable
 main model accepts only a Fable advisor, so a saved Opus advisor silently
 stops applying): the plugin dispatches Fable through the standard
 subagent mechanism instead, and degrades to Opus with a clear label if Fable
-itself is refused. On a session that already runs Fable, the value is a
-fresh-context, file-grounded second look rather than a capability jump.
+itself is refused. Whatever model the session runs, the value is a
+fresh-context, file-grounded second look, not a guaranteed capability jump.
 
 ```
 /plugin install fable-advisor@z13z4ck-plugins

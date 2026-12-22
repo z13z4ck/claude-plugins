@@ -54,7 +54,7 @@ defaults to Fable.
 
 Effort is set in the agent's frontmatter (`agents/advisor.md`); the default
 is `high`. Since 1.12.0 a Fable session raises it per call (see
-[When your session already runs on Fable](#when-your-session-already-runs-on-fable)). It was `xhigh` through 1.6.x,
+[What the advisor adds to your session](#what-the-advisor-adds-to-your-session)). It was `xhigh` through 1.6.x,
 when consultations were rare and opt-in; the enforcement hooks made them
 routine — one or two per substantive turn — and at that cadence the
 per-call cost is what matters, so 1.7.0 moved the default down one tier.
@@ -375,6 +375,8 @@ satisfies the stop audit for that turn. If that cadence is too much for a
 given project, `FABLE_ADVISOR_ENFORCE=nudge` keeps the reminders and drops
 the gates.
 
+1.20.1 corrects two wordings. The agent description and this README no longer call the advisor a step up for Opus and Sonnet sessions (see [What the advisor adds to your session](#what-the-advisor-adds-to-your-session)), and the injected policy and the stop hold label a verdict degraded when MODEL is not the model dispatched, so a model you chose with `--model` is no longer mislabelled. No gate, threshold, default model or effort change.
+
 1.20.0 adds `FABLE_ADVISOR_SILENT_AGENTS` (default `threat-crew:analyst,threat-crew:analyst-deep`, matched exactly): subagent types the hooks leave alone, with no worker policy, holds or nudges, and edits and dispatches that count for nobody; silent wins over `FABLE_ADVISOR_SUBAGENTS`. `/fable-advisor:status` shows the list. No change for any other agent type or for the main session.
 
 1.19.2 adds `bin/consult_triggers.py`, a read-only report that splits the consults in `events.log` into gated (within 15 minutes after a stop hold, worker hold or plan gate in the same session; `--window` changes it) and voluntary, with the verdicts per group. No hook, policy or agent change.
@@ -449,17 +451,21 @@ note are harness messages and get no nudge, bare `stuck` no longer reads as a
 stalled fix, and bare `audit` no longer reads as a review request (`audit
 this/the/my/our/it/that` still does).
 
-## When your session already runs on Fable
+## What the advisor adds to your session
 
-The advisor is a second opinion, not necessarily a stronger one. If your main
-session is on Opus or Sonnet, the advisor escalates to Fable. If your main
-session is itself on Fable, the advisor is the same model — what you get
-is a fresh-context, read-only, file-grounded review with none of the
-session's accumulated assumptions, which Anthropic's Fable guidance rates
-above self-critique. That is still worth it before large plans; just don't
-expect a capability jump.
+On any session model, the advisor is a fresh second opinion, not a guaranteed
+capability jump: a read-only, file-grounded review with none of the session's
+accumulated assumptions, which Anthropic's Fable guidance rates above
+self-critique. On an Opus or Sonnet session it also comes from a different
+model; on a Fable session it is the same model. Either way it is worth it
+before large plans. As of 2026-12-22 a step up cannot be promised:
+[Anthropic's launch post](https://www.anthropic.com/news/claude-opus-5-6)
+scores Opus 5.6 above Fable 5.2 on coding (FrontierCode 2.0 Main 57.6 vs 50.2,
+Terminal-Bench 4.1 73.0 vs 68.0), while its
+[model docs](https://platform.claude.com/docs/en/models/overview) still point
+to Fable 5.2 for demanding reasoning and long-horizon agentic work.
 
-So the advisor is never a shallower look than the session, 1.12.0's
+So that the advisor is never a shallower look than a Fable session, 1.12.0's
 PreToolUse hook gives a Fable session's advisor dispatches one effort level
 above the session's own, never below the frontmatter `high`: a session at
 `high` consults at `xhigh`, one at `xhigh` or `max` consults at `max`. It
@@ -493,9 +499,13 @@ changes.
 If Fable is unavailable or refused, the commands retry once on `opus` (or
 `sonnet`, if the model that failed was already `opus` via a `--model`
 override) and label the verdict "ADVISOR RUNNING DEGRADED" — a degraded
-verdict is never presented as Fable judgment. A dispatch that *succeeds* on
-the wrong model is caught by the MODEL line the advisor prints at the top of
-every verdict, and `/fable-advisor:health` treats "answered as another
+verdict is never presented as the judgment of the model you asked for. A
+dispatch that *succeeds* on the wrong model is caught by the MODEL line the
+advisor prints at the top of every verdict: the verdict is also degraded when
+that line reports a model other than the one dispatched. The commands dispatch
+Fable unless you pass `--model`, and a model chosen with `--model` is not
+degraded when it answers as itself; reviews the hooks ask for always dispatch
+Fable, so any other model there is degraded. In the same way, `/fable-advisor:health` treats "answered as another
 model" as degraded, not as operational. The injected policy carries the same
 rules, so autonomous consultations handle a degraded verdict the same way
 the commands do.
