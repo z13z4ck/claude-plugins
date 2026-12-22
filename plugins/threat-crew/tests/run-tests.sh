@@ -1297,7 +1297,7 @@ chmod +x "$WORK/p-crash/python3"
 OUT="$(env PATH="$WORK/p-crash" THREAT_CREW=on bash "$WORK/g-mark/bin/guard.sh" core <"$WORK/pl-ls" 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
 passed && [ -e "$WORK/retried" ] && ok "...while one that crashed is" || no "no retry after a crash" "$ERR"
 OUT="$(env PATH="$WORK/p-crash" THREAT_CREW=on bash "$GNO/guard.sh" core <"$WORK/pl-ls" 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
-denied && contains "$ERR" "python3 failed after 0 s, python3 failed after" && ok "...and a denial after two crashes names both" || no "crash not named" "$ERR"
+denied && contains "$ERR" "(python3 failed after " && contains "$ERR" " s, python3 failed after " && ok "...and a denial after two crashes names both" || no "crash not named" "$ERR"
 
 N=$((N + 1))
 P="$(payload Bash "{\"command\":\"python3 -I $GNO/extract.py dump --file $THREAT_CREW_STORE/$PE\"}")"
