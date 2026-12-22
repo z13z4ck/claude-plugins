@@ -299,10 +299,12 @@ the honest limits: [plugins/threat-crew](plugins/threat-crew/README.md).
   are not listed in Anthropic's plugin directory. Install them from this
   marketplace (`/plugin marketplace add z13z4ck/claude-plugins`).
 - Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`) is experimental and is
-  verified on Claude Code 2.1.341. From feature-crew 0.11.0, workers in a
+  verified on Claude Code 2.1.341, with long background commands probed on
+  2.1.355. From feature-crew 0.11.0, workers in a
   Code Mode session use Code Mode by default; from 0.14.0, frontend or
   browser-driven work (headless Chrome, Playwright and the like) goes to a
-  normal worker instead (see
+  normal worker instead; from 0.18.0, long test runs and dev servers stay in
+  Code Mode (see
   [plugins/feature-crew](plugins/feature-crew/README.md)). Code Mode is per
   session: a worker gets it only when the main session runs in Code Mode.
 

@@ -2473,6 +2473,14 @@ if grep -qF -- '- **0.17.0** — ' "$PLUGIN/README.md" &&
 else
   no "README describes rejected advisor points and carries the 0.17.0 entry"
 fi
+if grep -qF -- '- **0.18.0** — ' "$PLUGIN/README.md" &&
+  has_phrase "$PLUGIN/README.md" "Not checked live: the 0.18.0 policy and worker prompt themselves" &&
+  has_phrase "$PLUGIN/README.md" "A long full verify, a dev server or a watcher no longer sends a feature to the base agent" &&
+  grep -qF 'crew-roster.md' "$PLUGIN/README.md" && grep -qF '| `policy/orchestrator-failures.md` |' "$PLUGIN/README.md"; then
+  ok "README carries the 0.18.0 entry, the roster file, the policy files and what was not checked live"
+else
+  no "README carries the 0.18.0 entry, the roster file, the policy files and what was not checked live"
+fi
 # 0.8.0: verify-log runs carry a fixed header the orchestrator greps on DONE.
 for f in "$PLUGIN"/agents/feature-builder*.md; do
   if grep -qF '### crew-verify:' "$f" &&
