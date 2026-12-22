@@ -2364,6 +2364,78 @@ run_hook session-start '"source":"startup"'
 worker_hook subagent-start asl6 "$WK"
 ! contains "$(context_of "$HOOK_OUT")" "threat-crew" && ok "silent list leaves the worker policy unchanged" || no "worker policy names the silent list" "$(context_of "$HOOK_OUT")"
 
+# =============================================================================
+section "second-opinion wording (1.20.1): no stronger-model claim, degraded means not the dispatched model"
+# Prose wraps, so compare with whitespace collapsed.
+flat() { tr -s '[:space:]' ' ' <"$1"; }
+ROOT="$BIN/.."
+adv="$(flat "$ROOT/agents/advisor.md")"
+rme="$(flat "$ROOT/README.md")"
+! contains "$adv" "stronger model than the session may run on" && ! contains "$adv" "top-tier model" && ! contains "$adv" "smaller model" \
+  && ok "advisor.md does not claim a stronger model than the session" || no "advisor.md still claims a stronger model"
+contains "$adv" "description: >- Read-only second opinion from a fresh context" && contains "$adv" "not a guaranteed capability jump" \
+  && ok "advisor description leads with the fresh, read-only second opinion" || no "advisor description leads with something else"
+contains "$adv" "ExitPlanMode is denied until the plan was sent here and the verdict is back" && contains "$adv" "a turn that edits 4+ files with no consultation is held" \
+  && contains "$adv" "two failed fix attempts on the same bug" && ok "advisor description keeps the triggers and gate sentences" || no "triggers or gates lost"
+! printf '%s' "$adv" | grep -qE '(Opus|Sonnet|Fable) [0-9]' && ok "advisor.md names no model version" || no "advisor.md names a model version"
+! contains "$rme" "escalates to Fable" && contains "$rme" "a fresh second opinion, not a guaranteed capability jump" \
+  && ok "README promises Opus and Sonnet sessions a second opinion, not a step up" || no "README still promises a step up"
+contains "$rme" "](#what-the-advisor-adds-to-your-session)" && grep -q '^## What the advisor adds to your session$' "$ROOT/README.md" \
+  && ! contains "$rme" "#when-your-session-already-runs-on-fable" && ok "README section link matches its heading" || no "README section anchor broken"
+contains "$rme" "reports a model other than the one dispatched" && contains "$rme" "chosen with \`--model\` is not degraded" \
+  && ok "README states the degraded rule" || no "README degraded rule missing"
+new_transcript sow1
+run_hook session-start '"source":"startup"'
+ctx="$(context_of "$HOOK_OUT")"
+! contains "$ctx" "If MODEL is not Fable" && contains "$ctx" "If MODEL is not the model dispatched (Fable, unless the user asked for another with --model), label the verdict \"ADVISOR RUNNING DEGRADED\"" \
+  && ok "policy: degraded means MODEL is not the model dispatched" || no "policy degraded rule wrong" "$ctx"
+contains "$ctx" "retry once with model \"opus\" and label it degraded" && ok "policy: the opus retry is still degraded" || no "opus retry rule lost" "$ctx"
+! printf '%s' "$ctx" | grep -qE '(Opus|Sonnet|Fable) [0-9]' && ok "policy names no model version" || no "policy names a model version" "$ctx"
+t_prompt "implement"; t_edit a.py; t_edit b.py; t_edit c.py; t_edit d.py
+run_hook stop-audit '"stop_hook_active":false'
+r="$(jget "$HOOK_OUT" reason)"
+! contains "$r" "if MODEL is not Fable" && contains "$r" "label it DEGRADED if MODEL is not the model dispatched (here Fable)" \
+  && ok "stop hold: a hook-driven review not answered by the dispatched Fable is degraded" || no "stop hold degraded rule wrong" "$r"
+
+# =============================================================================
+section "judging advisor points (1.21.0): a worker judges each point; a rejection is visible"
+JR='On the advisor'\''s verdict, check each point against the code: fix the ones that hold, inside your scope, and commit; leave the ones that do not hold unfixed and list each in your final report as `rejected: <point> — <evidence>`'
+JD='A point you cannot disprove counts as one that holds.'
+judged() {  # label, text
+  contains "$2" "$JR" && contains "$2" "a file:line or a check's output" && contains "$2" "$JD" && ! contains "$2" "Fix what it flags" \
+    && ok "$1 tells the worker to judge each point and list rejections" || no "$1 lacks the judging rule" "$2"
+}
+new_worker jp1 ajp1
+worker_hook subagent-start ajp1 "$WK"
+judged "worker policy" "$(context_of "$HOOK_OUT")"
+new_worker jp2 ajp2
+in_worker t_prompt "Build it"
+for f in a.py b.py c.py d.py; do in_worker t_edit "$f"; done
+worker_hook subagent-stop ajp2 "$WK" '"stop_hook_active":false'
+r="$(jget "$HOOK_OUT" reason)"
+judged "first-review hold" "$r"
+contains "$r" 'rejected points under `open:`' && contains "$r" '`— rejected: <count>, see open`' \
+  && ok "first-review hold places rejections in the DONE block" || no "first-review hold lacks the DONE-block format" "$r"
+new_worker jp3 ajp3
+in_worker t_prompt "Build it"
+for f in a.py b.py c.py d.py; do in_worker t_edit "$f"; done
+in_worker t_review
+for f in e.py f.py g.py h.py; do in_worker t_edit "$f"; done
+worker_hook subagent-stop ajp3 "$WK" '"stop_hook_active":false'
+r="$(jget "$HOOK_OUT" reason)"
+contains "$r" "crew-fix.diff" && ok "jp3 reaches the post-review-fix hold" || no "jp3 did not reach the fix-diff hold" "$r"
+judged "post-review-fix hold" "$r"
+contains "$r" 'rejected points under `open:`' && contains "$r" '`— rejected: <count>, see open`' \
+  && ok "post-review-fix hold places rejections in the DONE block" || no "post-review-fix hold lacks the DONE-block format" "$r"
+contains "$rme" "1.21.0 has workers judge" && contains "$rme" "a point the worker cannot disprove counts as one that holds" \
+  && ok "README carries the 1.21.0 note" || no "README 1.21.0 note missing"
+new_transcript jp4
+t_prompt "implement"; t_edit a.py; t_edit b.py; t_edit c.py; t_edit d.py
+run_hook stop-audit '"stop_hook_active":false'
+r="$(jget "$HOOK_OUT" reason)"
+contains "$r" "(here Fable), fix anything it finds that is clearly right, then finish. This hold fires once per turn." && ! contains "$r" "rejected:" && ! contains "$r" "disprove" \
+  && ok "main-session hold is unchanged" || no "main-session hold changed" "$r"
+
 ! grep -q "event=hook-error" "$FABLE_ADVISOR_HOME/events.log" && ok "no hook failed open during the suite" || no "a hook errored" "$(grep "event=hook-error" "$FABLE_ADVISOR_HOME/events.log" | head -3)"
 
 # =============================================================================

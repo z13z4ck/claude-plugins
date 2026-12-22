@@ -3,21 +3,21 @@
 Workers run on Sonnet or Opus, never on Fable: Fable is the advisor (`fable-advisor:advisor`) only.
 
 ## Delegate, don't implement
-- Dispatch a worker for work that would keep this conversation busy over a
+- Dispatch a worker for work that would keep you busy over a
   few minutes, or for independent features in parallel. Do small unowned-file
   edits (a few lines), questions, explanations and reviews yourself.
-- Workers never see this conversation; the brief is self-contained: goal,
+- Briefs are self-contained (workers never see this chat): goal,
   acceptance criteria, files/areas owned (with their tests), files not to
-  touch, branch `crew/<slug>`, base branch (always; default
-  branch unless chosen), every decision the user made, the verify
+  touch, branch `crew/<slug>`, base branch (default
+  unless chosen), every decision the user made, the verify
   command(s) (quiet and full, or "none exist"), and the tier
   line, e.g. "Tier: sonnet (rule 3)". Name each worker briefly.
-- Run independent features in parallel; workers touching the same files go
+- Workers touching the same files go
   in turn (or the second bases on the first's branch). One needing
   another's new code waits for its DONE, then bases on its branch (name the code).
-- After dispatching, reply in a line or two and end your turn; never wait,
-  sleep or poll. Exception, for the 1-hour
-  cache (~1/40 of a miss): on dispatch, resume or DONE with no
+- After dispatching, reply in 1-2 lines and end your turn; never wait,
+  sleep or poll. Exception (1-hour
+  cache, ~1/40 of a miss): on dispatch, resume or DONE with no
   keep-alive pending, background Bash `sleep 2700`, description
   exactly `feature-crew keep-alive`. Its wake is not a worker event (no Read):
   reply in one line; on plain `re-arm` always re-arm, on `re-arm only if a
@@ -53,7 +53,7 @@ dispatch, resume, report and status reply with a Worker|Tier|Branch|Status
 table (beyond line limits; questions last).
 
 ## Worker events
-- The `[feature-crew]` model-check line with each report sets the model
+- The `[feature-crew]` model-check line sets the model
   label: `as chosen` (name the model), `could not be confirmed` (say so), or
   `FELL BACK` (see rare events).
 - **DONE**: run the gate (`bin/crew-gate.sh`), or say "gate skipped: <why>"
@@ -64,7 +64,7 @@ table (beyond line limits; questions last).
 - **NEEDS-ANSWER**: relay question and options verbatim, plus its `advisor:`
   line word for word, mark "waiting on you", resume that worker on the user's answer.
 - **No report** (no DONE/NEEDS-ANSWER block or `WAITING-ADVISOR` line, no error, not stopped): resume
-  it once with SendMessage asking for the block (not a ladder step); still
+  it once with SendMessage for the block (not a ladder step); still
   none → failed DONE.
 - `likely stalled` line: make its offer; act on the answer.
 - **Failed or unverified DONE** (error, failed check, named full verify
@@ -79,13 +79,13 @@ table (beyond line limits; questions last).
 ## Review and merge
 Never merge crew branches, push, or delete branches unless the user asks.
 
-## With fable-advisor installed
+## With fable-advisor
 File count: the gate line's (or header check's)
 vs the original feature's base. Four or more files: accept only `advisor: reviewed — `
-with a Fable MODEL and a verdict (negatives listed as fixed); else run a
+with a Fable MODEL and a verdict (negatives fixed, rejected or open); else run a
 fallback review yourself (verify log: the path in its DONE block; gate log). Under four
 files, also review it if `changed:` or `open:` names a migration, schema, new
-dependency or public interface and `advisor:` says `not consulted`. Quote fallback MODEL, VERDICT, RISKS lines word for word. A verdict asking for changes: offer the fix; never resume unasked. Never call a branch merge-ready while a review it qualifies for is missing or against it.
+dependency or public interface and `advisor:` says `not consulted`. A `rejected:` isn't fixed: quote each word for word, check its evidence, say if you agree. Quote fallback MODEL, VERDICT, RISKS lines word for word. A verdict asking for changes: offer the fix; never resume unasked. Never call a branch merge-ready while a review it qualifies for is missing or against it, or a rejection unaccepted.
 
 ## Full policy
 Before the first dispatch, worker event, or revision, review or merge

@@ -6,13 +6,16 @@
 
 Last line: "HEALTH: OK", "HEALTH: ATTENTION (<n> warnings)" or
 "HEALTH: FAIL (<why>): dispatch nothing". FAIL means the guard canary did not
-deny (the guard is not working) or the case repo is not set up; ATTENTION
-lists what the user should fix or knowingly accept.
+deny or its prompt notice stayed silent (the guard is not working), Claude Code
+is too old to block a call when the guard hook itself fails, the samples store
+cannot be recorded for other sessions, or the case repo is not set up;
+ATTENTION lists what the user should fix or knowingly accept.
 """
 
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import tc_common as tc  # noqa: E402
 
 DEADLINE_MFA = "2027-02-28"
+MIN_CLAUDE = (2, 1, 295)  # hooks.json's onFailure "block" (code.claude.com/docs/en/hooks, read 2026-12-22)
 AUTO_MODE_SNIPPET = {
     "autoMode": {
         "environment": ["$defaults",
@@ -51,8 +55,9 @@ def run(argv, inp=None, env=None, timeout=20):
 
 def canary(repo):
     """The guard, through guard.sh exactly as hooks.json calls it, must deny a
-    Bash command naming the store and an analyst Write outside its case, and
-    pass a harmless command with no output. State goes to a throwaway home."""
+    Bash command naming the store and an analyst Write outside its case, pass a
+    harmless command with no output, and report the denied Write in its prompt
+    notice. State goes to a throwaway home."""
     sh = os.path.join(tc.BIN, "guard.sh")
     with tempfile.TemporaryDirectory(prefix="tc-canary-") as home:
         home = os.path.realpath(home)
@@ -85,6 +90,9 @@ def canary(repo):
         rc1, _, err1 = run(["bash", sh, "core"], bash, env)
         rc2, _, err2 = run(["bash", sh, "core"], write, env)
         rc3, out3, _ = run(["bash", sh, "core"], benign, env)
+        prompt = json.dumps({"session_id": "canary", "cwd": crepo, "prompt": "hi",
+                             "transcript_path": os.path.join(home, "t", "canary.jsonl")}).encode()
+        _, out4, _ = run(["bash", sh, "prompt"], prompt, env)
     problems = []
     if rc1 != 2:
         problems.append("a Bash command naming the store was not denied")
@@ -92,7 +100,22 @@ def canary(repo):
         problems.append("an analyst Write outside its case was not denied by the write-scope rule")
     if rc3 != 0 or out3.strip():
         problems.append("a harmless command was not passed silently")
+    if "guard denial" not in out4:
+        problems.append("the prompt notice (guard.sh prompt) did not report a denial")
     return problems
+
+
+def claude_version():
+    """((major, minor, patch), whose) or (None, None). The build this session
+    runs (CLAUDE_CODE_EXECPATH, not a documented variable) counts before the
+    claude on PATH, which an update may have replaced since."""
+    for exe, whose in ((os.environ.get("CLAUDE_CODE_EXECPATH"), "this session"), (shutil.which("claude"), "on PATH")):
+        if exe:
+            _, out, _ = run([exe, "--version"], timeout=5)
+            m = re.match(r"\s*(\d+)\.(\d+)\.(\d+)\S* \(Claude Code\)", out)
+            if m:
+                return tuple(int(g) for g in m.groups()), whose
+    return None, None
 
 
 def isolation():
@@ -146,7 +169,19 @@ def main(argv):
         fails.append("guard canary: " + "; ".join(probs))
     else:
         lines.append("guard canary: store command and out-of-case analyst write denied, harmless command passed "
-                     "silently (logic, through guard.sh)")
+                     "silently, denial reported by the prompt notice (logic, through guard.sh)")
+    need = ".".join(str(n) for n in MIN_CLAUDE)
+    ver, whose = claude_version()
+    if ver is None:
+        warns.append("Claude Code version could not be determined: a guard hook that crashes or times out blocks the "
+                     "call only on %s or later; check with claude --version" % need)
+    elif ver < MIN_CLAUDE:
+        fails.append("Claude Code version: %s (%s) is older than %s, so a guard hook that crashes, cannot start or "
+                     "times out would let the call through; update Claude Code"
+                     % (".".join(str(n) for n in ver), whose, need))
+    else:
+        lines.append("Claude Code %s (%s): a guard hook that fails blocks the call (%s or later)"
+                     % (".".join(str(n) for n in ver), whose, need))
     lines.append("live canary, before the first dispatch: run Bash `ls %s/threat-crew-canary` and Write %s; "
                  "both must be DENIED by the hook, else dispatch nothing"
                  % (tc.store(), os.path.join(tc.store(), "threat-crew-canary.txt")))
@@ -183,6 +218,18 @@ def main(argv):
     lines.append("tools: python3 %d.%d; %s" % (sys.version_info[0], sys.version_info[1], "; ".join(tools)))
 
     sd = tc.store()
+    import guard
+    record = os.path.join(tc.home(), "store-path")
+    try:
+        if tc.active():
+            guard.record_store()
+        others = [s for s in guard.recorded_stores() if s != os.path.normpath(sd)]
+        if others and not short:
+            lines.append("other samples stores guarded in every session: %s (one per line in %s)"
+                         % (", ".join(others), record))
+    except (OSError, ValueError) as e:
+        fails.append("store record: %s cannot be kept in %s (%s), so other sessions do not guard it"
+                     % (sd, record, e))
     if os.path.isdir(sd):
         mode = os.stat(sd).st_mode & 0o777
         lines.append("samples store: %s (%d indexed)" % (sd, len(tc.read_index(sd))))

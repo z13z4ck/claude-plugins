@@ -13,23 +13,27 @@ No commands to learn. Install, enable in a project, and talk normally.
 
 - **A git work tree.** Workers run in git worktrees; outside one the plugin
   stays inactive.
-- **bash and git** for the SessionStart hook (Git Bash on Windows).
+- **bash and git** for the SessionStart hook.
 - **Python 3** for the model check. Without it there is no check, and the
   main session reports each worker's model as not confirmed.
 - **Subagent spawning allowed** in the orchestrator session: workers are
   subagents and the advisor runs one level below them, so
   `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` must not be 1 (at 1 workers cannot
   reach the advisor and report `advisor: not consulted`).
+- **Claude Code 2.1.292 or later (optional)** for the max-effort offer,
+  which uses the Agent tool's `effort` parameter. On an older version the
+  orchestrator says max is not available.
 - **fable-advisor (optional)** for the advisor and its enforcement inside
-  workers: 1.14.0 or later. Every worker waits on an async verdict, and
+  workers: 1.21.0 or later, so its worker hold and the worker prompt agree on
+  how to treat advisor points; 1.14.0 is the oldest version that works. Every worker waits on an async verdict, and
   1.14.0 is the first version that waits with it and enforces the `-code`
   workers.
 - **Code Mode (optional)**, for [Code Mode per worker](#code-mode-per-worker):
   - `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in the `env` block of your user
     `settings.json` or in the shell that starts `claude` (project settings
     ignore it);
-  - Claude Code 2.1.323 or later, on Opus 5.5, Sonnet 5.5, Haiku 5.5 or
-    Fable 5.2;
+  - Claude Code 2.1.323 or later, on Opus 5.5, Sonnet 5.5, Haiku 5.5,
+    Fable 5.2 or a later model;
   - not available in the VS Code panel, the Desktop app, cloud sessions or
     `claude -p`;
   - per-worker Code Mode was verified live on Claude Code 2.1.341 only;
@@ -41,7 +45,7 @@ No commands to learn. Install, enable in a project, and talk normally.
 
 | Component | Purpose |
 |---|---|
-| `agents/feature-builder.md` | The worker, opus tier (the default): `background: true`, `isolation: worktree`, `model: opus`, `effort: medium`, `disallowedTools: REPL` (Code Mode off). Branches as `crew/<slug>`, stays in its assigned files, plans a check per acceptance criterion before coding, consults `fable-advisor:advisor` itself when installed, runs its checks into a log outside the tree, commits, and ends with a fixed `DONE` or `NEEDS-ANSWER` block that carries `model:` and `advisor:` lines. |
+| `agents/feature-builder.md` | The worker, opus tier (the default): `background: true`, `isolation: worktree`, `model: opus`, `effort: medium`, `disallowedTools: REPL` (Code Mode off). Branches as `crew/<slug>`, stays in its assigned files, plans a check per acceptance criterion before coding, consults `fable-advisor:advisor` itself when installed, runs its checks into a log outside the tree, commits, and ends with a fixed `DONE` or `NEEDS-ANSWER` block that carries `model:` and `advisor:` lines. It checks each advisor point against the code instead of just obeying it, and lists a rejected one under `open:`. |
 | `agents/feature-builder-sonnet.md` | The sonnet tier: the same prompt at `model: sonnet`, `effort: medium`, for well-scoped briefs (see [Model routing](#model-routing)). |
 | `agents/feature-builder-deep.md` | The deep tier: the same prompt at `model: opus`, `effort: xhigh`. Dispatched first for briefs with a deep trigger, and as the one climb when a sonnet- or opus-tier worker still fails its checks after one resume. Plugin agent files cannot share text, so the tiers are copies: keep all six worker files identical apart from `name`, `description`, `model`, `effort` and `disallowedTools` — `tests/run-tests.sh` fails if they drift. |
 | `agents/feature-builder-code.md`, `-sonnet-code.md`, `-deep-code.md` | The Code Mode variants of the three tiers: the same prompt, model and effort, without `disallowedTools`, so in a Code Mode session they keep the REPL tool. Dispatched by default in a Code Mode session, except for frontend or browser-driven work, elsewhere only when you ask for Code Mode (see [Code Mode per worker](#code-mode-per-worker)). |
@@ -80,15 +84,18 @@ it is active into an orchestrator. Either install with project scope, or set
 - **A worker hits a product decision:** it commits, ends with `NEEDS-ANSWER`;
   the main session shows you the question and options. You answer; the main
   session resumes the same worker with `SendMessage`.
-- **A worker finishes:** you get branch, files changed, what it reports it
-  ran, its advisor verdict, and open items.
+- **A worker finishes:** the gate re-runs the brief's full verify command, then
+  you get branch, files changed, the gate result, what the worker reports it ran, its advisor verdict, and open items. A point of the advisor's that the
+  worker rejected is quoted to you word for word, with whether the main
+  session agrees with its evidence.
 - **With `fable-advisor` installed, workers consult it themselves:** before
   design decisions their brief doesn't settle, after two failed fixes, and
   for a verification review of their own diff when it touches 4+ files. They
   are the only ones who can — the advisor reads files by path, and the
   branch's files exist only in the worker's worktree. The main session checks
   each 4+-file DONE for a Fable verdict and runs the review itself, against
-  the worker's worktree, if it is missing, degraded or unaddressed. A worker
+  the worker's worktree, if it is missing, degraded or unaddressed (a
+  negative point that is neither fixed, rejected nor listed as open). A worker
   waiting for a verdict may end its turn with `WAITING-ADVISOR <id>`; the
   main session leaves it running and says at most one line.
 - **A worker's checks fail (or a named verify command wasn't run):** the main session resumes it
@@ -98,7 +105,8 @@ it is active into an orchestrator. Either install with project scope, or set
   one from that feature's branch.
 - **Merging:** never automatic. Ask the main session to review a branch; it
   won't call a branch ready while an advisor review it qualifies for is
-  missing or negative.
+  missing or negative, nor, when a worker rejected an advisor point, until
+  you accept the rejection.
 - **Resuming the session later:** workers from the old conversation are gone.
   The session note lists the `crew/*` branches that exist, and the main
   session offers to continue unfinished ones from their branches.
@@ -136,7 +144,10 @@ Every dispatch also passes the tier's model alias as the Agent `model`
 parameter, so the model holds even if a build ignores the agent file's pin.
 The alias cannot carry effort, though: the deep and opus tiers both pass
 `opus` and differ only by the agent file's `effort:` line, which the model
-check does not confirm (it checks the model, not the effort).
+check does not confirm (it checks the model, not the effort). Dispatches
+pass no `effort` parameter, so the file's level holds unless
+`CLAUDE_CODE_EFFORT_LEVEL` is set; the one exception is the max-effort offer
+under the escalation ladder.
 
 - **Model check.** A worker's own `model:` line is informational. When a
   worker's completion reaches the main session, the `UserPromptSubmit` hook
@@ -301,7 +312,8 @@ for the advisor alone.
   once (one batched Grep/Glob/Read round) for the owned files, a pattern to
   copy and the verify commands, and marks sibling callers in or out of
   scope. A feature that needs another's code is queued until that one's
-  DONE, then bases on the branch it names.
+  DONE (and, if it rejected an advisor point, until you accept that), then
+  bases on the branch it names.
 - **Escalation ladder.** When a verify command the brief named (the full
   one) was not run or failed, or the worker errors: (1) the main session
   resumes that worker once with the failure evidence; (2) if it fails again
@@ -311,11 +323,14 @@ for the advisor alone.
   deep-tier worker does not climb (the same model and effort would only be
   a retry); (3) the main session stops and asks you, offering a fresh
   deep-tier worker at `max` effort as one option after a deep-tier failure
-  (you set `effort: max` in `<feature-crew root>/agents/feature-builder-deep.md`,
-  or `feature-builder-deep-code.md` for a `-code` worker, for it, since the
-  Agent tool has no effort parameter; that applies to every later dispatch
-  of that agent until you revert it, a plugin update overwrites
-  it, and a restart may be needed). A worker that fell back but passed its checks
+  (if you pick it, it dispatches `feature-builder-deep`, or
+  `feature-builder-deep-code` for a `-code` worker, with `effort: "max"` on
+  the Agent call; that needs Claude Code 2.1.292 or later, and the offer is
+  not made while `CLAUDE_CODE_EFFORT_LEVEL`, which takes precedence, is
+  set; that worker gets `crew/<slug>-r<N>` from the feature's live branch
+  and the climb's brief, and if it fails too, the main session stops and
+  asks you, with no further resume or dispatch). A
+  worker that fell back but passed its checks
   is reported with the label, not stopped. Steps 1 and 2
   happen without asking; at most one model climb happens per feature.
   Failures already present on the base branch that the brief didn't ask
@@ -534,6 +549,19 @@ folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=on` tu
 - Workers reach the advisor as a nested subagent (worker = layer 1, advisor =
   layer 2). `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1` turns that off; workers
   then report `advisor: not consulted` and the main session reviews instead.
+- **A worker may reject an advisor point, visibly.** It checks each point
+  against the code, fixes the ones that hold (a point it cannot disprove
+  counts as holding), and lists each other one under `open:` as
+  `rejected: <point> — <evidence>`, the evidence being a file:line or a
+  check's output; the `advisor:` line then ends `rejected: <count>, see
+  open`. A rejected point never counts as fixed: the main session quotes it
+  to you word for word, checks the evidence against the branch and says
+  whether it agrees. A rejection alone needs no fallback review, but the
+  branch is not ready to merge until you accept the rejection. If the point
+  does hold, the main session offers to resume the worker to fix it. Until
+  you accept, the roster row says `rejection pending` and features queued
+  behind that branch stay held. A DONE with fewer `rejected:` entries than
+  its `advisor:` line counts gets the fallback review.
 - The main session checks the worker's review on every 4+-file DONE, but on
   smaller changes it only catches a skipped design consultation when the
   DONE names a migration, schema, new dependency or public interface.
@@ -584,6 +612,8 @@ model check; the worker agents stay available for explicit use.
 
 ## Changelog
 
+- **0.17.0** — Workers check each advisor point instead of fixing whatever it flags. A worker fixes the points that hold (one it cannot disprove counts as holding) and lists each other one under `open:` as `rejected: <point> — <evidence>`; the `advisor:` line gains `[— rejected: <count>, see open]`. The orchestrator quotes each rejection word for word, checks its evidence against the branch, says whether it agrees, and does not call the branch ready to merge until you accept it; a rejected point never counts as fixed, and a negative point that is neither fixed, rejected nor open still gets the fallback review. While a rejection is pending the roster row says so and queued dependent features are held; a short `rejected:` count gets the fallback review. Why: Anthropic's Opus 5.6 guidance notes that the model can take another agent's warning as a rule. Also, the max-effort worker offered after a deep-tier failure now has a stated branch (`crew/<slug>-r<N>` from the live branch), brief (the climb's) and stop (if it fails too, ask you).
+- **0.16.0** — The max-effort offer passes `effort: "max"` on the Agent call. After a deep-tier failure, picking the offer dispatches a fresh `feature-builder-deep` (or `-deep-code` for a `-code` worker) with `model: "opus"` and `effort: "max"`; no agent file is edited, and nothing needs reverting or a restart. It needs Claude Code 2.1.292 or later (on older versions the orchestrator says max is not available), and `CLAUDE_CODE_EFFORT_LEVEL` takes precedence over the parameter, so the offer is not made while it is set. Every other dispatch leaves the parameter out and runs at the level in its agent file, unless that variable is set.
 - **0.15.0** — A deterministic DONE gate. New `bin/crew-gate.sh` (bash and git only): on every DONE whose brief named a full verify command, the orchestrator re-runs that command itself at the branch's committed head, in the worker's worktree or a temporary fresh checkout, with a timeout, and gets one `GATE: PASS` / `GATE: FAIL` line (exit code or timeout, uncommitted changes, worktree not at the branch head, no such branch; the changed-file count for the advisor's four-file rule; the log path and last failure line). The command's output goes only to `/tmp/crew/<slug>/crew-gate.log`. `GATE: FAIL` goes to the failure ladder; uncommitted changes, a worktree not at the branch head, no such branch and a gate timeout get one resume of the worker, then the user, never a climb; a failure the worker calls pre-existing is confirmed with `--on-base`. The report now says "gate re-ran <command>: PASS" instead of "reported", and the roster row `done (gate PASS @ <head>)`. The gate is skipped (and the report says so) when the brief names no full verify command, the verify runs over ~8 minutes (so it would not finish inside the orchestrator's `--timeout 540` gate call) or needs a dev server or watcher, or it is a browser check; the old header grep stays as that fallback, without its header-count bookkeeping. Workers are told to commit before their final full run and leave `git status` clean at DONE. Why: a scan of 59 past DONE reports found no false DONE, but several final verify runs were made on a dirty tree (the committed head was never tested) and one log had no run headers at all; the gate closes those process gaps. The idea of scripts, not the agent's word, deciding whether a branch works comes from a "software factory" project's gate; this is an independent implementation.
 - **0.14.0** — Code Mode for backend work, the base agents for frontend work. In a Code Mode session the orchestrator still dispatches each tier's `-code` agent for backend work (APIs, services, DB access, CLIs, libraries, scripts, infra), but picks the base agent up front for frontend work or any feature whose checks need a browser (headless Chrome or Chromium, Playwright, Puppeteer, Cypress, Selenium, Claude in Chrome, screenshots), with a one-line note; a separable full-stack feature may be split into a `-code` backend worker and a base frontend worker. An explicit request for Code Mode still wins. The failure ladder's Code Mode exit, renamed "Code Mode verify timeout or browser failure", also re-dispatches on the base agent a first `-code` worker whose browser tooling did not work under Code Mode, and step 2 no longer climbs such a worker to deep-code. A first `-code` worker that reports a browser check blocked or not run (in a DONE or a NEEDS-ANSWER) goes to that rule too, and an unclear cause is presumed to be Code Mode; as with a timeout, that re-dispatch is the feature's one ladder step. A split full-stack feature's halves are separate features; a feature of unclear area with no browser check counts as backend. The `-code` agents' and `feature-builder`'s descriptions name the exception. Sessions without Code Mode are unchanged.
 - **0.13.0** — The refresher is off by default (`FEATURE_CREW_REFRESH=on` enables it): the core policy is re-injected after compaction and current models keep rules stated once. Found in the 2026-12-14 harness audit.
@@ -641,7 +671,8 @@ model check; the worker agents stay available for explicit use.
   check adds a "waiting on its advisor" line for it (no check, no ledger
   row; a report in the same prompt wins), and misrouted notices are
   forwarded only to the worker waiting on that agent id. For a deep-code
-  worker the max-effort offer names `feature-builder-deep-code.md`. The
+  worker the max-effort offer names `feature-builder-deep-code.md` (the
+  agent type `feature-builder-deep-code` since 0.16.0). The
   SessionStart hook turns keep-alive off in a Code Mode session
   (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` 1/true/yes/on, any case), where
   background Bash is refused. New [Requirements](#requirements) section.
@@ -738,7 +769,8 @@ model check; the worker agents stay available for explicit use.
   `high`, and is dispatched with `model: "opus"`. Routing is unchanged
   (the "fable trigger" is now the "deep trigger"); a user asking for Fable
   gets the deep tier and is told Fable is advisor-only. After a deep-tier
-  failure the manual option is `effort: max` in the deep agent file. The
+  failure the manual option was `effort: max` in the deep agent file
+  (replaced in 0.16.0 by the Agent call's `effort` parameter). The
   model check expects Opus for the deep tier and reports
   `FELL BACK: requested opus (deep tier), ...` on any other model, Fable
   included; a worker that ran on Fable is called out to you as a worker
