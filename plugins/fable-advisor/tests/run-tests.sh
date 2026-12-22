@@ -1746,6 +1746,31 @@ st_edits stz6 claude-fable-5-1; FABLE_ADVISOR_ENFORCE=nudge run_hook edit-watch 
 contains "$(context_of "$HOOK_OUT")" "4 distinct files" && ok "nudge mode on Fable: the edit nudge stays" || no "nudge mode lost the edit nudge on Fable" "$HOOK_OUT"
 st_edits stz3 claude-fable-5-1; FABLE_ADVISOR_STOP_AUDIT=1 run_hook prompt "\"prompt\":$(json_str "ok carry on")"
 contains "$(context_of "$HOOK_OUT")" "distinct files have been edited" && ok "STOP_AUDIT=1 on Fable: the pending-edits line is back" || no "STOP_AUDIT=1 lost the nag" "$HOOK_OUT"
+# Decision and plan nudges follow the gates; stalled and review stay.
+nudge_on() { new_transcript "$1"; t_model "$2"; run_hook prompt "\"prompt\":$(json_str "$3")"; }
+Q_DEC="should we use redis or postgres for the queue?"; Q_PLAN="refactor the auth module into its own package"
+for m in claude-fable-5-2 claude-mythos-5-2; do
+  nudge_on "snd-$m" "$m" "$Q_DEC"; d="$HOOK_OUT"; nudge_on "snp-$m" "$m" "$Q_PLAN"
+  [ -z "$d$HOOK_OUT" ] && ok "$m: no decision or plan nudge" || no "$m still nudged" "$d$HOOK_OUT"
+done
+nudge_on snr claude-fable-5-2 "review this diff before I merge"
+contains "$(context_of "$HOOK_OUT")" "review or second opinion" && ok "Fable: a review request is still nudged" || no "review nudge lost on Fable" "$HOOK_OUT"
+nudge_on sns claude-fable-5-2 "still broken, same error"
+contains "$(context_of "$HOOK_OUT")" "stalled fix" && ok "Fable: a stalled fix is still nudged" || no "stalled nudge lost on Fable" "$HOOK_OUT"
+nudge_on snm1 claude-fable-5-2 "should we review this diff again?"
+contains "$(context_of "$HOOK_OUT")" "review or second opinion" && ok "Fable: a decision prompt that also asks for a review gets the review nudge" || no "decision+review on Fable" "$HOOK_OUT"
+nudge_on snm2 claude-fable-5-2 "still broken, should we rewrite it?"
+contains "$(context_of "$HOOK_OUT")" "stalled fix" && ok "Fable: a decision prompt about a stalled fix gets the stalled nudge" || no "decision+stalled on Fable" "$HOOK_OUT"
+nudge_on snm3 claude-fable-5-2 "should we refactor the auth module?"
+[ -z "$HOOK_OUT" ] && ok "Fable: a decision and planning prompt gets no nudge" || no "decision+plan on Fable" "$HOOK_OUT"
+run_hook status ''
+contains "$HOOK_OUT" "prompt nudges on for stalled fixes and reviews only" && ok "status on Fable says which nudges are left" || no "status nudges on Fable" "$HOOK_OUT"
+nudge_on sno claude-opus-5-6 "$Q_DEC"
+contains "$(context_of "$HOOK_OUT")" "decision between options" && ok "Opus: the decision nudge stays" || no "decision nudge lost on Opus" "$HOOK_OUT"
+FABLE_ADVISOR_PROMPT_NUDGE=1 nudge_on sn1 claude-fable-5-2 "$Q_DEC"
+contains "$(context_of "$HOOK_OUT")" "decision between options" && ok "PROMPT_NUDGE=1 on Fable: the decision nudge is back" || no "PROMPT_NUDGE=1 ignored" "$HOOK_OUT"
+FABLE_ADVISOR_ENFORCE=nudge nudge_on snn claude-fable-5-2 "$Q_DEC"
+contains "$(context_of "$HOOK_OUT")" "decision between options" && ok "nudge mode on Fable: the decision nudge stays" || no "nudge mode lost it" "$HOOK_OUT"
 new_transcript stnu; t_model claude-fable-5-1; t_prompt "plan it"; t_enter_plan
 FABLE_ADVISOR_ENFORCE=nudge run_hook plan-gate '"tool_name":"ExitPlanMode"'
 contains "$(context_of "$HOOK_OUT")" "has not been reviewed" && ok "nudge mode on Fable: the plan nudge is still emitted" || no "nudge lost on Fable" "$HOOK_OUT"
