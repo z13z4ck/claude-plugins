@@ -17,8 +17,8 @@ jobs:
     name: check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    # The plugins support Git Bash but have never been tested on real Windows,
-    # so a Windows failure is reported without blocking.
+    # Windows is not supported yet, so a Windows failure is reported without
+    # blocking.
     continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false

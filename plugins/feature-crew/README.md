@@ -35,7 +35,7 @@ No commands to learn. Install, enable in a project, and talk normally.
   - per-worker Code Mode was verified live on Claude Code 2.1.341 only;
   - the keep-alive is off in Code Mode sessions (see
     [Keep the cache warm](#keep-the-cache-warm)).
-- **Windows** is untested.
+- **Windows** is not supported yet: it has not been tested in a live session.
 
 ## Components
 

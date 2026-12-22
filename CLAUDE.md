@@ -24,8 +24,9 @@
 - Do not add a `hooks` key pointing at `hooks/hooks.json` to a `plugin.json`.
   Claude Code loads that file on its own, and the duplicate disables all of the
   plugin's hooks.
-- Hooks have to run in Git Bash and in the bash 3.2 that macOS ships, since users
-  run them on both. That rules out bash 4 features such as associative arrays,
+- Hooks have to run in the bash 3.2 that macOS ships. Windows is not supported
+  yet, but keep hooks working in Git Bash, because support is planned once it
+  has been tested. Bash 3.2 rules out bash 4 features such as associative arrays,
   `mapfile` and `${var,,}`.
 - Keep every text file LF, as `.gitattributes` sets. A CRLF checkout on Windows
   makes the hook scripts fail with `$'\r': command not found`.

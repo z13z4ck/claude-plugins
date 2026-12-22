@@ -307,11 +307,13 @@ the honest limits: [plugins/threat-crew](plugins/threat-crew/README.md).
   `py -3` on Windows); without it they are a silent no-op.
 - feature-crew needs a git repository; its hook needs only bash and git.
   pause-resume's pause and resume need only bash; the resume brief it writes
-  when a session is cut off needs Python 3. Both run under Git Bash on
-  Windows.
+  when a session is cut off needs Python 3.
 - icm-architect's optional scripts (`links.py`, `index.py`, `quotes.py`,
   `viz.py`) need Python 3; the skill works without them. The graph page
   `viz.py` writes loads cytoscape and marked from jsDelivr, pinned by SRI hash.
+- Windows is not supported yet. None of the plugins has been tested in a live
+  session there, and the test suites of all but pause-resume still fail on
+  Windows in CI. Use macOS or Linux for now.
 - Claude Code only. The plugins are built from hooks, agents and scripts in
   `bin/`, which the claude.ai and desktop chat apps ignore or refuse, so they
   are not listed in Anthropic's plugin directory. Install them from this

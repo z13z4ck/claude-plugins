@@ -27,6 +27,8 @@ and the consultation is enforced rather than left to judgment.
 - The async-consultation gating of 1.14.0 (see
   [Async consultations](#async-consultations)) was verified live on Claude
   Code 2.1.341 only.
+- macOS or Linux. Windows is not supported yet: the hooks misread some Windows
+  paths, so they can count the wrong edits.
 - Python 3 on `PATH` (`python3`; on Windows `python3`, `python` or `py -3`,
   whichever really runs). Without it every hook is a silent no-op.
 - Code Mode is optional; the hooks work with it and without it. To turn it
