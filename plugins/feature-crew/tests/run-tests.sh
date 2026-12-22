@@ -754,7 +754,7 @@ if has_phrase "$O" "From the sonnet or opus tier: dispatch a fresh \`feature-cre
   has_phrase "$O" "offer as one of the options a fresh deep-tier worker at \`max\` effort" &&
   has_phrase "$O" "Dispatch it only once the user picks it" &&
   has_phrase "$O" "with \`model: \"opus\"\` and \`effort: \"max\"\`" &&
-  has_phrase "$O" "Every other dispatch leaves the effort parameter out" &&
+  has_phrase "$O" "Every dispatch for any other feature leaves the effort parameter out" &&
   has_phrase "$O" "needs Claude Code 2.1.292 or later" &&
   has_phrase "$O" "say that max is not available there" &&
   has_phrase "$O" "Never offer a Fable worker" &&
@@ -2091,8 +2091,12 @@ done
 if has_phrase "$O" "A DONE whose checks pass is otherwise reported as normal" &&
   has_phrase "$O" "Call the run max only if you passed that parameter and \`CLAUDE_CODE_EFFORT_LEVEL\` is not set to another level" &&
   has_phrase "$O" "Before offering it, check" &&
-  has_phrase "$O" "set to anything but \`max\`" &&
-  has_phrase "$O" "passes \`effort: \"max\"\` again" &&
+  has_phrase "$O" "or the variable is set at all, do not offer it" &&
+  has_phrase "$O" "and \`effort: \"max\"\` if its roster tier says \`(max)\`" &&
+  has_phrase "$O" "on the same tier (a \`(max)\` one with \`effort: \"max\"\` again)" &&
+  has_phrase "$O" "A \`(max)\` feature's new worker is dispatched with \`effort: \"max\"\` too" &&
+  has_phrase "$O" "write its roster tier as \`deep (max)\`" &&
+  has_phrase "$O" "so that line applies unless \`CLAUDE_CODE_EFFORT_LEVEL\` is set" &&
   has_phrase "$O" "Leave the Agent tool's \`effort\` parameter out" &&
   ! grep -rqi --exclude-dir=tests 'no effort' "$PLUGIN" &&
   ! has_phrase "$O" "Read that file's \`effort:\` line" &&
