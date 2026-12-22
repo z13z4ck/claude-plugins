@@ -62,7 +62,13 @@ fi
 if [ -z "$health" ] || ! printf '%s' "$health" | grep -q '^HEALTH: '; then
   health="HEALTH: FAIL (python3 3.9+ missing or the checks did not finish): the guard denies analyst calls and the gate fails; dispatch nothing until /threat-crew:health passes"
 fi
-printf '\n## Pre-engagement checks\n%s\n\n' "$(printf '%s' "$health" | head -c 2600)"
+shown="$(printf '%s' "$health" | head -c 2600)"
+if [ "$shown" != "$health" ]; then # the verdict is the last line: never cut it off
+  shown="$shown
+[... cut at 2,600 bytes: /threat-crew:health prints every check]
+$(printf '%s\n' "$health" | grep '^HEALTH: ' | tail -1)"
+fi
+printf '\n## Pre-engagement checks\n%s\n\n' "$shown"
 cat "$CORE"
 printf '%s\n' "$POLICY"
 exit 0

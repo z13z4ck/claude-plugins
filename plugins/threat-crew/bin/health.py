@@ -182,9 +182,9 @@ def main(argv):
     else:
         lines.append("Claude Code %s (%s): a guard hook that fails blocks the call (%s or later)"
                      % (".".join(str(n) for n in ver), whose, need))
-    lines.append("live canary, before the first dispatch: run Bash `ls %s/threat-crew-canary` and Write %s; "
-                 "both must be DENIED by the hook, else dispatch nothing"
-                 % (tc.store(), os.path.join(tc.store(), "threat-crew-canary.txt")))
+    lines.insert(0, "live canary, before the first dispatch: run Bash `ls %s/threat-crew-canary` and Write %s; "
+                    "both must be DENIED by the hook, else dispatch nothing"
+                    % (tc.store(), os.path.join(tc.store(), "threat-crew-canary.txt")))
 
     if not repo or not os.path.isfile(os.path.join(repo, ".threat-crew", "config")):
         fails.append("no .threat-crew/config in this repo (run /threat-crew:init and commit)")
@@ -287,12 +287,12 @@ def main(argv):
                      "(autoMode is read from user or managed settings only; this is printed, never written):\n" +
                      json.dumps(AUTO_MODE_SNIPPET, indent=2))
 
-    for ln in lines:
-        print(ln)
+    for f in fails:  # what needs attention first: session start cuts a long report at the end
+        print("FAIL: " + f)
     for w in warns:
         print("WARNING: " + w)
-    for f in fails:
-        print("FAIL: " + f)
+    for ln in lines:
+        print(ln)
     if fails:
         print("HEALTH: FAIL (%s): dispatch nothing" % "; ".join(f.split(":")[0] for f in fails))
         return 1

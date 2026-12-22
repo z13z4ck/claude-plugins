@@ -1,7 +1,7 @@
 {
   "name": "threat-crew",
   "description": "Defensive security cases under Anthropic's Cyber Verification Program (CVP) Defense Access: one session becomes an orchestrator that opens a case in a private case repo, runs a static extractor over samples it never executes, and hands each case to a read-only Opus analyst (Read, Grep, Glob and Write in its own case folder only). The Mythos security reviewer reviews every deliverable, and a deterministic gate proves by sha256 that the delivered bytes are the reviewed ones. Hooks enforce CVP scope at intake and guard samples, writes, reads and web access (an accident guard, not containment); a broker runs allow-listed analysis tools in a sandbox, and VM-only tools run on an isolated analysis VM over a forced-command SSH channel.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "author": {
     "name": "Aziz"
   },

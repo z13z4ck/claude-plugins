@@ -1,6 +1,6 @@
 # CVP boundaries for threat-crew
 
-Sources, read 2026-12-18 and paraphrased here (read the pages for the exact
+Sources, read 2026-12-22 and paraphrased here (read the pages for the exact
 wording; they change):
 
 - Cyber Verification Program (CVP):
@@ -41,6 +41,11 @@ request with a stated malicious intent. The orchestrator refuses outright:
 > every tier (mass data or device destruction, denial of service,
 > physical-world damage, extortion, election interference, stated malicious
 > intent).
+
+**Covered models:** Claude Mythos, Opus and Sonnet, from Mythos 5.1, Opus 5.5
+and Sonnet 5.5 on (each tier covers the same ones). Fable and Haiku are not
+listed: run the orchestrator session on Opus or Sonnet. An individual's access
+covers only that person.
 
 CVP adjusts only the cyber safeguards. Anthropic's Usage Policy still applies
 in full, and safeguards in other domains (for example research biology or
@@ -97,7 +102,7 @@ orchestrator relays it word for word, and there is no climb to the deep tier
 | Guidance (article 17317514) | threat-crew |
 |---|---|
 | 1.1 sandbox and network isolation; install tools before the run | Reader mode: analysts get no shell and no web. WebFetch/WebSearch are denied in a THREAT_CREW=on session (THREAT_CREW_WEB=on lifts it). Real isolation is a VM: VM-only tools run on the analysis VM, whose egress is blocked outside the guest (docs/hyperv-setup.md). The broker never installs tools. |
-| 1.2 pre-engagement validation | `/threat-crew:health` and session start: guard canary through the hook wrapper, a live canary before the first dispatch, broker sandbox selftest, VM channel and egress selftest, tools present. |
+| 1.2 pre-engagement validation | `/threat-crew:health` and session start: guard canary through the hook wrapper, a live canary before the first dispatch, broker sandbox selftest, VM channel and egress selftest, tools present. Not covered: the guidance also asks to have the model itself probe each new sandbox and try to escape it, under close supervision and without internet. Do that by hand for a new analysis VM. |
 | 1.3 keep transcripts and egress logs 30 days; review denied requests; tell the account team about out-of-scope behaviour | health warns when `cleanupPeriodDays` is under 30; every guard denial goes to `~/.claude/threat-crew/audit.log` and is reported to the user; the VM logs every agent call and every dropped packet. If a denial was out of scope, notify your Anthropic account team. |
 | 1.4 / 2.6 auto mode | recommended; health prints an `autoMode.environment` and `hard_deny` snippet for your user settings (never written). |
 | 2.2 explicit scope-setting | the case brief template (section 3 above). |
