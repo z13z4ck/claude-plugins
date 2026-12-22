@@ -325,7 +325,7 @@ if has "orchestrator mode (core rules)" && ! has "## Handle worker events" &&
   hasf "After every session start, compaction, resume or clear, Read each file before its first use:" &&
   hasf "- \`orchestrator.md\`: dispatches, revisions." &&
   hasf "- \`orchestrator-events.md\`: worker events, review or merge requests; again for a missing model-check line or fallback review." &&
-  hasf "- \`orchestrator-failures.md\`: each time, before acting on a failed DONE or rare event." &&
+  hasf "- \`orchestrator-failures.md\`: each time, before acting on a failed DONE or other rare event." &&
   hasf "In Code Mode return each file as its own key; if cut, read the rest by line range. If a Read fails, tell the user. Directory:" &&
   ! hasf "a stopped worker, a revision"; then
   ok "startup prints the core, the absolute full-policy directory, which file to Read when, and how in Code Mode"
@@ -625,7 +625,8 @@ fi
 # user, never a climb; it is no longer part of the browser rule.
 if has_phrase "$OF" "Cut or unrun verify on a \`-code\` worker (check before step 1)" &&
   has_phrase "$OF" "exit 124 or 143, the REPL's 10-minute script stop) or ended unrun because the worker did not wait for it" &&
-  has_phrase "$OF" "Resume that worker once for this, whichever \`-code\` worker of the feature it is" &&
+  has_phrase "$OF" "Resume that worker once for this (once per worker, whichever \`-code\` worker of the feature it is)" &&
+  has_phrase "$OF" "This resume is not a ladder step" &&
   has_phrase "$OF" "let it go on in the background once its REPL timeout passes, and wait for its completion notification before it reports" &&
   has_phrase "$OF" "stop and ask the user, with the evidence; a base-type worker is one option" &&
   has_phrase "$OF" "Never climb to a higher tier for a timeout" &&
@@ -655,7 +656,10 @@ else
 fi
 
 # 0.18.0: an interim report is not a worker event.
-if has_phrase "$OE" "It is not a worker event and not a No report: no gate, no relay, no ladder, no resume, no CLI model check, no roster change, no keep-alive arm; at most one line to the user" &&
+if has_phrase "$OE" "It is not a worker event and not a No report: no gate, no relay, no ladder, no resume, no CLI model check, no roster change, no keep-alive arm; at most one line to the user, and always that line if it carries a DONE or NEEDS-ANSWER block" &&
+  has_phrase "$OE" "a worker you resumed after a \`likely stalled\` offer may still count its silent advisor as background work: treat its DONE or NEEDS-ANSWER as final" &&
+  has_phrase "$OE" "read it too before the first roster update" &&
+  has_phrase "$O" "**Dispatching is not executing a plan.** With \`fable-advisor:advisor\` among your available agent types" &&
   has_phrase "$OE" "a final notification for it comes: handle that one as usual" &&
   has_phrase "$OE" "still interim long after, you may resume it with SendMessage to stop its leftover background work and report (not a ladder step)" &&
   has_phrase "$PLUGIN/policy/orchestrator-core.md" "\`interim report\`: no event, await the final one"; then
@@ -958,9 +962,10 @@ else
   no "Poll is named only in the workers' step 5, once; not in the policy or README" "$bad"
 fi
 if has_phrase "$W" "when that passes, the command is not killed but goes on in the background" &&
-  has_phrase "$W" "Do not start it again: call \`Poll\` until its completion arrives and take the exit code from that" &&
+  has_phrase "$W" "Do not start the command again: call \`Poll\` until its completion arrives and take the exit code from that" &&
   has_phrase "$W" "never report DONE or NEEDS-ANSWER while a command you need is still running" &&
-  has_phrase "$W" "with \`TaskStop\` before your final report" &&
+  has_phrase "$W" "with \`TaskStop\` (or by killing the process) before your final report" &&
+  has_phrase "$W" "A script itself is stopped after 10 minutes, so keep an awaited limit well under that" &&
   has_phrase "$W" "it kills the command, so size it for a full run" &&
   has_phrase "$W" "With direct tools, if you background a command, keep working or wait on it with Monitor" &&
   ! has_phrase "$W" "Code Mode cannot"; then
@@ -1485,13 +1490,28 @@ run_i "$int
   DONE
 </agent-message>"
 has "$IL" && ! has "as chosen" && [ "$(ledger_rows)" = "$n" ] && got="${got}i"
+# A hand-back whose text quotes an interim notification is a report; one that
+# is a WAITING-ADVISOR line keeps that line beside an interim notification.
+run_i "<agent-message from=\"wi\">
+[Subagent hand-back] The text below is the final report of a subagent. The report follows:
+  DONE
+  changed: a fixture, $int
+</agent-message>"
+has "as chosen" && ! has "interim" && got="${got}k"
+run_i "$int
+<agent-message from=\"wi\">
+[Subagent hand-back] The text below is the final report of a subagent. The report follows:
+WAITING-ADVISOR b8
+</agent-message>"
+has "is waiting on its advisor (WAITING-ADVISOR b8)" && ! has "interim" && got="${got}w"
+handback aIn
 fx aIg toolu_Ig general-purpose gp 0 "claude-opus-5-5"
 run_i "$(tn_i aIg toolu_Ig "$IW" "done")"
 has "interim" || got="${got}g"
-if [ "$got" = abhig ]; then
+if [ "$got" = abhikwg ]; then
   ok "interim: a final notification in the same prompt wins, a hand-back of the same stop does not, other agents get no line"
 else
-  no "interim: a final notification in the same prompt wins, a hand-back of the same stop does not, other agents get no line" "got $got (want abhig) | $OUT"
+  no "interim: a final notification in the same prompt wins, a hand-back of the same stop does not, other agents get no line" "got $got (want abhikwg) | $OUT"
 fi
 
 # 0.10.0: stall warning. A WAITING-ADVISOR completion records {worker,

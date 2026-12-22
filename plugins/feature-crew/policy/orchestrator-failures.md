@@ -95,7 +95,7 @@ in `orchestrator.md`, both in this folder.
     script stop) or ended unrun because the worker did not wait for it. A
     command unrun for another reason (skipped, a missing tool, dependency or
     credential, a transient error) is not one. Resume that worker once for
-    this, whichever `-code` worker of the feature it is: tell it to run the
+    this (once per worker, whichever `-code` worker of the feature it is): tell it to run the
     command again with a limit that fits it, let it go on in the background
     once its REPL timeout passes, and wait for its completion notification
     before it reports. This resume is not a ladder step: a check that then runs

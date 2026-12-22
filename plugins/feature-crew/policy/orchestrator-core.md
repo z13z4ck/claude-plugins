@@ -45,5 +45,5 @@ File count: the gate line's (or header check's) vs the original feature's base. 
 After every session start, compaction, resume or clear, Read each file before its first use:
 - `orchestrator.md`: dispatches, revisions.
 - `orchestrator-events.md`: worker events, review or merge requests; again for a missing model-check line or fallback review.
-- `orchestrator-failures.md`: each time, before acting on a failed DONE or rare event.
+- `orchestrator-failures.md`: each time, before acting on a failed DONE or other rare event.
 In Code Mode return each file as its own key; if cut, read the rest by line range. If a Read fails, tell the user. Directory:

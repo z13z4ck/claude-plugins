@@ -135,13 +135,15 @@ Work in this order:
    long command, a dev server or a watcher a limit with `.timeout(<ms>)`:
    when that passes, the command is not killed but goes on in the background
    (`exitCode` is null, `running` names its task and output file; only a
-   command that starts with `sleep` is stopped). Do not start it again:
+   command that starts with `sleep` is stopped). A script itself is stopped
+   after 10 minutes, so keep an awaited limit well under that. Do not start the
+   command again:
    call `Poll` until its completion arrives and take the exit code from that.
    In either mode, never end your turn to wait for a command
    (`WAITING-ADVISOR` is for an advisor's verdict only), never report DONE or
    NEEDS-ANSWER while a command you need is still running, and stop dev
    servers, watchers and other leftover background commands with `TaskStop`
-   before your final report.
+   (or by killing the process) before your final report.
 
 6. **Commit.** Commit in logical commits on your branch before you finish.
    No empty or placeholder commits.

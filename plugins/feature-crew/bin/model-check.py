@@ -143,8 +143,11 @@ def completions(text):
     parts = text.split("<task-notification>")
     before = parts[0]
     for chunk in parts[1:]:
-        # Inside a still open <result> this is a worker's quote, not the harness's.
-        quoted = before.count("<result>") > before.count("</result>")
+        # Inside a still open <result> or hand-back this is a worker's quote, not
+        # the harness's. shortcut: a stray <result> in an earlier report also makes
+        # a later interim notification read as a plain one (a normal check).
+        quoted = (before.count("<result>") > before.count("</result>")
+                  or before.count("<agent-message ") > before.count("</agent-message>"))
         before += chunk
         chunk = chunk.split("</task-notification>")[0]
         m = _RE_TN_ID.search(chunk)
@@ -408,8 +411,10 @@ FORWARD_LINE = ("[feature-crew] agent %s is the advisor that worker %s (agent %s
                 "event.")
 
 INTERIM_LINE = ("[feature-crew] worker %s: interim report, its own background work is still running. Not a worker "
-                "event, whatever block it carries: no gate, relay, ladder or roster change, at most one line to "
-                "the user. Its final notification comes when that work ends; handle that one as usual.")
+                "event, whatever block it carries: no gate, relay, ladder or roster change; one line to the user at "
+                "most, needed if it carries a DONE or NEEDS-ANSWER block: name the worker, final report pending. "
+                "Its final notification comes when that work ends; handle that one as usual. Exception: if you "
+                "resumed it because its advisor had not answered, treat this report as final.")
 
 
 def _wait_path(session_id, agent_id=None):
@@ -598,8 +603,8 @@ def run(parent_transcript, session_id, refs, ledger=True):
     found = [(c, who) for c, who in found if who and tier_of(who["agent_type"])]
     still_busy = {who["agent_id"] for c, who in found if c[4]}
     for (kind, _, _, waiting, interim), who in found:
-        # A hand-back beside an interim notification is the same stop's report.
-        if who["agent_id"] in done or (kind == "hand-back" and who["agent_id"] in still_busy):
+        # A hand-back report beside an interim notification is the same stop's.
+        if who["agent_id"] in done or (kind == "hand-back" and not waiting and who["agent_id"] in still_busy):
             continue
         done.add(who["agent_id"])  # a notification and a hand-back for one worker give one line
         if interim:

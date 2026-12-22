@@ -289,7 +289,9 @@ session they get the normal direct tools (Agent, Bash, Edit, Read, Write,
   included; a dev server started that way serves later commands; the interim
   and final notifications; no task-list tool; a script's output is cut at
   about 30,000 characters per part. Not checked live: the 0.18.0 policy and
-  worker prompt themselves, which have only been through the test suite.
+  worker prompt themselves, which have only been through the test suite; whether a worker's
+  running advisor also marks its report as interim; a hand-back arriving
+  beside an interim notification; and `TaskStop` from a worker's REPL.
 - **No keep-alive.** `run_in_background` is refused inside the REPL and a
   `sleep` past its timeout is stopped, so the keep-alive sleep cannot run in a Code Mode orchestrator session (see
   [Keep the cache warm](#keep-the-cache-warm)).
