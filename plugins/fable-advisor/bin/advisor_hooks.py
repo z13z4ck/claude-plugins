@@ -2021,6 +2021,15 @@ def stop_audit(inp):
     log("stop-hold", sid, files=len(files), turn=turn)
 
 
+# How a worker acts on a verdict (policy and hold): it judges, and a rejection is visible.
+JUDGE_RULE = (
+    "When the verdict is back, check each point the advisor raises against the code: fix the ones that "
+    "hold, inside your scope, and commit; leave the others unfixed and list each in your final report as "
+    "`rejected: <point> — <evidence>` (a file:line or a check's output). A point you cannot disprove "
+    "counts as one that holds."
+)
+
+
 def worker_policy_text():
     return "\n".join([
         "[fable-advisor] Advisor policy for this worker (enforced by fable-advisor hooks: %s)." % CFG.describe(generic=False),
@@ -2047,6 +2056,8 @@ def worker_policy_text():
         "full diff. Files inside a "
         ".git directory do not count as edits. Dispatch the advisor in the foreground (no "
         "run_in_background; the background gate denies it)." % (DISPATCH, CFG.threshold),
+        "",
+        JUDGE_RULE,
         "",
         ASYNC_RULE,
         "",
@@ -2232,10 +2243,11 @@ def subagent_stop(inp):
             "[fable-advisor] You edited %d files since your last advisor consultation: %s. Before "
             "finishing: %s, the absolute path of <that dir>/crew-verify.log if you wrote check output "
             "there, your worktree path, the goal and acceptance criteria, and what you ran; ask it to start "
-            "from the diff and read only the log's run headers and tail (or grep it for failures). Fix what it flags inside your scope and commit. Then end with your "
-            "final report again (for feature-builder: the DONE block, its advisor: line now reading "
-            "\"reviewed\"). This hold fires once. %s"
-            % (len(files), _list_files(files), what, ASYNC_RULE)
+            "from the diff and read only the log's run headers and tail (or grep it for failures). %s Then end with your "
+            "final report again (for feature-builder: the DONE block, rejected points under `open:`, its "
+            "advisor: line now reading \"reviewed\" and ending `— rejected: <count>, see open` if any). "
+            "This hold fires once. %s"
+            % (len(files), _list_files(files), what, JUDGE_RULE, ASYNC_RULE)
         ),
     })
     log("subagent-stop-hold", sc.key, files=len(files), agent_type=sc.agent_type, agent=sc.agent_id,
