@@ -418,7 +418,8 @@ whole cold context. The plugin cannot trigger compaction itself.
 
 ## Refresher
 
-Each Read of the full policy adds about 4.7k tokens, which brings the next
+Each Read of the full policy adds roughly 10k tokens (41.5 KB, estimated at 4 bytes
+a token), which brings the next
 compaction (and a full cache rebuild) closer. So the orchestrator Reads it
 once per start, compaction, resume or clear and again only for the rare
 events, and the model-check hook adds a short fixed refresher of the
@@ -436,7 +437,7 @@ folder); outside a git work tree no block is added. `FEATURE_CREW_REFRESH=on` tu
 
 - Hook output added to context is capped at 10,000 characters; longer stdout
   is saved to a file and only a 2,000-character preview reaches the model.
-  The full policy is about 26 KB, so the hook prints a compact core
+  The full policy is about 41.5 KB, so the hook prints a compact core
   (`policy/orchestrator-core.md`: delegation and briefs, tier table and
   rules, roster, one line per worker event, triggers for the rare events,
   the merge rule and the advisor check on DONE) and the absolute path of

@@ -59,7 +59,7 @@ own VM for it. A future shell mode will require real isolation.
 
 ## CVP boundaries
 
-Read 2026-12-18 from the two CVP pages and paraphrased in
+Read 2026-12-22 from the two CVP pages and paraphrased in
 [policy/cvp-boundaries.md](policy/cvp-boundaries.md), with the containment
 guidance in
 [Agent containment best practices for CVP participants](https://support.claude.com/en/articles/17317514-agent-containment-best-practices-for-cvp-participants):
@@ -74,6 +74,9 @@ guidance in
   physical-world damage, extortion, election interference, stated malicious
   intent (prohibited in every tier). The Usage Policy and the non-cyber
   safeguards still apply.
+- **Covered models:** Mythos 5.1 and 5.2, Opus 5.5 and 5.6, Sonnet 5.5 and 5.6.
+  Fable and Haiku are not on the list, so run the orchestrator session on Opus or
+  Sonnet; analysts run on Opus and the reviewer on Mythos.
 - **Internal by default.** `use: internal` is your own organisation's code,
   products and infrastructure, independent bug-bounty research and coordinated
   disclosure. `use: external` is work for customers: CVP requires a separate
@@ -162,9 +165,9 @@ lines, 2000 bytes a line) or the review cannot confirm it.
 
 | Where | Rule |
 |---|---|
-| every session | Bash naming the samples store (literal, realpath, `~`, `$HOME`, `${HOME}`; quotes and backslashes stripped; case-insensitive on macOS) is denied, except exactly `python3 -I <this plugin>/bin/extract.py ...`; Read, Grep, Glob, Write, Edit and NotebookEdit under the store are denied for every agent, and so are Grep and Glob rooted at a directory that contains the store (`~`, say) |
+| every session | Bash naming the samples store (literal, realpath, `~`, `$HOME`, `${HOME}`; quotes and backslashes stripped; case-insensitive on macOS) is denied, except exactly `python3 -I <this plugin>/bin/extract.py ...`; Read, Grep, Glob, Write, Edit and NotebookEdit under the store are denied for every agent, and so are Grep and Glob rooted at a directory that contains the store (`~`, say), wherever a Glob pattern's `..` leads included; a `..` after a wildcard is denied. On macOS a store path through `/System/Volumes/Data` counts as the store |
 | `THREAT_CREW=on` | WebFetch and WebSearch denied unless `THREAT_CREW_WEB=on`; Bash naming security-advisor's ledger or overrides, or threat-crew's state, denied; main-session writes to `.threat-crew/`, `.claude/settings*.json` and both plugins' state denied; analyst dispatch checked (case line, valid case.json, no worktree, model opus or none, case not blocked); the reviewer dispatched without a model |
-| analysts | only Read, Grep, Glob and Write; reads under their own case folder and the case's read roots (absolute paths, no `..` in patterns; a read root that contains the store is ignored); writes only the five deliverable kinds in their own case folder, no symlinks |
+| analysts | only Read, Grep, Glob and Write; reads under their own case folder and the case's read roots (absolute paths, no `..` in paths or patterns; a read root that contains the store is ignored); writes only the five deliverable kinds in their own case folder, no symlinks |
 | lockout | three counted denials lock an analyst out (every further call denied: "stop and report NEEDS-ANSWER"); three in a case block further dispatch until you run `python3 <threat-crew>/bin/guard.py clear-case <slug>` in a terminal |
 
 ### Failing closed
@@ -205,9 +208,6 @@ the setting, the first two let it through. The 2.1.295 minimum comes from the
 documentation, and how older builds treat the setting was not tested. SessionStart
 and UserPromptSubmit hooks do not block: if they fail, the policy or the denial
 notice is missing, nothing more.
-
-Known gap on macOS: `guard.py` does not recognise a store path written through
-`/System/Volumes/Data/...`, so a Read spelled that way passes.
 
 **If a broken install blocks every tool**, Claude cannot repair it from inside
 the session. In a terminal, run `claude plugin disable threat-crew@z13z4ck-plugins`
@@ -278,6 +278,19 @@ clean checkpoints and the reset endpoint are in
   command text and file paths. The orchestrator has a shell, and a determined
   or confused session can reach the store without naming it. Real isolation is
   a VM with egress blocked outside the guest.
+- **Network use from the main session is held back by policy only.** WebFetch and
+  WebSearch are denied, but Bash (`curl`, `dig`, `whois`) and connected MCP tools
+  are not. Disconnect MCP servers you do not need in the case repo, and block
+  egress outside the session.
+- **Other subagents are not checked.** The guard rules on the analysts and the
+  reviewer. Any other agent type the orchestrator dispatches runs under the
+  main-session rules, with whatever tools and model it has, and is not
+  scope-scanned.
+- **Some files that take effect later stay writable** by the main session:
+  `CLAUDE.md`, `.mcp.json`, `.claude/agents`, `.claude/commands`,
+  `.claude/skills` and `.git/hooks`. Read the diff before you commit a case.
+- **Read roots are yours to keep narrow.** Any directory that does not contain
+  the store is accepted, your home directory included.
 - **Everything goes to the API.** Dumps (strings, hexdumps, decoded text), logs
   and reports are sent to Anthropic, fall under CVP's data retention, and stay
   in local transcripts (keep `cleanupPeriodDays` at 30 or more; health checks).

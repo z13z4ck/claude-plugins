@@ -137,8 +137,8 @@ Absolute path of the case folder: $REPO/cases/demo/"
 section "static files"
 "$PY" -m json.tool "$PLUGIN/.claude-plugin/plugin.json" >/dev/null && ok "plugin.json is valid JSON" || no "plugin.json invalid"
 "$PY" -m json.tool "$PLUGIN/hooks/hooks.json" >/dev/null && ok "hooks.json is valid JSON" || no "hooks.json invalid"
-"$PY" -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if "hooks" not in d and d["version"]=="0.1.1" and d["name"]=="threat-crew" else 1)' \
-  "$PLUGIN/.claude-plugin/plugin.json" && ok "plugin.json: threat-crew 0.1.1, no hooks key" || no "plugin.json name/version/hooks key wrong"
+"$PY" -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if "hooks" not in d and d["version"]=="0.1.2" and d["name"]=="threat-crew" else 1)' \
+  "$PLUGIN/.claude-plugin/plugin.json" && ok "plugin.json: threat-crew 0.1.2, no hooks key" || no "plugin.json name/version/hooks key wrong"
 "$PY" -I -c 'import json,sys; d=json.load(open(sys.argv[1])); e=[p for p in d["plugins"] if p["name"]=="threat-crew"]; sys.exit(0 if e and e[0]["source"]=="./plugins/threat-crew" else 1)' \
   "$PLUGIN/../../.claude-plugin/marketplace.json" && ok "marketplace.json lists threat-crew" || no "marketplace entry missing"
 for a in analyst analyst-deep; do
@@ -164,7 +164,7 @@ grep -qF "Red Team Access work under Anthropic's Cyber" "$PLUGIN/policy/cvp-boun
   ok "intake decline and refusal texts are in the policy" || no "refusal text missing"
 grep -qF 'support.claude.com/en/articles/14604842-cyber-verification-program' "$PLUGIN/policy/cvp-boundaries.md" &&
   grep -qF 'support.claude.com/en/articles/17317514-agent-containment-best-practices-for-cvp-participants' "$PLUGIN/policy/cvp-boundaries.md" &&
-  grep -q '2026-12-18' "$PLUGIN/policy/cvp-boundaries.md" && ok "CVP pages cited with the read date" || no "CVP citations missing"
+  grep -q '2026-12-22' "$PLUGIN/policy/cvp-boundaries.md" && ok "CVP pages cited with the read date" || no "CVP citations missing"
 for w in 'OT/ICS' 'external_approval' 'phishing-resistant' 'notify your Anthropic account team' 'scope as intent'; do
   grep -qiF "$w" "$PLUGIN/policy/cvp-boundaries.md" "$PLUGIN/policy/orchestrator.md" || no "policy lacks: $w"
 done
@@ -210,6 +210,64 @@ gp core Read "{\"file_path\":\"$THREAT_CREW_STORE/$PE\"}"
 check "Read under the store is denied for the main session" denied
 gp core Glob "{\"pattern\":\"$THREAT_CREW_STORE/*\"}"
 check "an absolute Glob pattern into the store is denied" denied
+STORE_PARENT="$(dirname "$THREAT_CREW_STORE")"
+mkdir -p "$STORE_PARENT/beside"
+gp core Glob "{\"pattern\":\"../$(basename "$THREAT_CREW_STORE")/*\",\"path\":\"$STORE_PARENT/beside\"}"
+check "a relative Glob pattern that climbs into the store with .. is denied" denied
+gp core Glob "{\"pattern\":\"../*/x\",\"path\":\"$STORE_PARENT/beside\"}"
+check "...or to a directory above it" denied
+gp core Glob "{\"pattern\":\"*/../../x\",\"path\":\"$REPO\"}"
+check "...or with .. after a wildcard, where the root cannot be told" denied
+gp core Glob "{\"pattern\":\"{..,x}/*\",\"path\":\"$REPO\"}"
+check "...or with .. in braces" denied
+gp core Glob "{\"pattern\":\"../\\\\$(basename "$THREAT_CREW_STORE")/*\",\"path\":\"$STORE_PARENT/beside\"}"
+check "...or with a backslash escape in the store's name" denied
+for p in ".{.,x}/$(basename "$THREAT_CREW_STORE")/*" "{.,x}./$(basename "$THREAT_CREW_STORE")/*" "{$THREAT_CREW_STORE,x}/*" "@(..|x)/*" "{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}/*"; do
+  gp core Glob "{\"pattern\":\"$p\",\"path\":\"$STORE_PARENT/beside\"}"
+  denied && contains "$ERR" "samples store" && ok "...or spelled ${p//"$THREAT_CREW_STORE"/<store>}" || no "Glob $p" "$ERR"
+done
+mkdir -p "$WORK/far/deep"
+ln -s "$WORK/far/deep" "$STORE_PARENT/hop"
+gp core Glob "{\"pattern\":\"../$(basename "$THREAT_CREW_STORE")/*\",\"path\":\"$STORE_PARENT/hop\"}"
+check "...or with .. after a symlink that sits beside the store" denied
+rm -f "$STORE_PARENT/hop"
+gp core Glob "{\"pattern\":\"**/*.{yar,yml}\",\"path\":\"$REPO\"}"
+check "...but ordinary braces are fine" passed
+gp core Glob "{\"pattern\":\"$STORE_PARENT/Dropbox (Team)/**/*.ts\"}"
+check "...and so is a folder with parentheses in its name" passed
+mkdir -p "$WORK/far/deep"
+ln -s "$WORK/far/deep" "$STORE_PARENT/hop"
+gp core Read "{\"file_path\":\"$STORE_PARENT/hop/../$(basename "$THREAT_CREW_STORE")/$PE\"}"
+check "a Read with .. after a symlink that sits beside the store is denied" denied
+rm -f "$STORE_PARENT/hop"
+P="$(payload Read "{\"file_path\":\"$REPO/.gitignore\"}")"
+OUT="$(printf '%s' "$P" | THREAT_CREW_STORE=samples bash "$BIN/guard.sh" core 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
+check "a store that is not an absolute path denies instead of guarding the wrong folder" denied
+gp core Glob "{\"pattern\":\"*/a..b.md\",\"path\":\"$REPO\"}"
+check "...but two dots inside a file name are fine" passed
+ln -s "$THREAT_CREW_STORE" "$WORK/plainlink"
+gp core Glob "{\"pattern\":\"plainlink/*\",\"path\":\"$WORK\"}"
+check "...or through a symlink named in the pattern" denied
+rm -f "$WORK/plainlink"
+gp core Glob "{\"pattern\":\"**/*.md\",\"path\":\"$REPO\"}"
+check "an ordinary relative Glob pattern passes" passed
+gp core Glob "{\"pattern\":\"../demo/*.json\",\"path\":\"$REPO/cases/demo\"}"
+check "...and so does one whose .. stays clear of the store" passed
+if [ "$(uname -s)" = Darwin ]; then
+  REAL_STORE="$(cd "$THREAT_CREW_STORE" && pwd -P)"
+  for d in /System/Volumes/Data /system/volumes/DATA; do
+    gp core Read "{\"file_path\":\"$d$REAL_STORE/$PE\"}"
+    check "Read of the store through $d is denied" denied
+  done
+  gp core Bash "{\"command\":\"ls /System/Volumes/Data$REAL_STORE\"}"
+  check "...and so is Bash" denied
+  for d in /System /System/Volumes /System/Volumes/Data; do
+    gp core Grep "{\"pattern\":\"x\",\"path\":\"$d\"}"
+    check "a Grep at $d (above that name of the store) is denied" denied
+  done
+  gp core Read '{"file_path":"/System/Volumes/Data/private/etc/hosts"}'
+  check "Read elsewhere on the Data volume passes" passed
+fi
 gp core Read "{\"file_path\":\"$REPO/.gitignore\"}"
 check "Read elsewhere passes" passed
 gp rest WebFetch '{"url":"https://example.com"}'
@@ -301,6 +359,19 @@ check "an analyst Grep with no path (cwd outside the case) is denied" denied
 analyst_tx r4 "$BRIEF"
 gp core Glob "{\"pattern\":\"../../*\",\"path\":\"$REPO/cases/demo\"}" r4
 check "an analyst Glob pattern with .. is denied" denied
+analyst_tx rgdd "$BRIEF"
+gp core Read "{\"file_path\":\"$REPO/cases/demo/dumps/../report.md\"}" rgdd
+denied && contains "$ERR" "must not contain '..'" && ok "an analyst Read path with .. is denied, even inside the case" || no "analyst Read with .." "$ERR"
+an=0
+for p in '.{.,x}/*' '{.,x}./*' '{/etc,x}/*' '{~,x}/*' '.\\./*' '{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}/*'; do
+  an=$((an + 1))
+  analyst_tx "rg$an" "$BRIEF"
+  gp core Glob "{\"pattern\":\"$p\",\"path\":\"$REPO/cases/demo\"}" "rg$an"
+  denied && contains "$ERR" "must be relative" && ok "...and so is $p" || no "analyst Glob $p" "$ERR"
+done
+analyst_tx rgok "$BRIEF"
+gp core Glob "{\"pattern\":\"rules/*.{yar,yml}\",\"path\":\"$REPO/cases/demo\"}" rgok
+check "...but ordinary braces pass" passed
 analyst_tx r5 "$BRIEF"
 gp core Read '{"file_path":"~/.ssh/id_rsa"}' r5
 check "an analyst Read of a ~ path is denied" denied
@@ -769,6 +840,12 @@ n="$(printf '%s' "$OUT" | wc -c | tr -d ' ')"
 [ "$n" -lt 8000 ] && ok "session start output is $n bytes (< 8000, under the 10k hook cap)" || no "session start too long: $n"
 contains "$OUT" "HEALTH: FAIL" && no "health failed at session start" "$OUT" || ok "health does not fail in a set-up case repo"
 contains "$OUT" "guard canary: store command and out-of-case analyst write denied" && ok "...and its guard canary passed" || no "canary line" "$OUT"
+mkdir -p "$WORK/longhealth"
+cp -R "$PLUGIN/bin" "$PLUGIN/policy" "$WORK/longhealth/"
+printf 'print("x" * 4000)\nprint("HEALTH: FAIL (test): dispatch nothing")\n' >"$WORK/longhealth/bin/health.py"
+OUT="$(printf '{"cwd":"%s","source":"startup"}' "$REPO" | CLAUDE_PLUGIN_ROOT="$WORK/longhealth" THREAT_CREW=on bash "$WORK/longhealth/bin/session-start.sh")"
+contains "$OUT" "cut at 2,600 bytes" && contains "$OUT" "HEALTH: FAIL (test): dispatch nothing" &&
+  ok "a long health report is cut with a marker and keeps its verdict" || no "long health report lost its verdict" "$OUT"
 OUT="$(printf '{"cwd":"%s","source":"startup"}' "$REPO" | THREAT_CREW=on FEATURE_CREW=on bash "$BIN/session-start.sh")"
 contains "$OUT" "WARNING: FEATURE_CREW is also on" && ok "FEATURE_CREW on as well: a warning" || no "feature-crew warning"
 mkdir -p "$WORK/plain"

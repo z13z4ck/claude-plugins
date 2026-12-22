@@ -68,6 +68,7 @@ RULES = ("store", "web", "tamper", "dispatch", "reviewer-model", "tool", "read-s
 COUNTED = ("tool", "read-scope", "write-scope")
 DARWIN = sys.platform == "darwin"
 CANARY = "threat-crew-canary"
+DATA_VOLUME = "/system/volumes/data"  # lower case: see norm()
 
 
 class Deny(Exception):
@@ -167,7 +168,14 @@ def receipt(inp, tool, decision):
 # --- paths -------------------------------------------------------------------
 
 def norm(p):
-    return p.lower() if DARWIN else p
+    """A path (or text) as the rules compare it. On macOS paths ignore case, and
+    /System/Volumes/Data/x is another name for /x that realpath leaves alone."""
+    if not DARWIN:
+        return p
+    p = p.lower()
+    if p == DATA_VOLUME or p.startswith(DATA_VOLUME + "/"):
+        p = p[len(DATA_VOLUME):] or "/"
+    return p
 
 
 def recorded_stores():
@@ -186,6 +194,9 @@ def stores():
     """Every samples-store path this guard knows: the configured one, the
     default, and those active sessions recorded for other sessions."""
     out = [tc.store()]
+    if not os.path.isabs(out[0]):
+        raise Deny("infra", "THREAT_CREW_STORE is not an absolute path, so the guard cannot tell what to protect; "
+                            "correct it in the settings that set it")
     default = os.path.expanduser("~/threat-crew/samples")
     if os.path.isdir(default):  # the default store is guarded only once it exists
         out.append(default)
@@ -210,7 +221,8 @@ def record_store():
     if not s.startswith("/") or "\n" in s:
         raise ValueError("THREAT_CREW_STORE is not an absolute path on one line")
     home = os.path.expanduser("~")
-    if any(tc.under(norm(h), norm(p)) for h in (home, os.path.realpath(home)) for p in (s, os.path.realpath(s))):
+    if any(tc.under(norm(h), norm(p)) or (DARWIN and norm(p) in ("/system", "/system/volumes"))
+           for h in (home, os.path.realpath(home)) for p in (s, os.path.realpath(s))):
         raise ValueError("THREAT_CREW_STORE is or contains the home directory")
     p = os.path.join(_dir(), "store-path")
     with open(p, "a+", encoding="utf-8", opener=lambda f, flags: os.open(f, flags, 0o600)) as f:
@@ -231,6 +243,8 @@ def in_store(real):
 def contains_store(real):
     """True when a search rooted at real would walk into the store."""
     r = norm(real)
+    if DARWIN and r in ("/system", "/system/volumes"):
+        return True  # the parents of the Data-volume alias hold every store as well
     for s in stores():
         for form in {s, os.path.realpath(s)}:
             if tc.under(norm(form), r):
@@ -277,14 +291,35 @@ def resolve(p, cwd):
     return os.path.realpath(p)
 
 
-def glob_root(pattern):
-    """The literal directory prefix of an absolute glob pattern."""
-    parts = []
-    for part in pattern.split("/"):
-        if any(c in part for c in "*?[{"):
-            break
-        parts.append(part)
-    return "/".join(parts) or "/"
+def glob_alternatives(pattern, limit=64):
+    """The patterns a Glob pattern stands for: backslash escapes dropped ("sam\\ples"
+    matches samples) and every {a,b} written out. None above the limit."""
+    todo, out = [pattern.replace("\\", "")], []
+    while todo:
+        if len(todo) + len(out) > limit:
+            return None
+        p = todo.pop()
+        m = re.search(r"\{([^{}]*)\}", p)  # an innermost group; the outer ones follow
+        if m:
+            todo += [p[:m.start()] + alt + p[m.end():] for alt in m.group(1).split(",")]
+        else:
+            out.append(p)
+    return out
+
+
+def glob_root(pattern, base):
+    """Where one brace-free Glob pattern starts to search: its literal directory
+    prefix, from base when it is relative. "/" (above every store) when a ".."
+    follows the first wildcard, since what it climbs out of is not known."""
+    parts = os.path.expanduser(pattern).split("/")
+    # "(" only after @, ! or + (an extglob): "Dropbox (Team)" is an ordinary folder
+    n = next((i for i, part in enumerate(parts) if re.search(r"[*?\[{]|[@!+]\(", part)), len(parts))
+    if any(re.search(r"(?:^|[{,(|])\.\.(?:[,}|)]|$)", part) for part in parts[n:]):
+        return "/"
+    prefix = "/".join(parts[:n])
+    if parts[0] == "" and n:
+        return prefix or "/"
+    return os.path.join(base, prefix)
 
 
 def tool_paths(tool, ti, cwd):
@@ -294,11 +329,18 @@ def tool_paths(tool, ti, cwd):
         v = ti.get(key)
         if isinstance(v, str) and v:
             out.append(resolve(v, cwd))
+            # a tool may take ".." out before symlinks are resolved: check that path too
+            out.append(os.path.realpath(os.path.normpath(os.path.join(cwd or os.getcwd(), os.path.expanduser(v)))))
     if tool in ("Grep", "Glob") and not ti.get("path"):
         out.append(resolve(".", cwd))
     pat = ti.get("pattern") if tool == "Glob" else None
-    if isinstance(pat, str) and (pat.startswith("/") or pat.startswith("~")):
-        out.append(resolve(glob_root(os.path.expanduser(pat)), cwd))
+    if isinstance(pat, str) and pat:
+        base = ti.get("path") if isinstance(ti.get("path"), str) and ti.get("path") else "."
+        lexical = os.path.join(cwd or os.getcwd(), os.path.expanduser(base))
+        for alt in glob_alternatives(pat) or ["/"]:  # too many to tell: as a search of everything
+            # a ".." may be taken before or after the symlinks in base are resolved
+            out.append(resolve(glob_root(alt, resolve(base, cwd)), cwd))
+            out.append(os.path.realpath(os.path.normpath(glob_root(alt, lexical))))
     return out
 
 
@@ -390,6 +432,8 @@ def check_analyst_read(tool, ti, cwd, roots):
             continue
         if not isinstance(v, str) or not v.startswith("/"):
             raise Deny("read-scope", "%s %s must be an absolute path (no ~, no relative path)" % (tool, key), v)
+        if ".." in v.split("/"):
+            raise Deny("read-scope", "%s %s must not contain '..'" % (tool, key), v)
         if not ok(os.path.realpath(v)):
             raise Deny("read-scope", "%s outside your case folder and its read roots" % tool, v)
     if tool in ("Grep", "Glob") and not ti.get("path"):
@@ -398,14 +442,19 @@ def check_analyst_read(tool, ti, cwd, roots):
                        "(no path)")
     for key in ("pattern", "glob") if tool == "Glob" else ("glob",):
         v = ti.get(key)
-        if isinstance(v, str) and (v.startswith("/") or v.startswith("~") or ".." in v):
-            raise Deny("read-scope", "%s %s must be relative, without '..'" % (tool, key), v)
+        if not isinstance(v, str):
+            continue
+        alts = glob_alternatives(v)
+        if "\\" in v or alts is None or any(p.startswith(("/", "~")) or ".." in p for p in alts + [v]):
+            raise Deny("read-scope", "%s %s must be relative, without '..' or backslashes" % (tool, key), v)
 
 
 def check_analyst_write(ti, case_dir):
     v = ti.get("file_path")
     if not isinstance(v, str) or not v.startswith("/"):
         raise Deny("write-scope", "Write needs an absolute file_path in your case folder", v)
+    if ".." in v.split("/"):
+        raise Deny("write-scope", "Write outside your case folder: the path must not contain '..'", v)
     if os.path.islink(v):
         raise Deny("write-scope", "Write target is a symlink", v)
     real = os.path.realpath(v)

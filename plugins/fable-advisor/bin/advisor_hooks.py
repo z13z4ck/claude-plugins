@@ -75,7 +75,8 @@ Configuration (environment variables, e.g. via settings.json "env"):
                                 nudges on (the edit tally is kept either way)
   FABLE_ADVISOR_STOP_AUDIT      0 disables the end-of-turn hold; unset, it is skipped on a
                                 Fable or Mythos session (1 keeps it on there)
-  FABLE_ADVISOR_PROMPT_NUDGE    0 disables per-prompt nudges
+  FABLE_ADVISOR_PROMPT_NUDGE    0 disables per-prompt nudges; unset, a Fable or Mythos session
+                                in full mode gets no decision or plan nudge (1 keeps them)
   FABLE_ADVISOR_SUBAGENTS       comma list of enforced subagent types
                                 (feature-crew:feature-builder,
                                 feature-crew:feature-builder-sonnet,
@@ -215,11 +216,17 @@ class Config:
                 explicit = _flag(env, False)
                 return text if explicit or not generic else text + " (skipped on Fable/Mythos sessions)"
             return "skipped for this session (Fable/Mythos)" if _same_tier_session(tp, env) else text
+        nudges = "on" if self.prompt_nudge else "off"
+        if self.prompt_nudge and self.mode == "full" and not _flag("FABLE_ADVISOR_PROMPT_NUDGE", False):
+            if tp is None:
+                nudges += " (no decision or plan nudge on Fable/Mythos sessions)" if generic else ""
+            elif _same_tier_session(tp, "FABLE_ADVISOR_PROMPT_NUDGE"):
+                nudges += " for stalled fixes and reviews only (Fable/Mythos)"
         layers = [
             "plan gate " + gate(self.plan_gate and self.mode == "full", "on", "FABLE_ADVISOR_PLAN_GATE"),
             "edit watch " + ("on at %d files" % self.threshold if self.edit_watch else "off"),
             "stop audit " + gate(self.stop_audit and self.mode == "full", "on at %d files" % self.threshold, "FABLE_ADVISOR_STOP_AUDIT"),
-            "prompt nudges " + ("on" if self.prompt_nudge else "off"),
+            "prompt nudges " + nudges,
             "workers " + (", ".join(self.workers) if self.workers else "off"),
             # On in nudge mode too: it prevents a stalled worker, not a skipped consultation.
             "background gate " + ("on" if self.workers else "off"),
@@ -1593,6 +1600,11 @@ def prompt(inp):
     if is_harness_message(text):
         return
     cats = classify(text)
+    # Same tier: the gates skip here, so the decision and plan nudges do too. A stalled
+    # fix and a review the user asked for still count; nudge mode keeps every nudge.
+    if ("decision" in cats or "plan" in cats) and CFG.mode == "full" \
+            and _same_tier_session(tp, "FABLE_ADVISOR_PROMPT_NUDGE"):
+        cats = [c for c in cats if c in ("stalled", "review")]
     scan = Scan(tp)
     parts = []
     primary = None

@@ -14,7 +14,7 @@ import time
 BIN = os.path.dirname(os.path.realpath(__file__))
 ROOT = os.path.dirname(BIN)
 
-# CVP Defense Access work (support.claude.com/en/articles/14604842, read 2026-12-18).
+# CVP Defense Access work (support.claude.com/en/articles/14604842, read 2026-12-22).
 DEFENSE_TYPES = ("security-operations", "incident-response", "malware-analysis", "detection-engineering",
                  "vuln-triage")
 # Red Team Access (organisations only): never a threat-crew case.

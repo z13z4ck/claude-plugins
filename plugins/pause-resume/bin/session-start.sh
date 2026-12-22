@@ -13,6 +13,7 @@ pr_init_dirs
 
 sid="$(printf '%s' "$input" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
 cwd="$(printf '%s' "$input" | sed -n 's/.*"cwd"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
+src="$(printf '%s' "$input" | sed -n 's/.*"source"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
 [ -z "$cwd" ] && cwd="$PWD"
 slug="$(pr_slug "$cwd")"
 
@@ -52,10 +53,21 @@ fi
 
 # Surface a resume brief only when one was actually left for this directory.
 # Injecting on every start would be noise, and noise gets ignored.
+# A resumed or compacted conversation already holds its own history, so nothing
+# is injected there: a resumed session's own brief is dropped, and any other
+# brief stays queued for the next new session.
 brief=""
 pending="$PR_PENDING/$slug"
-if [ -f "$pending" ]; then
-  cp_path="$(cat "$pending" 2>/dev/null)"
+cp_path=""
+[ -f "$pending" ] && cp_path="$(cat "$pending" 2>/dev/null)"
+if [ "$src" = resume ] || [ "$src" = compact ]; then
+  case "$src:$cp_path" in
+    resume:*"__$sid.md" | resume:*"__$sid.auto.md")
+      rm -f "$pending" 2>/dev/null
+      pr_log "DROPPED resume brief for slug=$slug: session=$sid was itself resumed"
+      ;;
+  esac
+elif [ -f "$pending" ]; then
   if [ -n "$cp_path" ] && [ -f "$cp_path" ]; then
     brief="$(cat "$cp_path" 2>/dev/null)"
   fi

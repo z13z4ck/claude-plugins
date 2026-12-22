@@ -89,19 +89,23 @@ as it happens, so the history is already durable — it just was not summarised.
 This plugin turns that back into something usable:
 
 - **On a clean exit**, the `SessionEnd` hook writes a resume brief and queues
-  it. The next session started in that directory is handed it automatically at
+  it. The next new session in that directory is handed it automatically at
   startup, with instructions to summarise and ask rather than charge ahead.
+  A resumed or compacted session is not: it still has its own history. Each
+  directory queues one brief, so the last session to end there wins.
 - **After a hard kill**, no hook ran, so nothing was saved. Run
   `/pause-resume:recover` and the brief is reconstructed from the transcript
   after the fact.
 
-Either way you get the last instruction, where the agent had got to, the task
-list with the in-flight item marked, files touched, and recent actions. A
+Either way you get the last instruction, where the agent had got to, files
+touched, recent actions and, if the session kept it with `TodoWrite`, the task
+list with the in-flight item marked. A
 truncated final line — a transcript caught mid-write by a kill — is skipped
 rather than fatal.
 
 For anything important, `/pause-resume:checkpoint` beats both: the agent writes
-the brief itself, so it can record intent, decisions already settled, and
+the brief itself, and a later clean exit leaves it alone and points to it, so it
+can record intent, decisions already settled, and
 approaches already ruled out. The automatic ones only see what happened, not
 why.
 
