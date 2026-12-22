@@ -461,15 +461,20 @@ which takes the feature off Code Mode for good.
        failure (those follow the Code Mode rule above); details below.
      - From the deep or deep+code tier: no climb (the same model and effort would only
        be a retry). Go to step 3, and offer as one of the options a fresh
-       deep-tier worker at `max` effort: the Agent tool has no effort
-       parameter, so that needs the user to set `effort: max` in
-       `<feature-crew root>/agents/feature-builder-deep.md` first
-       (`<feature-crew root>/agents/feature-builder-deep-code.md` for a
-       `-code` worker; it then
-       applies to every later dispatch of that agent until reverted, a plugin update
-       overwrites it, and a restart may be needed). Read that file's
-       `effort:` line before dispatching; never call a run max unless it
-       says max. Never offer a Fable worker.
+       deep-tier worker at `max` effort. Dispatch it only once the user
+       picks it: a fresh `feature-crew:feature-builder-deep`
+       (`feature-crew:feature-builder-deep-code` for a `-code` worker) with
+       `model: "opus"` and `effort: "max"`. The parameter overrides the
+       agent file's `effort:` line for that worker, resumes included. Every
+       other dispatch leaves the effort parameter out and keeps the file's
+       level. `effort` needs Claude Code 2.1.292 or later: on an older one,
+       or if the Agent tool shows no `effort` parameter, say that max is
+       not available there. `CLAUDE_CODE_EFFORT_LEVEL` takes precedence
+       over it: check it (`printenv CLAUDE_CODE_EFFORT_LEVEL`). Call the
+       run max only if you passed that parameter and
+       `CLAUDE_CODE_EFFORT_LEVEL` is not set to another level. The model
+       check confirms the model, not the effort. Never offer a Fable
+       worker.
      The climb's brief is the original brief
      with two lines replaced: branch `crew/<slug>-deep`, base `crew/<slug>`
      (the branch the first worker actually reported; if it errored before
