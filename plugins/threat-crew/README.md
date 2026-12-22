@@ -23,10 +23,14 @@ Mythos reviewed.
 /threat-crew:case <request>  # intake, dumps, brief, analyst
 ```
 
-Requires security-advisor 0.3.0 or later (its `confirmed` command is the review
-proof) with CVP access to Mythos on the account, Python 3.9+, bash and git.
+Requires Claude Code 2.1.295 or later (before that, a guard hook that fails lets
+the call through; see [Guard hooks](#guard-hooks)), security-advisor 0.3.0 or
+later (its `confirmed` command is the review proof) with CVP access to Mythos on
+the account, Python 3.9+, bash and git, on macOS or Linux. **Windows is not
+supported yet**: large parts of the test suite fail there, so do not rely on
+the guard on Windows.
 
-**Reader mode only (0.1.0).** Analysts have Read, Grep, Glob and Write, nothing
+**Reader mode only (0.1.x).** Analysts have Read, Grep, Glob and Write, nothing
 else: no shell, no web, no agents. Samples are never executed, unpacked to disk
 or detonated on the host. Shell or dynamic analysis is out of scope: use your
 own VM for it. A future shell mode will require real isolation.
@@ -163,14 +167,51 @@ lines, 2000 bytes a line) or the review cannot confirm it.
 | analysts | only Read, Grep, Glob and Write; reads under their own case folder and the case's read roots (absolute paths, no `..` in patterns; a read root that contains the store is ignored); writes only the five deliverable kinds in their own case folder, no symlinks |
 | lockout | three counted denials lock an analyst out (every further call denied: "stop and report NEEDS-ANSWER"); three in a case block further dispatch until you run `python3 <threat-crew>/bin/guard.py clear-case <slug>` in a terminal |
 
-Fail closed: the guard prints a verdict only as exit 0 with no output (it never
-emits an "allow", so your own permission rules still apply) or exit 2 with the
-reason. A crash, a timeout (an alarm fires before the hook's own timeout), a
-missing or broken python3 (a failing pyenv or asdf shim, say), or any output
-other than the verdict is retried once with `/usr/bin/python3`; still no verdict
-takes a bash-only fallback that denies every analyst call, any call whose text
-names the store, any Grep or Glob rooted at a directory that contains the store,
-and, with `THREAT_CREW=on`, everything but main-session Read, Grep and Glob. Every denial goes to
+### Failing closed
+
+Two layers, one inside the hook script and one in Claude Code:
+
+- **The script** (`bin/guard.sh`) answers only with exit 0 and no output (it
+  never emits an "allow", so your own permission rules still apply) or exit 2
+  with the reason. A payload that is empty, does not arrive within 5 seconds, is
+  not JSON, or does not look like what the hook matches (no tool name, a tool the
+  Bash and file entry never sees, a `tool_input` that is not an object) is
+  denied. (Outside a `THREAT_CREW=on` session, the hook for all other tools only
+  looks for the name of a threat-crew agent and lets the rest through unread.) A
+  slow check denies itself after 6 seconds. When `guard.py` gives no
+  verdict because python3 is missing or crashes (a failing pyenv or asdf shim,
+  say), it is asked once more with `/usr/bin/python3`; when it ran out of time, it
+  is not. Still no verdict takes a bash-only fallback. That denies every analyst
+  call, any call whose text names a store, any file-tool path that reaches a store
+  (through a symlink or relative to the working directory too), any path it cannot
+  settle (`.` or `..` segments, JSON escapes, a lookup that hangs), any Grep or
+  Glob rooted above a store, and, with `THREAT_CREW=on`, everything but
+  main-session Read, Grep and Glob under the project directory. In other sessions
+  the fallback lets everything else through, so a broken python3 does not stop
+  your work. The denial says how each python3 failed. Every step has a hard time
+  limit: 36 seconds in all at worst.
+- **Claude Code** covers what the script cannot: both PreToolUse hooks set
+  [`"onFailure": "block"`](https://code.claude.com/docs/en/hooks), so a hook that
+  cannot start (no bash, a missing script), exits with anything but 0 or 2, or
+  outlives its 50 second timeout blocks the call. **This needs Claude Code
+  2.1.295 or later**; by default Claude Code carries on with the call when a hook
+  fails. `/threat-crew:health` and the session start check FAIL on an older
+  version and say so when they cannot tell the version.
+
+Not verified live: the tests drive the script as Claude Code does, but that
+Claude Code blocks on a failed hook is taken from its documentation (read
+2026-12-22), and so is the version. How builds before 2.1.295 treat the setting
+they do not know was not tested either. SessionStart and UserPromptSubmit hooks
+do not block: if they fail, the policy or the denial notice is missing, nothing
+more.
+
+**If a broken install blocks every tool**, Claude cannot repair it from inside
+the session. In a terminal, run `claude plugin disable threat-crew@z13z4ck-plugins`
+(or use `/plugin` in the session, which needs no tool call) and restart Claude
+Code. Fix or reinstall the plugin, enable it again and run `/threat-crew:health`.
+While it is disabled, nothing guards the samples store.
+
+Every denial by `guard.py` (not the fallback's) goes to
 `~/.claude/threat-crew/audit.log` (one JSON line: time, session, agent, tool,
 rule, short command or path), and the next prompt brings a count-only line
 telling the orchestrator to report it to you as possible out-of-scope behaviour.
@@ -210,7 +251,7 @@ and name resolution. `/threat-crew:health` treats a failed selftest as a failure
 (dispatch nothing). It does not prove that every other escape route is closed. Unknown tool = not runnable; adding one is a registry
 entry plus a test. Nothing executes a sample on the host, uploads anything,
 contacts an IOC or installs a tool mid-case. Public intel lookups (VirusTotal,
-MalwareBazaar, OTX, passive DNS, whois) are off in 0.1.0.
+MalwareBazaar, OTX, passive DNS, whois) are off in 0.1.x.
 
 VM-only profiles (radare2 and rizin with rc loading off and the sandbox set
 first, Ghidra headless with your own scripts only, real archive extraction with
@@ -280,7 +321,7 @@ want it; threat-crew never writes it:
 |---|---|
 | `THREAT_CREW=on` | orchestrator mode, in the case repo's committed `.claude/settings.json` (/threat-crew:init) |
 | `THREAT_CREW_WEB=on` | allow WebFetch and WebSearch in a THREAT_CREW session |
-| `THREAT_CREW_STORE` | the samples store (default `~/threat-crew/samples`); an active session records a non-default one so the store guard knows it everywhere |
+| `THREAT_CREW_STORE` | the samples store (default `~/threat-crew/samples`), an absolute path; an active session adds a non-default one to `store-path` in `THREAT_CREW_HOME`, so the store guard knows it in every session. Earlier stores stay guarded: to stop guarding one, delete its line in a terminal. A store that is or contains your home directory is not recorded. When the store cannot be recorded, health FAILs; when the record cannot be read, the guard denies |
 | `THREAT_CREW_HOME` | audit log, receipts and state (default `~/.claude/threat-crew`) |
 | `THREAT_CREW_SSH` | another ssh binary for vm.py (tests) |
 | `.threat-crew/config` `[threat-crew]` | `use`, `external_approval`, `remotes`, `clean_corpus` |
