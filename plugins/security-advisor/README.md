@@ -265,6 +265,8 @@ workspace. The SessionStart reminder cannot enforce this.
   or with hard links, two spellings of one file are tracked as two files.
 - Hook messages show files relative to the session's working directory;
   names with spaces or unusual characters are quoted.
+- Windows is not supported yet: the test suite still fails there, mostly on
+  file paths, and no live session has been tested.
 - State updates take a file lock where `fcntl` exists; on Windows they are
   unlocked.
 

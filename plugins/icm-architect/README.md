@@ -12,6 +12,8 @@ The [icm-architect](https://github.com/RinDig/icm-architect) skill by RinDig (co
 
 Then ask for it: "ICM this", "build me a workspace for X", "map this repo". No hooks; Claude loads it when a request matches the skill description ("audit this folder", "what would a change hit" and similar), so it can also be picked up on its own once installed.
 
+Windows is not supported yet: `update.sh` fails there, and the skill has not been tested in a live session.
+
 ## Provenance
 
 - Upstream commit: `8bc2f5610d3843b3ffa31a142effe6b6337fef3c` (unchanged upstream since 2026-10-24). `patches/UPSTREAM` records it with the blob id of every vendored file.

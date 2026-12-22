@@ -475,7 +475,8 @@ stop
 OUT="$(printf '{"session_id":"%s"}' "$SID" | bash "$BIN/hook.sh" status 2>&1)"
 contains "$OUT" "reviewer model (agents/reviewer.md): claude-mythos-" && contains "$OUT" "any Mythos model" \
   && contains "$OUT" "reviewer runs: 1 (1 confirmed)" && ok "status reports the pin, the family and the runs" || no "status" "$OUT"
-[ "$(stat -f %Lp "$SECURITY_ADVISOR_HOME/state" 2>/dev/null || stat -c %a "$SECURITY_ADVISOR_HOME/state")" = "700" ] \
+# GNU form first: GNU stat reads -f as "file system" and prints before it fails.
+[ "$(stat -c %a "$SECURITY_ADVISOR_HOME/state" 2>/dev/null || stat -f %Lp "$SECURITY_ADVISOR_HOME/state")" = "700" ] \
   && ok "state directory is private to the user" || no "state dir mode"
 
 section "no access to the reviewer's model: stand down"

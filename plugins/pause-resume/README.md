@@ -120,6 +120,9 @@ it, the freeze waits for the next one.
 terminal and the context is gone regardless. If you are going to shut the
 machine down rather than suspend it, write a checkpoint too.
 
+**Windows is not supported yet.** The test suite passes there in CI, but no live
+session has been tested.
+
 **Local state only.** Flags live on the machine running the agent. Pausing from
 your phone means SSHing to that machine.
 
