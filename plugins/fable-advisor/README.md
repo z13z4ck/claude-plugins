@@ -32,7 +32,8 @@ defaults to Fable.
   on, set `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in the `env` block of your
   user settings (`~/.claude/settings.json`) or in the shell that starts
   Claude Code; project settings ignore it. It needs Claude Code 2.1.323 or
-  later and a session on Opus 5.5, Sonnet 5.5, Haiku 5.5 or Fable 5.2, and it
+  later and a session on Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2 or a later
+  model, and it
   is not available in the VS Code panel, the Desktop app, cloud sessions or
   `claude -p`.
 - feature-crew's `-code` workers (`feature-builder-code`,

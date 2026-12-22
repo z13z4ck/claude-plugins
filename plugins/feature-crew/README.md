@@ -13,7 +13,7 @@ No commands to learn. Install, enable in a project, and talk normally.
 
 - **A git work tree.** Workers run in git worktrees; outside one the plugin
   stays inactive.
-- **bash and git** for the SessionStart hook (Git Bash on Windows).
+- **bash and git** for the SessionStart hook.
 - **Python 3** for the model check. Without it there is no check, and the
   main session reports each worker's model as not confirmed.
 - **Subagent spawning allowed** in the orchestrator session: workers are
@@ -24,15 +24,16 @@ No commands to learn. Install, enable in a project, and talk normally.
   which uses the Agent tool's `effort` parameter. On an older version the
   orchestrator says max is not available.
 - **fable-advisor (optional)** for the advisor and its enforcement inside
-  workers: 1.14.0 or later. Every worker waits on an async verdict, and
+  workers: 1.21.0 or later, so its worker hold and the worker prompt agree on
+  how to treat advisor points; 1.14.0 is the oldest version that works. Every worker waits on an async verdict, and
   1.14.0 is the first version that waits with it and enforces the `-code`
   workers.
 - **Code Mode (optional)**, for [Code Mode per worker](#code-mode-per-worker):
   - `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in the `env` block of your user
     `settings.json` or in the shell that starts `claude` (project settings
     ignore it);
-  - Claude Code 2.1.323 or later, on Opus 5.5, Sonnet 5.5, Haiku 5.5 or
-    Fable 5.2;
+  - Claude Code 2.1.323 or later, on Opus 5.5, Sonnet 5.5, Haiku 5.5,
+    Fable 5.2 or a later model;
   - not available in the VS Code panel, the Desktop app, cloud sessions or
     `claude -p`;
   - per-worker Code Mode was verified live on Claude Code 2.1.341 only;
@@ -83,8 +84,8 @@ it is active into an orchestrator. Either install with project scope, or set
 - **A worker hits a product decision:** it commits, ends with `NEEDS-ANSWER`;
   the main session shows you the question and options. You answer; the main
   session resumes the same worker with `SendMessage`.
-- **A worker finishes:** you get branch, files changed, what it reports it
-  ran, its advisor verdict, and open items. A point of the advisor's that the
+- **A worker finishes:** the gate re-runs the brief's full verify command, then
+  you get branch, files changed, the gate result, what the worker reports it ran, its advisor verdict, and open items. A point of the advisor's that the
   worker rejected is quoted to you word for word, with whether the main
   session agrees with its evidence.
 - **With `fable-advisor` installed, workers consult it themselves:** before

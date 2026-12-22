@@ -27,7 +27,7 @@ workspaces that any agent can walk.
 **How they fit together.** fable-advisor and feature-crew are built to run
 side by side: the orchestrator hands features to workers, each worker
 consults Fable on its own design calls and gets its diff reviewed before it
-reports, and fable-advisor's hooks hold any worker that tries to finish a
+reports, checks each point Fable raises instead of just obeying it, and fable-advisor's hooks hold any worker that tries to finish a
 large change unreviewed.
 pause-resume works with any of them. security-advisor sits beside
 fable-advisor: security code review and vulnerability analysis go to its
@@ -101,7 +101,7 @@ DEGRADED". Hook table, configuration and the auto-written CLAUDE.md block:
 # feature-crew — one session as an orchestrator for background feature work
 
 <p align="center">
-  <img src="assets/feature-crew.svg" alt="An orchestrator session dispatches background feature-builder workers on Sonnet, Opus or a deep Opus xhigh tier, each in its own worktree on a crew branch; workers consult the Fable advisor and report DONE, or NEEDS-ANSWER which you answer and the worker resumes" width="100%">
+  <img src="assets/feature-crew.svg" alt="An orchestrator session dispatches background feature-builder workers on Sonnet, Opus or a deep Opus xhigh tier, each in its own worktree on a crew branch; workers consult the Fable advisor, check its points and report DONE, which a gate confirms by re-running the checks, or NEEDS-ANSWER which you answer and the worker resumes" width="100%">
 </p>
 
 Talk to one session; it hands each feature or revision to a background
@@ -110,10 +110,14 @@ worktree, and your conversation stays free. The main session keeps a roster,
 shown as a Worker | Tier | Branch | Status table after every worker event,
 relays a worker's `NEEDS-ANSWER` question to you, resumes that same worker
 with your answer, and reports each `DONE` with branch, changes, what was
-verified per acceptance criterion and the advisor's verdict. With
+verified per acceptance criterion and the advisor's verdict. It does not take
+`DONE` on trust: a gate script re-runs the brief's full verify command at the
+branch's committed head and reports `GATE: PASS` or `GATE: FAIL`. With
 fable-advisor installed, workers consult it themselves — on design calls,
 stalled bugs, and a review of any diff of four or more files — and the main
-session checks that verdict before reporting. Nothing is merged, pushed or
+session checks that verdict before reporting. A worker that disagrees with an
+advisor point lists it as `rejected:` with its evidence; you see it word for
+word, and the branch is not ready to merge until you accept it. Nothing is merged, pushed or
 deleted unless you ask.
 
 Each feature goes to one of three workers running the same prompt: Sonnet
@@ -124,7 +128,8 @@ the advisor only. Workers plan a check per acceptance criterion before
 coding, and a model-check hook flags any worker that ran off its tier's
 model as WORKER FELL BACK TO <model>. A worker whose checks still fail after
 one resume is handed once to `feature-builder-deep` on `crew/<slug>-deep`;
-if that fails too, you are asked. Each tier also has a Code Mode variant
+if that fails too, you are asked, with a fresh deep worker at `max` effort as
+one option (Claude Code 2.1.292 or later). Each tier also has a Code Mode variant
 (`feature-builder-code`, `-sonnet-code`, `-deep-code`), used by default
 when the session itself runs in Code Mode (otherwise only on request). Run the orchestrator session itself on
 Opus at `medium` or `high`: it runs on every turn and mostly routes and
@@ -151,7 +156,8 @@ activity; it stays off in unattended `claude -p` runs and in Code Mode
 sessions, and `FEATURE_CREW_KEEPALIVE=off` turns it off. A short rules
 refresher on every 10th prompt is off by default
 (`FEATURE_CREW_REFRESH=on` turns it on).
-Use feature-crew 0.11.0 with fable-advisor 1.14.0 or later.
+Use feature-crew 0.17.0 with fable-advisor 1.21.0: with an older version of
+either, workers get conflicting instructions about advisor points.
 Limits and worktree housekeeping:
 [plugins/feature-crew](plugins/feature-crew/README.md).
 
@@ -305,16 +311,13 @@ real session state, and icm-architect has one for its vendored scripts and
 `update.sh`:
 
 ```bash
-bash plugins/fable-advisor/tests/run-tests.sh
-bash plugins/feature-crew/tests/run-tests.sh
-bash plugins/pause-resume/tests/run-tests.sh
-bash plugins/security-advisor/tests/run-tests.sh
-bash plugins/icm-architect/tests/run-tests.sh
-bash plugins/threat-crew/tests/run-tests.sh
+bash scripts/check.sh                 # every suite in parallel, plus the manifests
+bash scripts/check.sh feature-crew    # one plugin's suite
 ```
 
-`claude plugin validate .` checks the marketplace manifest, and
-`claude plugin validate plugins/<name>` checks one plugin.
+It also runs `claude plugin validate --strict` when `claude` is on `PATH`. CI
+runs the same script on macOS, Linux and Windows for every pull request;
+Windows failures do not block.
 
 ## License
 
