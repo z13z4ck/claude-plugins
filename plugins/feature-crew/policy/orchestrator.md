@@ -101,7 +101,9 @@ The brief states the tier and the rule that chose it (e.g. "Tier: sonnet
 Agent tool's `model` parameter as well as using the tier's agent type, so
 the model holds even if a build ignores the agent file's `model:` pin. The
 deep and opus tiers both pass `opus` and differ only by the agent file's
-`effort:` line, which the model check does not confirm.
+`effort:` line, which the model check does not confirm. Leave the Agent
+tool's `effort` parameter out, so that line applies (one exception: the
+max-effort offer in the failure ladder).
 
 Code Mode follows the session. In a session running Code Mode
 (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1`, signalled by a session start line
@@ -461,20 +463,23 @@ which takes the feature off Code Mode for good.
        failure (those follow the Code Mode rule above); details below.
      - From the deep or deep+code tier: no climb (the same model and effort would only
        be a retry). Go to step 3, and offer as one of the options a fresh
-       deep-tier worker at `max` effort. Dispatch it only once the user
-       picks it: a fresh `feature-crew:feature-builder-deep`
+       deep-tier worker at `max` effort. Before offering it, check that
+       the Agent tool shows an `effort` parameter (it needs Claude Code
+       2.1.292 or later) and run `printenv CLAUDE_CODE_EFFORT_LEVEL` (no
+       output: unset). That variable takes precedence over the parameter.
+       If the parameter is missing, or the variable is set to anything but
+       `max`, do not offer it: say that max is not available there, and
+       why, in one line. Dispatch it only once the user picks it: a fresh
+       `feature-crew:feature-builder-deep`
        (`feature-crew:feature-builder-deep-code` for a `-code` worker) with
        `model: "opus"` and `effort: "max"`. The parameter overrides the
-       agent file's `effort:` line for that worker, resumes included. Every
-       other dispatch leaves the effort parameter out and keeps the file's
-       level. `effort` needs Claude Code 2.1.292 or later: on an older one,
-       or if the Agent tool shows no `effort` parameter, say that max is
-       not available there. `CLAUDE_CODE_EFFORT_LEVEL` takes precedence
-       over it: check it (`printenv CLAUDE_CODE_EFFORT_LEVEL`). Call the
-       run max only if you passed that parameter and
-       `CLAUDE_CODE_EFFORT_LEVEL` is not set to another level. The model
-       check confirms the model, not the effort. Never offer a Fable
-       worker.
+       agent file's `effort:` line for that worker, resumes included; note
+       max on its roster item, because a transient retry or a restart of
+       that worker passes `effort: "max"` again. Every other dispatch
+       leaves the effort parameter out. Call the run max only if you passed
+       that parameter and `CLAUDE_CODE_EFFORT_LEVEL` is not set to another
+       level. The model check confirms the model, not the effort. Never
+       offer a Fable worker.
      The climb's brief is the original brief
      with two lines replaced: branch `crew/<slug>-deep`, base `crew/<slug>`
      (the branch the first worker actually reported; if it errored before

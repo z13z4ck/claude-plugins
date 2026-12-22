@@ -2090,7 +2090,18 @@ done
 
 if has_phrase "$O" "A DONE whose checks pass is otherwise reported as normal" &&
   has_phrase "$O" "Call the run max only if you passed that parameter and \`CLAUDE_CODE_EFFORT_LEVEL\` is not set to another level" &&
-  ! grep -qi 'no effort' "$O" "$PLUGIN/README.md" &&
+  has_phrase "$O" "Before offering it, check" &&
+  has_phrase "$O" "set to anything but \`max\`" &&
+  has_phrase "$O" "passes \`effort: \"max\"\` again" &&
+  has_phrase "$O" "Leave the Agent tool's \`effort\` parameter out" &&
+  ! grep -rqi --exclude-dir=tests 'no effort' "$PLUGIN" &&
+  ! has_phrase "$O" "Read that file's \`effort:\` line" &&
+  ! has_phrase "$PLUGIN/README.md" "a restart may be needed" &&
+  has_phrase "$PLUGIN/README.md" "Claude Code 2.1.292 or later (optional)" &&
+  has_phrase "$PLUGIN/README.md" "the offer is not made while \`CLAUDE_CODE_EFFORT_LEVEL\`" &&
+  has_phrase "$PLUGIN/README.md" "unless \`CLAUDE_CODE_EFFORT_LEVEL\` is set" &&
+  grep -qF -- '- **0.16.0** — The max-effort offer passes' "$PLUGIN/README.md" &&
+  has_phrase "$PLUGIN/README.md" "To change a tier's model or effort, edit \`model:\` and \`effort:\`" &&
   ! has_phrase "$O" "needs the user to set" &&
   ! has_phrase "$O" "set \`effort: max\` in" &&
   ! has_phrase "$O" "until reverted" &&

@@ -140,8 +140,9 @@ parameter, so the model holds even if a build ignores the agent file's pin.
 The alias cannot carry effort, though: the deep and opus tiers both pass
 `opus` and differ only by the agent file's `effort:` line, which the model
 check does not confirm (it checks the model, not the effort). Dispatches
-pass no `effort` parameter, so the file's level holds; the one exception is
-the max-effort offer under the escalation ladder.
+pass no `effort` parameter, so the file's level holds unless
+`CLAUDE_CODE_EFFORT_LEVEL` is set; the one exception is the max-effort offer
+under the escalation ladder.
 
 - **Model check.** A worker's own `model:` line is informational. When a
   worker's completion reaches the main session, the `UserPromptSubmit` hook
@@ -318,8 +319,9 @@ for the advisor alone.
   deep-tier worker at `max` effort as one option after a deep-tier failure
   (if you pick it, it dispatches `feature-builder-deep`, or
   `feature-builder-deep-code` for a `-code` worker, with `effort: "max"` on
-  the Agent call; that needs Claude Code 2.1.292 or later, and a
-  `CLAUDE_CODE_EFFORT_LEVEL` set to another level takes precedence). A
+  the Agent call; that needs Claude Code 2.1.292 or later, and the offer is
+  not made while `CLAUDE_CODE_EFFORT_LEVEL`, which takes precedence, is set
+  to another level). A
   worker that fell back but passed its checks
   is reported with the label, not stopped. Steps 1 and 2
   happen without asking; at most one model climb happens per feature.
@@ -589,7 +591,7 @@ model check; the worker agents stay available for explicit use.
 
 ## Changelog
 
-- **0.16.0** — The max-effort offer passes `effort: "max"` on the Agent call. After a deep-tier failure, picking the offer dispatches a fresh `feature-builder-deep` (or `-deep-code` for a `-code` worker) with `model: "opus"` and `effort: "max"`; no agent file is edited, and nothing needs reverting or a restart. It needs Claude Code 2.1.292 or later (on older versions the orchestrator says max is not available), and `CLAUDE_CODE_EFFORT_LEVEL` takes precedence over the parameter. Every other dispatch still runs at the level in its agent file.
+- **0.16.0** — The max-effort offer passes `effort: "max"` on the Agent call. After a deep-tier failure, picking the offer dispatches a fresh `feature-builder-deep` (or `-deep-code` for a `-code` worker) with `model: "opus"` and `effort: "max"`; no agent file is edited, and nothing needs reverting or a restart. It needs Claude Code 2.1.292 or later (on older versions the orchestrator says max is not available), and `CLAUDE_CODE_EFFORT_LEVEL` takes precedence over the parameter, so the offer is not made while it is set to another level. Every other dispatch leaves the parameter out and runs at the level in its agent file, unless that variable is set.
 - **0.15.0** — A deterministic DONE gate. New `bin/crew-gate.sh` (bash and git only): on every DONE whose brief named a full verify command, the orchestrator re-runs that command itself at the branch's committed head, in the worker's worktree or a temporary fresh checkout, with a timeout, and gets one `GATE: PASS` / `GATE: FAIL` line (exit code or timeout, uncommitted changes, worktree not at the branch head, no such branch; the changed-file count for the advisor's four-file rule; the log path and last failure line). The command's output goes only to `/tmp/crew/<slug>/crew-gate.log`. `GATE: FAIL` goes to the failure ladder; uncommitted changes, a worktree not at the branch head, no such branch and a gate timeout get one resume of the worker, then the user, never a climb; a failure the worker calls pre-existing is confirmed with `--on-base`. The report now says "gate re-ran <command>: PASS" instead of "reported", and the roster row `done (gate PASS @ <head>)`. The gate is skipped (and the report says so) when the brief names no full verify command, the verify runs over ~8 minutes (so it would not finish inside the orchestrator's `--timeout 540` gate call) or needs a dev server or watcher, or it is a browser check; the old header grep stays as that fallback, without its header-count bookkeeping. Workers are told to commit before their final full run and leave `git status` clean at DONE. Why: a scan of 59 past DONE reports found no false DONE, but several final verify runs were made on a dirty tree (the committed head was never tested) and one log had no run headers at all; the gate closes those process gaps. The idea of scripts, not the agent's word, deciding whether a branch works comes from a "software factory" project's gate; this is an independent implementation.
 - **0.14.0** — Code Mode for backend work, the base agents for frontend work. In a Code Mode session the orchestrator still dispatches each tier's `-code` agent for backend work (APIs, services, DB access, CLIs, libraries, scripts, infra), but picks the base agent up front for frontend work or any feature whose checks need a browser (headless Chrome or Chromium, Playwright, Puppeteer, Cypress, Selenium, Claude in Chrome, screenshots), with a one-line note; a separable full-stack feature may be split into a `-code` backend worker and a base frontend worker. An explicit request for Code Mode still wins. The failure ladder's Code Mode exit, renamed "Code Mode verify timeout or browser failure", also re-dispatches on the base agent a first `-code` worker whose browser tooling did not work under Code Mode, and step 2 no longer climbs such a worker to deep-code. A first `-code` worker that reports a browser check blocked or not run (in a DONE or a NEEDS-ANSWER) goes to that rule too, and an unclear cause is presumed to be Code Mode; as with a timeout, that re-dispatch is the feature's one ladder step. A split full-stack feature's halves are separate features; a feature of unclear area with no browser check counts as backend. The `-code` agents' and `feature-builder`'s descriptions name the exception. Sessions without Code Mode are unchanged.
 - **0.13.0** — The refresher is off by default (`FEATURE_CREW_REFRESH=on` enables it): the core policy is re-injected after compaction and current models keep rules stated once. Found in the 2026-12-14 harness audit.
