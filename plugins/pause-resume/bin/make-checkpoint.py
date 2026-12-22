@@ -157,8 +157,9 @@ def collect(path):
                     for key in ("file_path", "path", "notebook_path"):
                         if inp.get(key):
                             detail = str(inp[key])
-                            if detail not in state["files"]:
-                                state["files"].append(detail)
+                            if detail in state["files"]:
+                                state["files"].remove(detail)
+                            state["files"].append(detail)  # newest use last: render() cuts from the front
                             break
                     else:
                         if inp.get("command"):
@@ -236,6 +237,9 @@ def render(state, transcript_path, note=None):
         L.append("")
         for f in state["files"][-MAX_FILES:]:
             L.append(f"- `{f}`")
+        more = len(state["files"]) - MAX_FILES
+        if more > 0:
+            L.append(f"- [{more} more, used longest ago, not listed: see the transcript]")
         L.append("")
 
     if state["tools"]:
@@ -250,7 +254,13 @@ def render(state, transcript_path, note=None):
     L.append("1. Confirm the working tree still matches the above (`git status`, `git diff`).")
     L.append("2. Re-read the files listed under *Files touched* before editing them —")
     L.append("   this brief is a summary, not a substitute for the current file contents.")
-    L.append("3. Pick up at the first unchecked task, or ask the user if the goal has moved on.")
+    if todos and all(isinstance(t, dict) and str(t.get("status")).lower() == "completed" for t in todos):
+        L.append("3. Every listed task was done. Ask the user what is next.")
+    elif todos:
+        L.append("3. Pick up at the first unchecked task, or ask the user if the goal has moved on.")
+    else:
+        L.append("3. No task list was recovered. Work out what is left from the last instruction and")
+        L.append("   the agent's last message, and check it with the user.")
     L.append("")
     return "\n".join(L)
 

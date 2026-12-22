@@ -41,6 +41,12 @@ fi
 out="$PR_CHECKPOINTS/${slug}__${sid:-unknown}.md"
 note="Session ended (reason: ${reason:-unknown})."
 [ "$was_paused" -eq 1 ] && note="Session ended while still paused (reason: ${reason:-unknown})."
+# /pause-resume:checkpoint has the agent write its own brief to this path. Never
+# overwrite that one: the automatic brief goes beside it and points to it.
+if [ -f "$out" ] && ! grep -q '^Captured .* from an interrupted or paused Claude Code session\.$' "$out"; then
+  note="$note The agent wrote its own checkpoint earlier in that session: read $out first."
+  out="$PR_CHECKPOINTS/${slug}__${sid:-unknown}.auto.md"
+fi
 
 py="$(pr_python)"
 if [ -z "$py" ]; then

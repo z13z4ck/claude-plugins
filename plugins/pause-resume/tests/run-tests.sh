@@ -478,6 +478,25 @@ printf '%s' "$cp_out" | grep -q "sidechain subagent prompt" &&
   no "subagent sidechain turns stay out of the brief" ||
   ok "subagent sidechain turns stay out of the brief"
 
+MANY="$CLAUDE_PAUSE_HOME/many.jsonl"
+printf '{"type":"user","message":{"role":"user","content":"tidy the docs"}}\n' >"$MANY"
+i=1
+while [ "$i" -le 25 ]; do
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Edit","input":{"file_path":"/tmp/proj/f%s.md"}}]}}\n' "$i" >>"$MANY"
+  i=$((i + 1))
+done
+printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Edit","input":{"file_path":"/tmp/proj/f1.md"}}]}}\n' >>"$MANY"
+cp_out="$(py "$BIN/make-checkpoint.py" --transcript "$MANY" 2>&1)"
+printf '%s' "$cp_out" | sed -n '/^## Files touched/,/^## Recent/p' | grep -q '/tmp/proj/f1\.md' &&
+  ok "a file edited again at the end is listed" || no "a file edited again at the end is listed"
+printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"TodoWrite","input":{"todos":[{"content":"a","status":"completed"}]}}]}}\n' >"$CLAUDE_PAUSE_HOME/done.jsonl"
+py "$BIN/make-checkpoint.py" --transcript "$CLAUDE_PAUSE_HOME/done.jsonl" 2>&1 | grep -q 'Every listed task was done' &&
+  ok "a finished task list is not picked up again" || no "a finished task list is not picked up again"
+printf '%s' "$cp_out" | grep -q '5 more, used longest ago, not listed' && ok "says how many files it left out" || no "says how many files it left out"
+printf '%s' "$cp_out" | grep -q 'first unchecked task' &&
+  no "without a task list, does not point at one" ||
+  ok "without a task list, does not point at one"
+
 echo
 echo "== session-end writes a brief and queues it =="
 end_input="$(printf '{"session_id":"%s","cwd":"%s","hook_event_name":"SessionEnd","reason":"other","transcript_path":"%s"}' "$SID" "$CWD" "$FAKE")"
@@ -492,6 +511,40 @@ printf '%s' "$clear_input" | bash "$BIN/session-end.sh" >/dev/null 2>&1
 
 echo
 echo "== the queued brief reaches the next session =="
+printf '%s' "$end_input" | bash "$BIN/session-end.sh" >/dev/null 2>&1
+start_as() { # start_as <session id> <source>
+  printf '{"session_id":"%s","cwd":"%s","hook_event_name":"SessionStart","source":"%s"}' "$1" "$CWD" "$2" |
+    bash "$BIN/session-start.sh" 2>&1
+}
+out="$(start_as "$SID" compact)"
+[ -z "$out" ] && [ -f "$CLAUDE_PAUSE_HOME/pending/$SLUG" ] &&
+  ok "compacting keeps the session's own brief queued" || no "compacting keeps the session's own brief queued" "got: $out"
+for s in compact resume; do
+  out="$(start_as another-session "$s")"
+  [ -z "$out" ] && [ -f "$CLAUDE_PAUSE_HOME/pending/$SLUG" ] &&
+    ok "source=$s in another session: nothing injected, the brief stays queued" ||
+    no "source=$s in another session" "got: $out"
+done
+out="$(start_as "$SID" resume)"
+[ -z "$out" ] && [ ! -f "$CLAUDE_PAUSE_HOME/pending/$SLUG" ] &&
+  ok "resuming the same session drops its own brief" || no "resuming the same session" "got: $out"
+printf '%s' "$end_input" | bash "$BIN/session-end.sh" >/dev/null 2>&1
+out="$(start_as another-session clear)"
+printf '%s' "$out" | grep -q 'refactor the parser' && ok "source=clear delivers the brief" || no "source=clear" "got: $out"
+printf '%s' "$end_input" | bash "$BIN/session-end.sh" >/dev/null 2>&1
+out="$(printf '{"session_id":"another-session","cwd":"%s"}' "$CWD" | bash "$BIN/session-start.sh" 2>&1)"
+printf '%s' "$out" | grep -q 'refactor the parser' && ok "a missing source delivers the brief" || no "missing source" "got: $out"
+HAND="$CLAUDE_PAUSE_HOME/checkpoints/${SLUG}__${SID}.md"
+printf '# My own checkpoint\nintent: keep the API stable\n' >"$HAND"
+for i in 1 2; do printf '%s' "$end_input" | bash "$BIN/session-end.sh" >/dev/null 2>&1; done
+grep -q 'keep the API stable' "$HAND" && ok "a clean exit keeps a hand-written checkpoint" || no "a clean exit keeps a hand-written checkpoint"
+out="$(start_as "$SID" resume)"
+[ -z "$out" ] && [ ! -f "$CLAUDE_PAUSE_HOME/pending/$SLUG" ] &&
+  ok "...and resuming that session drops the brief beside it" || no "resume with a hand-written checkpoint" "got: $out"
+printf '%s' "$end_input" | bash "$BIN/session-end.sh" >/dev/null 2>&1
+out="$(start_as another-session startup)"
+printf '%s' "$out" | grep -q 'read .*first' && ok "...and the automatic brief points to it" || no "brief points to the checkpoint" "got: $out"
+rm -f "$HAND"
 printf '%s' "$end_input" | bash "$BIN/session-end.sh" >/dev/null 2>&1
 out="$(printf '%s' "$se_input" | bash "$BIN/session-start.sh" 2>&1)"
 if printf '%s' "$out" | py -c '
