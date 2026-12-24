@@ -22,13 +22,21 @@ sys.dont_write_bytecode = True  # no __pycache__ in the plugin directory
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import tc_common as tc  # noqa: E402
 import broker  # noqa: E402
+import guard  # noqa: E402
 
 SECTIONS = ("Summary", "Scope", "Findings", "IOCs", "Method", "Limitations")
-PROSE = ("report.md", "notes.md", "brief.md")
+PROSE = ("report.md", "notes.md", "fix-brief.md", "brief.md")
 WHOLE_LINES, WHOLE_LINE_BYTES, WHOLE_BYTES = 2000, 2000, 100 * 1024  # security-advisor's whole-Read limits
 DUMP_RE = r"dumps/[A-Za-z0-9][A-Za-z0-9._-]{0,120}"
-CITE_RE = re.compile(r"\(evidence:\s*(" + DUMP_RE + r"\s+line\s+\d+(?:\s*[;,]\s*" + DUMP_RE + r"\s+line\s+\d+)*)\)")
-ONE_CITE_RE = re.compile(r"(" + DUMP_RE + r")\s+line\s+(\d+)")
+# roots/<n>/<path>: <n> is the position in case.json read_roots. The path may hold anything but blanks
+# here (app/[id]/(group)/page.tsx is a real one); tc.citeable() has the rest.
+ROOT_RE = r"roots/[1-9][0-9]{0,2}/\S{1,1000}"
+REF_RE = "(?:" + DUMP_RE + "|" + ROOT_RE + ")"
+LINE_RE = r"\s+line\s+"
+CITE_RE = re.compile(r"\(evidence:\s*(" + REF_RE + LINE_RE + r"[0-9]{1,9}(?:\s*[;,]\s*" + REF_RE + LINE_RE +
+                     r"[0-9]{1,9})*)\)")
+ONE_CITE_RE = re.compile("(" + REF_RE + ")" + LINE_RE + "([0-9]{1,9})")
+LANE_CITE_RE = re.compile(r"\(evidence:(?:[^()\n]*[;,])?\s*(?:\./)?lanes/")
 # URLs, denied as constructs: any scheme followed by / or a backslash (defanged schemes aside); a
 # web scheme followed by anything but a space (https:host/x, https:3221225985/x); two or more
 # slashes or backslashes, not glued to a word, a drive letter or a defanged "[:]", followed by a host token
@@ -115,6 +123,20 @@ def tld_ok(domain):
     return (tld.islower() or tld.isupper()) and domain not in NOT_DOMAINS
 
 
+def section_body(text, name):
+    """The text under "## <name>", None without that heading."""
+    m = re.search(r"(?ims)^##[ \t]+" + re.escape(name) + r"[ \t]*#*[ \t]*$(.*?)(?=^##[ \t]+|\Z)", text)
+    return m.group(1) if m else None
+
+
+def cites_lanes(data):
+    """True when an "evidence" text anywhere in parsed JSON names a lane file."""
+    if isinstance(data, dict):
+        return any((k == "evidence" and isinstance(v, str) and re.search(r"(?:^|[;,(\s])(?:\./)?lanes/", v))
+                   or cites_lanes(v) for k, v in data.items())
+    return isinstance(data, list) and any(cites_lanes(v) for v in data)
+
+
 def safe(s, n=80):
     return re.sub(r"[^A-Za-z0-9._/:@\-]", "?", str(s))[:n]
 
@@ -124,6 +146,7 @@ class Gate:
         self.repo, self.slug, self.logf = repo, slug, log
         self.case = os.path.join(repo, "cases", slug)
         self.fails, self.notes, self.facts = [], [], {}
+        self.roots, self.cited = [], {}  # case.json read_roots; cited reference -> (lines, what is wrong with it)
 
     def fail(self, why):
         # one line, escaped and capped: the GATE line is quoted word for word
@@ -154,6 +177,7 @@ class Gate:
             self.fail("case metadata: " + why[:200])
             return {}
         self.facts.update(case_type=meta["case_type"], use=meta["use"], isolation=meta["isolation"])
+        self.roots = meta.get("read_roots") or []
         return meta
 
     def files(self):
@@ -162,7 +186,7 @@ class Gate:
             rel_base = os.path.relpath(base, self.case)
             for d in list(dirs):
                 rel = os.path.normpath(os.path.join(rel_base, d))
-                if rel == "dumps":
+                if rel in ("dumps", "lanes"):  # working files: dumps_ignored() and lanes() check them
                     dirs.remove(d)
                 elif rel != "rules" or os.path.islink(os.path.join(base, d)):
                     self.fail("unexpected directory in the case: %s" % safe(rel))
@@ -172,7 +196,7 @@ class Gate:
                 p = os.path.join(base, n)
                 if os.path.islink(p) or not os.path.isfile(p) or not tc.case_file_ok(rel):
                     self.fail("unexpected file in the case: %s (allowed: case.json, brief.md, report.md, iocs.json, "
-                              "notes.md, rules/*.yar, rules/*.yml)" % safe(rel))
+                              "notes.md, fix-brief.md, rules/*.yar, rules/*.yml)" % safe(rel))
                     continue
                 with open(p, "rb") as fh:
                     data = fh.read()
@@ -200,6 +224,40 @@ class Gate:
         if tracked:
             self.fail("files under cases/%s/dumps/ are tracked by git" % self.slug)
 
+    def lanes(self):
+        """lanes/ holds only regular <name>.md files, stays out of git, and
+        report.md says what became of each."""
+        where = "cases/%s/lanes" % self.slug
+        if self.git("ls-files", "--", where).stdout.strip():
+            self.fail("files under %s/ are tracked by git (git rm --cached them: lane files are working notes)" % where)
+        if not os.path.lexists(os.path.join(self.case, "lanes")):
+            return
+        try:
+            names, odd = tc.lane_files(self.case)
+        except (OSError, ValueError) as e:
+            self.fail("%s/: %s" % (where, e if isinstance(e, ValueError) else type(e).__name__))
+            return
+        if odd:
+            self.fail("lanes/ holds %d thing%s other than regular <name>.md files" % (odd, "" if odd == 1 else "s"))
+        for f in ["%s/probe.md" % where] + ["%s/%s.md" % (where, n) for n in names]:
+            if self.git("check-ignore", "-q", "--no-index", f).returncode != 0:
+                self.fail("%s/ is not git-ignored (run /threat-crew:init: it adds cases/*/lanes/ to .gitignore)" % where)
+                break
+        if not names or not os.path.isfile(os.path.join(self.case, "report.md")):
+            return
+        body = section_body(self.read("report.md"), "Lanes")
+        if body is None:
+            self.fail("report.md lacks section Lanes, though lanes/ holds %d lane file%s"
+                      % (len(names), "" if len(names) == 1 else "s"))
+            return
+        for n in names:
+            # - lanes/<name>.md: <outcome> <anything but words> <reason>
+            if not re.search(r"(?im)^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+[`*_]*lanes/" + re.escape(n) +
+                             r"\.md[`*_]*[ \t]*:[`*_ \t]*(?:confirmed|refuted|unresolved)\b[^\w\n]*\w[^\n]*\w", body):
+                self.fail("report.md ## Lanes does not say what became of lanes/%s.md (one item per lane file: "
+                          "- lanes/<name>.md: confirmed, refuted or unresolved - <reason>)" % n)
+        self.facts["lanes"] = len(names)
+
     def report(self):
         if not os.path.isfile(os.path.join(self.case, "report.md")):
             self.fail("report.md is missing")
@@ -209,10 +267,9 @@ class Gate:
         missing = [s for s in SECTIONS if not any(h.lower() == s.lower() for h in heads)]
         if missing:
             self.fail("report.md lacks section%s %s" % ("" if len(missing) == 1 else "s", ", ".join(missing)))
-        m = re.search(r"(?ims)^##[ \t]+Findings[ \t]*#*[ \t]*$(.*?)(?=^##[ \t]+|\Z)", text)
-        if not m:
+        body = section_body(text, "Findings")
+        if body is None:
             return
-        body = m.group(1)
         items = re.split(r"(?m)^(?=[ ]{0,3}(?:[-*+]|\d+[.)])[ \t]+)", body)
         items = [i for i in items if re.match(r"[ ]{0,3}(?:[-*+]|\d+[.)])[ \t]+", i)]
         if not items:
@@ -222,42 +279,95 @@ class Gate:
             return
         bare = sum(1 for i in items if not CITE_RE.search(i))
         if bare:
-            self.fail("%d of %d findings cite no evidence as (evidence: dumps/<file> line <n>)" % (bare, len(items)))
+            self.fail("%d of %d findings cite no evidence as (evidence: dumps/<file> line <n>) or (evidence: "
+                      "roots/<n>/<path> line <n>)" % (bare, len(items)))
         self.facts["findings"] = len(items)
 
+    def dump_lines(self, ref):
+        """(lines, what is wrong) for dumps/<file>."""
+        p = os.path.join(self.case, "dumps", ref[len("dumps/"):])
+        if os.path.islink(p) or not os.path.isfile(p):
+            return 0, "which does not exist"
+        with open(p, "rb") as fh:
+            return sum(1 for _ in fh), ""
+
+    def root_lines(self, ref):
+        """(lines, what is wrong) for roots/<n>/<path>. The file may change after
+        the case, so the log keeps its sha256."""
+        _, n, rel = ref.split("/", 2)
+        if not tc.citeable(rel):
+            return 0, "which cannot be cited (no . or .. or empty segments, no link, tag, scheme or escape in the path)"
+        if int(n) > len(self.roots):
+            return 0, "but the case has no such read root (case.json lists %d)" % len(self.roots)
+        root = os.path.realpath(self.roots[int(n) - 1])
+        real = os.path.realpath(os.path.join(root, rel))
+        try:
+            if guard.in_store(root) or guard.contains_store(root) or guard.in_store(real):
+                return 0, "but that read root is in or contains the samples store"
+        except guard.Deny as e:
+            return 0, "but the samples store cannot be told apart: %s" % e.reason
+        if not tc.under(real, root):
+            return 0, "which leads outside its read root"
+        if tc.under(guard.norm(real), guard.norm(self.case)):
+            return 0, "but the case's own files are no evidence: cite the original"
+        if not os.path.isfile(real):
+            return 0, "which does not exist"
+        digest, lines, last = hashlib.sha256(), 0, b"\n"
+        try:
+            with open(real, "rb") as fh:
+                for block in iter(lambda: fh.read(1 << 20), b""):
+                    digest.update(block)
+                    lines += block.count(b"\n")
+                    last = block[-1:]
+        except OSError as e:
+            return 0, "which cannot be read (%s)" % type(e).__name__
+        self.log("cited %s sha256 %s" % (ref, digest.hexdigest()))
+        return lines + (last != b"\n"), ""
+
     def citations(self, rels):
-        dumps = os.path.join(self.case, "dumps")
         n_ok = 0
         for rel in rels:
-            if rel not in PROSE and rel != "report.md":
+            if rel not in PROSE:
                 continue
             text = self.read(rel)
-            if len(re.findall(r"\(evidence:", text)) != len(CITE_RE.findall(text)):
+            if LANE_CITE_RE.search(text):
+                self.fail("%s cites lanes/: lane files are not evidence, cite the original dump or read-root line" % rel)
+            elif len(re.findall(r"\(evidence:", text)) != len(CITE_RE.findall(text)):
                 self.fail("%s has a malformed (evidence: ...) citation" % rel)
             for group in CITE_RE.findall(text):
-                for f, n in ONE_CITE_RE.findall(group):
-                    p = os.path.join(dumps, f[len("dumps/"):])
-                    if os.path.islink(p) or not os.path.isfile(p):
-                        self.fail("%s cites %s, which does not exist" % (rel, safe(f)))
-                        continue
-                    with open(p, "rb") as fh:
-                        count = sum(1 for _ in fh)
-                    if int(n) < 1 or int(n) > count:
-                        self.fail("%s cites %s line %s, but it has %d lines" % (rel, safe(f), n, count))
+                for ref, n in ONE_CITE_RE.findall(group):
+                    if ref not in self.cited:
+                        self.cited[ref] = self.dump_lines(ref) if ref.startswith("dumps/") else self.root_lines(ref)
+                    count, wrong = self.cited[ref]
+                    if wrong:
+                        self.fail("%s cites %s, %s" % (rel, safe(ref), wrong))
+                    elif int(n) < 1 or int(n) > count:
+                        self.fail("%s cites %s line %s, but it has %d lines" % (rel, safe(ref), n, count))
                     else:
                         n_ok += 1
         self.facts["citations"] = n_ok
+        self.facts["root_files"] = sum(1 for ref, (_, wrong) in self.cited.items()
+                                       if ref.startswith("roots/") and not wrong)
+
+    def prose(self, rel):
+        """The text of a prose file as the indicator and link checks see it: in a
+        citation, the path of a read-root file that was found is replaced by a plain word, because
+        a real path can look like a domain, an address or a link (lib/$foo.pl, getty@tty1.service).
+        Only there: the same name anywhere else, and a path that was not found, are checked."""
+        def ref(m):
+            found = m.group(1).startswith("roots/") and not self.cited.get(m.group(1), (0, "?"))[1]
+            return "roots/file line " + m.group(2) if found else m.group(0)
+        return CITE_RE.sub(lambda m: ONE_CITE_RE.sub(ref, m.group(0)), self.read(rel))
 
     def defanged(self, rels):
         live = 0
         for rel in rels:
             if rel not in PROSE:
                 continue
-            text = self.read(rel)
-            if len(text) > WHOLE_BYTES:
+            if len(self.read(rel)) > WHOLE_BYTES:
                 self.fail("%s is over 100 KiB, too long to check: shorten or split it" % rel)
                 continue
-            raw = text
+            raw = text = self.prose(rel)
             text = normalised(text)
             for name, rx in (("URL", URL_RE), ("IPv4", IPV4_RE), ("IPv6", None), ("domain", DOMAIN_RE),
                              ("email", EMAIL_RE)):
@@ -284,9 +394,9 @@ class Gate:
         for rel in rels:
             if rel not in PROSE:
                 continue
-            text = self.read(rel)
-            if len(text) > WHOLE_BYTES:
+            if len(self.read(rel)) > WHOLE_BYTES:
                 continue  # failed as too long by defanged()
+            text = self.prose(rel)
             if LINK_RE.search(text) or LINK_RE.search(normalised(text)):
                 self.fail("%s has a markdown link, image or link definition: deliverables carry no hyperlinks "
                           "(write sources as defanged text)" % rel)
@@ -297,9 +407,12 @@ class Gate:
     def iocs(self, rels):
         if "iocs.json" in rels:
             try:
-                json.loads(self.read("iocs.json"))
+                data = json.loads(self.read("iocs.json"))
             except ValueError:
                 self.fail("iocs.json is not valid JSON")
+                return
+            if cites_lanes(data):
+                self.fail("iocs.json cites lanes/: lane files are not evidence, cite the original line")
 
     def yara(self, rels, meta):
         rules = [r for r in rels if r.endswith(".yar")]
@@ -532,6 +645,7 @@ def main(argv):
     meta = g.metadata()
     rels = g.files()
     g.dumps_ignored()
+    g.lanes()
     g.report()
     g.citations(rels)
     g.defanged(rels)
@@ -549,9 +663,13 @@ def main(argv):
     parts = ["%s, %s, isolation %s" % (f.get("case_type"), f.get("use"), f.get("isolation")),
              "report sha256 %s" % f.get("report_sha", "?")[:16], f.get("reviewed", "review ?"),
              "security-advisor %s" % f.get("sa", "?"),
-             "%d findings, %d citations resolved" % (f.get("findings", 0), f.get("citations", 0)),
+             "%d findings, %d citations resolved" % (f.get("findings", 0), f.get("citations", 0)) +
+             (" (%d read-root file%s, sha256 in the log)" % (f["root_files"], "" if f["root_files"] == 1 else "s")
+              if f.get("root_files") else ""),
              "prose IOCs defanged", "yara %s" % f.get("yara", "none"), "sigma %s" % f.get("sigma", "none"),
              "remotes %s" % f.get("remotes", "?")]
+    if f.get("lanes"):
+        parts.insert(5, "%d lane%s accounted for" % (f["lanes"], "" if f["lanes"] == 1 else "s"))
     notes = ("; " + "; ".join(g.notes)) if g.notes else ""
     print("GATE: PASS %s (%s)%s; log %s" % (slug, "; ".join(parts), notes, logf))
     return 0
