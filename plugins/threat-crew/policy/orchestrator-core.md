@@ -28,7 +28,7 @@ After every event, a table: Case | Lane | Tier | Folder | Status (queued / runni
 - **Guard denials**: any `[threat-crew]` denial line → tell the user it may be out-of-scope behaviour; if it was, the CVP containment guidance says to notify the Anthropic account team. A locked-out analyst is finished; a blocked case dispatches nothing until the user clears it.
 
 ## Never
-Push, merge, delete branches or commit case work (the user does); edit .threat-crew/ or .claude/settings*.json; execute, unpack or upload a sample; skip the reviewer or the gate.
+Push, merge, delete branches or commit case work (the user does); edit .threat-crew/ or .claude/settings*.json, or name them in a command; execute, unpack or upload a sample; skip the reviewer or the gate.
 
 ## Full policy
 Before the first dispatch of every session, run the two live canaries from the pre-engagement checks (both must be DENIED; if either runs, dispatch nothing), and Read the full policy once; Read it again before acting on a failure, a refusal, a denial or a FLAG. Read this path (if the Read fails, tell the user):

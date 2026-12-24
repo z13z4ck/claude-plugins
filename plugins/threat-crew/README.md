@@ -127,7 +127,7 @@ guidance in
    author). It is a heuristic baseline: the analyst confirms each hit in the code
    and looks for what no rule sees (authorisation, business logic, races). It
    starts nothing, has no network code, follows no symlink, never enters the samples store
-   and never writes a secret it found. Caps on files, sizes, line length, findings
+   and never writes a secret it recognised. Caps on files, sizes, line length, findings
    and time keep it finite; a `CUT:` line says what they left out.
 4. **Analyst.** The brief carries exactly one `Case folder: cases/<slug>/` line;
    the guard binds the analyst to that folder. The analyst cites every finding as
@@ -154,11 +154,16 @@ samples, components), when two or more causes are plausible, or when you ask, th
 orchestrator plans 2 to 4 lanes, tells you the plan and its cost (one Opus run per
 lane plus the lead) and dispatches them in one message. A lane is a
 `threat-crew:analyst` whose brief also has one line `Lane: <name>`. It works on its
-own slice and writes only `cases/<slug>/lanes/<name>.md`. When all have reported,
+own slice and writes only `cases/<slug>/lanes/<name>.md`; the guard keeps it from
+reading the other lanes' files, so their findings stay independent. When all have reported,
 the lead (`threat-crew:analyst-deep`) tries to refute each lane finding against the
 original evidence, resolves contradictions and writes the deliverables, with a
 `## Lanes` section that accounts for every lane. Lane files are git-ignored working
 notes: they are not delivered, not reviewed and never count as evidence.
+
+A case may use 4 distinct lane names (`max_lanes`). A name stays used until you run
+`python3 <threat-crew>/bin/guard.py clear-case <slug>` in a terminal, which frees
+those without a lane file.
 
 A lane with `Role: threat-model` writes a threat model of its slice instead: assets,
 actors, entry points, trust boundaries and data flows, then the realistic STRIDE
@@ -166,20 +171,26 @@ threats with preconditions, existing control, gap and mitigation.
 
 ### Handing fixes to feature-crew
 
-Ask for a `fix-brief.md` when the findings are to be fixed: one block per confirmed
-finding with root cause, files to change, the smallest fix, acceptance criteria
+Ask for a `fix-brief.md` when the findings are to be fixed: one `## ` block per
+confirmed finding with root cause and evidence, files to change, the smallest fix, acceptance criteria
 with a regression test in words, and what not to touch. It is reviewed and gated
-like the report. You take it to feature-crew in the code repo; threat-crew never
+like the report, and the reviewer is asked whether it wants anything beyond the
+confirmed findings (commands to run, new dependencies, disabled checks). You take it to feature-crew in the code repo; threat-crew never
 edits that repo.
 
 ### The gate
 
-PASS needs all of: a Defense Access `case_type` and a valid `use` in case.json;
+PASS needs all of: `.threat-crew/config` and `.claude/settings.json` as you committed
+them (a change, staged or not, or a file not yet committed fails: review and commit
+it yourself, so a freshly set up repo passes only after its first commit);
+a Defense Access `case_type` and a valid `use` in case.json;
 only `case.json`, `brief.md`, `report.md`, `iocs.json`, `notes.md`, `fix-brief.md`,
 `rules/*.yar` and `rules/*.yml` in the case, each plain UTF-8 text without NUL bytes (`dumps/` and `lanes/` git-ignored and untracked, `lanes/` with only `<name>.md` files);
-report sections Summary, Scope, Findings, IOCs, Method and Limitations, and, when
-`lanes/` has files, `## Lanes` with one item per file saying confirmed, refuted or
-unresolved and why; every finding citing evidence that resolves to an existing
+report sections Summary, Scope, Findings, IOCs, Method and Limitations, and, for a
+case with lanes, `## Lanes` with one item per lane saying confirmed, refuted or
+unresolved and why (every lane the guard let through, also one that left no file;
+without the guard's record of the case, on another machine say, the gate goes by the files
+in `lanes/` and says so); every finding, and every `## ` block of fix-brief.md, citing evidence that resolves to an existing
 line of a dump or of a file under the case's read roots (after symlinks; nothing
 outside the root, in the samples store or in the case's own folder, and never
 `lanes/`). The gate log keeps the sha256 of every cited read-root file, because a root can
@@ -213,10 +224,10 @@ lines, 2000 bytes a line) or the review cannot confirm it.
 
 | Where | Rule |
 |---|---|
-| every session | Bash naming the samples store (literal, realpath, `~`, `$HOME`, `${HOME}`; quotes and backslashes stripped; case-insensitive on macOS) is denied, except exactly `python3 -I <this plugin>/bin/extract.py ...`; Read, Grep, Glob, Write, Edit and NotebookEdit under the store are denied for every agent, and so are Grep and Glob rooted at a directory that contains the store (`~`, say), wherever a Glob pattern's `..` leads included; a `..` after a wildcard is denied. On macOS a store path through `/System/Volumes/Data` counts as the store |
-| `THREAT_CREW=on` | WebFetch, WebSearch and Bash commands that run a network client denied unless `THREAT_CREW_WEB=on` (curl, wget, nc, ssh, scp, dig, nmap and the like, rsync to a remote, `openssl s_client`, `/dev/tcp`, and gh or glab other than `repo view` and `auth status`; also behind pipes, `$( )`, sudo, env, xargs or `sh -c`, but not when only named in an argument); `mcp__*` tools denied unless `mcp_allow` lists their server; subagents other than the two analysts and `security-advisor:reviewer` denied unless `agent_types` lists them, and the Workflow tool always; Bash naming security-advisor's ledger or overrides, or threat-crew's state, denied; main-session writes to `.threat-crew/`, `.claude/settings*.json` and both plugins' state denied; analyst dispatch checked (case line, valid case.json, no worktree, model opus or none, case not blocked; a lane line names one valid lane of at most `max_lanes`, not locked out, never on the deep tier); the reviewer dispatched without a model |
-| analysts | only Read, Grep, Glob and Write; reads under their own case folder and the case's read roots (absolute paths, no `..` in paths or patterns; a read root that contains the store is ignored); writes only the deliverables (report.md, iocs.json, notes.md, fix-brief.md, rules/) in their own case folder, or, for a lane, only its own `lanes/<name>.md`; no symlinks |
-| lockout | three counted denials lock an analyst out (every further call denied: "stop and report NEEDS-ANSWER"); a lane with three cannot be dispatched again. Three by analysts without a lane, two locked-out lanes or six over all lanes block further dispatch for the case until you run `python3 <threat-crew>/bin/guard.py clear-case <slug>` in a terminal |
+| every session | Bash and Monitor commands naming the samples store (literal, realpath, `~`, `$HOME`, `${HOME}`; quotes and backslashes stripped; case-insensitive on macOS) is denied, except exactly `python3 -I <this plugin>/bin/extract.py ...`; Read, Grep, Glob, Write, Edit and NotebookEdit under the store are denied for every agent, and so are Grep and Glob rooted at a directory that contains the store (`~`, say), wherever a Glob pattern's `..` leads included; a `..` after a wildcard is denied. On macOS a store path through `/System/Volumes/Data` counts as the store |
+| `THREAT_CREW=on` | WebFetch, WebSearch, Monitor WebSockets and commands that run a network client denied unless `THREAT_CREW_WEB=on` (curl, wget, nc, ssh, scp, dig, nmap and the like, rsync to a remote, `openssl s_client`, `/dev/tcp`, and gh or glab other than `repo view` and a bare `auth status`, which may take `--hostname`; also behind pipes, `$( )`, sudo, env, xargs or `sh -c`, but not when only named in an argument); MCP tools and resources denied unless `mcp_allow` lists their server; subagents other than the two analysts and `security-advisor:reviewer` denied unless `agent_types` lists them, and the Workflow tool always; commands naming security-advisor's ledger or overrides, or threat-crew's state, denied; Write and Edit under `.threat-crew/`, `.claude/settings*.json` and both plugins' state denied, and so are commands whose text names `.threat-crew/` or `.claude/settings*.json`, except one plain `git diff`, `status`, `show` or `log` (a check on text: see Honest limits). The command rules hold for Bash, Monitor and any other tool that takes a `command`; analyst dispatch checked (case line, valid case.json, no worktree, model opus or none, case not blocked; a lane line names one valid lane of at most `max_lanes`, not locked out, never on the deep tier); the reviewer dispatched without a model |
+| analysts | only Read, Grep, Glob and Write; reads under their own case folder and the case's read roots (absolute paths, no `..` in paths or patterns; a read root that contains the store is ignored); writes only the deliverables (report.md, iocs.json, notes.md, fix-brief.md, rules/) in their own case folder, or, for a lane, only its own `lanes/<name>.md`; a lane reads no other file in `lanes/` and searches no folder that holds it (denied, not counted); no symlinks |
+| lockout | three counted denials lock an analyst out (every further call denied: "stop and report NEEDS-ANSWER"); a lane with three cannot be dispatched again. Three by analysts without a lane, two locked-out lanes, six over all lanes or six over lanes and other analysts together block further dispatch for the case until you run `python3 <threat-crew>/bin/guard.py clear-case <slug>` in a terminal |
 
 ### Failing closed
 
@@ -226,7 +237,7 @@ Two layers, one inside the hook script and one in Claude Code:
   never emits an "allow", so your own permission rules still apply) or exit 2
   with the reason. A payload that is empty, does not arrive within 5 seconds, is
   not JSON, or does not look like what the hook matches (no tool name, a tool the
-  Bash and file entry never sees, a `tool_input` that is not an object) is
+  command and file entry never sees, a `tool_input` that is not an object) is
   denied. (Outside a `THREAT_CREW=on` session, the hook for all other tools only
   looks for the name of a threat-crew agent and lets the rest through unread.) A
   slow check denies itself after 6 seconds. When `guard.py` gives no
@@ -328,18 +339,20 @@ clean checkpoints and the reset endpoint are in
   a VM with egress blocked outside the guest.
 - **The network rule reads command words, nothing more.** It does not see a client
   started by an interpreter (`python3 -c` with sockets), a script, an alias, a
-  variable or function name, text piped into a shell, or git (which it lets
-  through), nor commands given to tools other than Bash, such as Monitor.
-  `mcp_allow` covers `mcp__*` tools, not the tools that list or read MCP resources.
-  Disconnect MCP servers you do not need in the case repo, and block egress
+  variable, function name or substitution (`$(which curl)`), text piped into a
+  shell, or git (which it lets through). Programs that use the network for their
+  own work pass too: package managers, cloud CLIs, `open <url>`, `docker run`,
+  tmux and screen, osascript. `mcp_allow` covers MCP tools and resources, not
+  subscriptions to MCP events. Disconnect MCP servers you do not need in the case repo, and block egress
   outside the session.
 - **The subagent rule reads the agent type.** A skill or command that starts an
   agent of its own is not seen, and a type you add to `agent_types` runs under the
   main-session rules, with whatever tools and model it has, and is not
   scope-scanned.
-- **Lanes are kept apart by the prompt.** The guard stops a lane from writing
-  another lane's file, not from reading it. Lane names count per case folder: a
-  name stays used even when its file is deleted.
+- **The settings rule reads text too.** A script, a variable or a wildcard can
+  change `.threat-crew/config` without naming it, and the guard then follows the
+  changed file until you notice. The gate finds the change, but only in that file
+  and `.claude/settings.json`, not in `.claude/settings.local.json`.
 - **The scanner is a set of patterns** over single lines. It misses what spans
   lines or needs data flow, and what it flags may be harmless. It hides the
   secrets it recognises and quotes only the words a rule matched, but analysts
@@ -369,8 +382,9 @@ clean checkpoints and the reset endpoint are in
 - **Not tested here:** Hyper-V itself (the VM backend was prototyped on a Lima
   VM on macOS), the VM agent's bubblewrap wrapper, put limits and tmpfs check
   (added after that prototype), the Linux broker path, and the VM profiles marked
-  so in docs/hyperv-setup.md. Lanes and the network, MCP and subagent rules are
-  tested through the hooks with made-up payloads, not yet in a live session.
+  so in docs/hyperv-setup.md. Lanes and the network, settings, MCP, Monitor and
+  subagent rules are tested through the hooks with made-up payloads, not yet in a
+  live session.
 
 ## Auto mode
 
@@ -397,11 +411,11 @@ want it; threat-crew never writes it:
 | Setting | Effect |
 |---|---|
 | `THREAT_CREW=on` | orchestrator mode, in the case repo's committed `.claude/settings.json` (/threat-crew:init) |
-| `THREAT_CREW_WEB=on` | allow WebFetch, WebSearch and network clients in Bash in a THREAT_CREW session (not MCP tools) |
+| `THREAT_CREW_WEB=on` | allow WebFetch, WebSearch, Monitor WebSockets and commands that run a network client in a THREAT_CREW session (not MCP) |
 | `THREAT_CREW_STORE` | the samples store (default `~/threat-crew/samples`), an absolute path; an active session adds a non-default one to `store-path` in `THREAT_CREW_HOME`, so the store guard knows it in every session. Earlier stores stay guarded: to stop guarding one, delete its line in a terminal. A store that is or contains your home directory is not recorded. When the store cannot be recorded, health FAILs; when the record cannot be read, the guard denies |
 | `THREAT_CREW_HOME` | audit log, receipts and state (default `~/.claude/threat-crew`) |
 | `THREAT_CREW_SSH` | another ssh binary for vm.py (tests) |
-| `.threat-crew/config` `[threat-crew]` | `use`, `external_approval`, `remotes`, `clean_corpus`; `mcp_allow` (MCP servers allowed in the session), `agent_types` (extra subagent types), both empty by default; `max_lanes` (lanes per case, default 4, 1 to 8). Only you edit it: the guard denies the session's writes to it |
+| `.threat-crew/config` `[threat-crew]` | `use`, `external_approval`, `remotes`, `clean_corpus`; `mcp_allow` (MCP servers allowed in the session), `agent_types` (extra subagent types), both empty by default; `max_lanes` (distinct lane names per case, not how many run at once; default 4, 1 to 8). Only you edit it: the guard denies the session Write, Edit and commands that name it (text, not containment), and the gate fails while it differs from HEAD |
 | `.threat-crew/config` `[vm]` | `backend = ssh`, `host`, `port`, `user`, `identity`, `known_hosts`, optional `host_key_alias` and `reset_*` |
 | `.threat-crew/config` `[broker]` | `linux_unsandboxed = yes` (Linux without user namespaces only) |
 
