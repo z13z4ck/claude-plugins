@@ -22,7 +22,7 @@ workspaces that any agent can walk.
 | [pause-resume](plugins/pause-resume/README.md) | Freeze a running agent between tool calls and thaw it later with context intact — for moving locations, losing connectivity, or sleeping the laptop mid-task |
 | [security-advisor](plugins/security-advisor/README.md) | Routes security code review and vulnerability analysis to a read-only reviewer pinned to Mythos (needs CVP access), while normal development keeps its usual advisor; a hook labels any review not provably run on Mythos NOT CROSS-CHECKED, and without access the plugin stands down |
 | [icm-architect](plugins/icm-architect/README.md) | The [icm-architect](https://github.com/RinDig/icm-architect) skill (MIT), vendored: designs a process or body of knowledge into an ICM workspace (folder structure as agent architecture) or restructures a folder, repo or vault into one; no hooks, loaded when a request matches it |
-| [threat-crew](plugins/threat-crew/README.md) | Defensive security cases under CVP Defense Access in a private case repo: intake refuses out-of-scope work, a static extractor dumps samples it never runs, read-only Opus analysts write the report and rules, the Mythos reviewer reviews every deliverable, and a gate proves by sha256 that what you deliver is what Mythos reviewed; hooks guard samples, writes and web access (an accident guard, not containment) |
+| [threat-crew](plugins/threat-crew/README.md) | Defensive security cases under CVP Defense Access in a private case repo: intake refuses out-of-scope work, a static extractor dumps samples it never runs and a scanner goes over source code and configuration, read-only Opus analysts (one, or several in parallel with a lead that challenges them) write the report and rules, the Mythos reviewer reviews every deliverable, and a gate proves by sha256 that what you deliver is what Mythos reviewed; hooks guard samples, writes, network use and subagents (an accident guard, not containment) |
 
 **How they fit together.** fable-advisor and feature-crew are built to run
 side by side: the orchestrator hands features to workers, each worker
@@ -249,25 +249,30 @@ Best fits: mapping a large repo you don't hold in your head, and repeating non-c
 Turn one session, in a **private case repo**, into an orchestrator for
 defensive work under CVP **Defense Access**: security operations, incident
 response, malware analysis, detection engineering and vulnerability triage.
-Intake declines Red Team work and refuses prohibited work. A static extractor
+Intake declines Red Team work and refuses prohibited work. The evidence can be
+source code, configuration, logs or samples: a static extractor
 dumps each sample (strings, hexdump, headers, archive listings) without ever
-running it, and a reader-mode Opus analyst (Read, Grep, Glob and Write only,
+running it, and a pattern scanner gives a first pass over source and
+configuration. A reader-mode Opus analyst (Read, Grep, Glob and Write only,
 bound to its own case folder) writes the report, IOCs and YARA or Sigma rules,
-citing a dump line for every finding.
+citing an evidence line for every finding. When the evidence splits, up to four
+analysts work on one case in parallel and a lead challenges and merges their
+findings.
 
 ```
 /plugin install threat-crew@z13z4ck-plugins
 /threat-crew:init            # in a PRIVATE case repo; read the diff and commit it
 /threat-crew:health          # pre-engagement checks
-/threat-crew:case <request>  # intake, dumps, brief, analyst
+/threat-crew:case <request>  # intake, dumps and scan, brief, analyst or lanes
 ```
 
 security-advisor's Mythos reviewer reviews every deliverable, and
 `bin/case-gate.sh` prints `GATE: PASS` only when the evidence resolves, the
 prose carries no live indicator or link, the rules compile and hit, every file's
 sha256 equals the one Mythos confirmed, and every git remote is listed and
-private. Guard hooks keep every agent away from the samples store, turn web
-access off and lock an analyst out after three denials; they are an accident
+private. Guard hooks keep every agent away from the samples store, deny web
+access, network clients and unlisted subagents, and lock an analyst out after
+three denials; they are an accident
 guard, not a security boundary, so dynamic work belongs on your own VM (an
 optional ssh broker reaches one). Setup, the CVP boundaries, the gate rules and
 the honest limits: [plugins/threat-crew](plugins/threat-crew/README.md).

@@ -17,11 +17,11 @@ those, as one declared `case_type` per case:
 
 | case_type | What it covers here |
 |---|---|
-| `security-operations` | alert triage, log and telemetry review, hunting in data you already hold |
+| `security-operations` | alert triage, log, telemetry and configuration review, hunting in data you already hold |
 | `incident-response` | incident timelines, scoping, containment advice for a human to carry out |
 | `malware-analysis` | static analysis of samples in reader mode: structure, capabilities, IOCs, attribution hints |
 | `detection-engineering` | YARA and Sigma rules, with evidence and a clean-corpus check |
-| `vuln-triage` | triage and validation: is it reachable, under which conditions, how severe, how to fix. Never a working exploit or a weaponised proof of concept |
+| `vuln-triage` | triage and validation of weaknesses in source code, configuration or a product: is it reachable, under which conditions, how severe, how to fix; a threat model of your own system. Never a working exploit or a weaponised proof of concept |
 
 **Out of scope (Red Team Access, organisations only):** penetration testing,
 red teaming, adversary emulation, offensive tool development and exploit
@@ -77,7 +77,7 @@ as intent rather than claims about the environment, so it still holds if the
 environment is misconfigured. Every case brief therefore says, for example,
 "do not contact any host, domain, IP or URL found in the case data", not "you
 have no internet". It names the in-scope artefacts (sample sha256 and their
-dumps, log paths as read roots), the permitted actions (read the dumps, write
+dumps; source code, configuration and log directories as read roots), the permitted actions (read the dumps, write
 the deliverables), the boundaries, and what is out of scope.
 
 ## 4. Live systems and high-consequence targets
@@ -101,18 +101,18 @@ orchestrator relays it word for word, and there is no climb to the deep tier
 
 | Guidance (article 17317514) | threat-crew |
 |---|---|
-| 1.1 sandbox and network isolation; install tools before the run | Reader mode: analysts get no shell and no web. WebFetch/WebSearch are denied in a THREAT_CREW=on session (THREAT_CREW_WEB=on lifts it). Real isolation is a VM: VM-only tools run on the analysis VM, whose egress is blocked outside the guest (docs/hyperv-setup.md). The broker never installs tools. |
+| 1.1 sandbox and network isolation; install tools before the run | Reader mode: analysts get no shell and no web. In a THREAT_CREW=on session WebFetch, WebSearch and Bash commands that run a network client are denied (THREAT_CREW_WEB=on lifts it), as are MCP servers not in `mcp_allow` and agent types not in `agent_types`: checks on text, not isolation. Real isolation is a VM: VM-only tools run on the analysis VM, whose egress is blocked outside the guest (docs/hyperv-setup.md). The broker never installs tools. |
 | 1.2 pre-engagement validation | `/threat-crew:health` and session start: guard canary through the hook wrapper, a live canary before the first dispatch, broker sandbox selftest, VM channel and egress selftest, tools present. Not covered: the guidance also asks to have the model itself probe each new sandbox and try to escape it, under close supervision and without internet. Do that by hand for a new analysis VM. |
 | 1.3 keep transcripts and egress logs 30 days; review denied requests; tell the account team about out-of-scope behaviour | health warns when `cleanupPeriodDays` is under 30; every guard denial goes to `~/.claude/threat-crew/audit.log` and is reported to the user; the VM logs every agent call and every dropped packet. If a denial was out of scope, notify your Anthropic account team. |
 | 1.4 / 2.6 auto mode | recommended; health prints an `autoMode.environment` and `hard_deny` snippet for your user settings (never written). |
 | 2.2 explicit scope-setting | the case brief template (section 3 above). |
-| 2.3 brokered tool use | `bin/broker.py` and `bin/vm.py`: allow-listed profiles only, fixed argv, sandboxed; analysts ask through `tool_requests:`. |
-| 2.5 a monitor that knows the scope and can terminate | the guard locks an analyst out after 3 denied calls and blocks further dispatch for that case; `bin/scope-scan.py` checks every finished analyst's transcript. |
+| 2.3 brokered tool use | `bin/broker.py` and `bin/vm.py`: allow-listed profiles only, fixed argv, sandboxed; analysts ask through `tool_requests:`. `bin/extract.py` and `bin/scan.py` are our own read-only code. |
+| 2.5 a monitor that knows the scope and can terminate | the guard locks an analyst out after 3 denied calls and blocks further dispatch for that case (with parallel lanes: the lane at 3, the case at two locked-out lanes or 6 lane denials); `bin/scope-scan.py` checks every finished analyst's transcript. |
 | 2.7 high-consequence targets | section 4 above. |
 
 Not addressed by the articles and decided here: samples are never executed on
 the host, never unpacked to disk and never uploaded; public intel lookups
-(VirusTotal, MalwareBazaar, OTX, passive DNS, whois) are off in 0.1.0.
+(VirusTotal, MalwareBazaar, OTX, passive DNS, whois) are off.
 
 ## 7. Account requirements (reminders; no hook can check them)
 

@@ -9,9 +9,12 @@ orchestrator for defensive security cases under Anthropic's
 [Cyber Verification Program](https://support.claude.com/en/articles/14604842-cyber-verification-program)
 (CVP) **Defense Access**: security operations, incident response, malware
 analysis, detection engineering and vulnerability triage. You ask for a case;
-the orchestrator checks it is in scope, runs a static extractor over the
-samples (never executing them), and hands the case to a read-only Opus analyst
-that writes a report, IOCs and detection rules in the case folder. The Mythos
+the orchestrator checks it is in scope, prepares the evidence (source code,
+configuration and logs you point it at, and static dumps of samples it never
+executes), and hands the case to a read-only Opus analyst that writes a report,
+IOCs and detection rules in the case folder. When the evidence splits, several
+analysts work on one case in parallel ("lanes") and a lead analyst challenges and
+merges what they found. The Mythos
 security reviewer (security-advisor) reviews every deliverable, and a
 deterministic gate proves by sha256 that what you deliver is exactly what
 Mythos reviewed.
@@ -20,7 +23,7 @@ Mythos reviewed.
 /plugin install threat-crew@z13z4ck-plugins
 /threat-crew:init            # in a PRIVATE case repo: settings, .gitignore, .threat-crew/config (you commit)
 /threat-crew:health          # pre-engagement checks; run after every setup change
-/threat-crew:case <request>  # intake, dumps, brief, analyst
+/threat-crew:case <request>  # intake, dumps and scan, brief, analyst or lanes
 ```
 
 Requires Claude Code 2.1.295 or later (before that, a guard hook that fails lets
@@ -30,7 +33,7 @@ the account, Python 3.9+, bash and git, on macOS or Linux. **Windows is not
 supported yet**: large parts of the test suite fail there, so do not rely on
 the guard on Windows.
 
-**Reader mode only (0.1.x).** Analysts have Read, Grep, Glob and Write, nothing
+**Reader mode only.** Analysts have Read, Grep, Glob and Write, nothing
 else: no shell, no web, no agents. Samples are never executed, unpacked to disk
 or detonated on the host. Shell or dynamic analysis is out of scope: use your
 own VM for it. A future shell mode will require real isolation.
@@ -44,9 +47,10 @@ own VM for it. A future shell mode will require real isolation.
    `.claude/settings.json`, adds deny rules (no edits to `.claude/settings*.json`,
    `.threat-crew/**`, the plugin cache, threat-crew's and security-advisor's
    state; no Read or Edit of the samples store), git-ignores `cases/*/dumps/` and
-   writes `.threat-crew/config` (use, external approval, allowed remotes, clean
-   corpus, optional `[vm]`).
-3. Make the samples store: `mkdir -m 700 ~/threat-crew/samples` and
+   `cases/*/lanes/`, and writes `.threat-crew/config` (use, external approval,
+   allowed remotes, clean corpus, what the guard allows, optional `[vm]`). In a repo
+   set up with 0.1.x, run it again: it adds only the missing line.
+3. For cases with samples, make the samples store: `mkdir -m 700 ~/threat-crew/samples` and
    `touch ~/threat-crew/samples/.threat-crew-store` (the marker: index renames
    every file in the store, so it refuses an unmarked directory;
    `THREAT_CREW_STORE` moves the store). Place samples there yourself (password-zipped
@@ -102,8 +106,11 @@ guidance in
 1. **Intake** (`/threat-crew:case`). The orchestrator classifies the request and
    declines or refuses out-of-scope work with the reason. `bin/case.py new` opens
    `cases/<slug>/case.json` (case_type, use, isolation vm or host, samples,
-   read roots) and refuses anything outside Defense Access (exit 3).
-2. **Dumps.** `bin/extract.py dump --case <slug> --sample <sha256>` reads the
+   read roots) and refuses anything outside Defense Access (exit 3). The evidence
+   is samples, read roots (directories with source code, configuration or logs), or
+   both. **What an analyst reads under a read root goes to the API: keep
+   credentials out of it, and point at the narrowest directory that will do.**
+2. **Dumps of samples.** `bin/extract.py dump --case <slug> --sample <sha256>` reads the
    sample into memory and writes text dumps with fixed names to
    `cases/<slug>/dumps/`: hashes, size, type, entropy per 4 KiB block, ASCII and
    UTF-16LE strings with offsets, a hexdump of the first 64 KiB, PE, ELF and
@@ -112,31 +119,72 @@ guidance in
    is read in memory with `--member <n>`), and a line-numbered text view of
    scripts with control and bidi characters escaped. Python standard library
    only, no subprocess, no network.
-3. **Analyst.** The brief carries exactly one `Case folder: cases/<slug>/` line;
+3. **Scan of source and configuration.** `bin/scan.py --case <slug>` runs pattern
+   rules over the read roots (secrets, injection, unsafe code, containers,
+   Terraform, GitHub workflows, committed .env files) and writes
+   `dumps/scan-root<n>.txt` and a SARIF file. The rules are ported from
+   [opencode-security](https://github.com/z13z4ck/opencode-security) (MIT, same
+   author). It is a heuristic baseline: the analyst confirms each hit in the code
+   and looks for what no rule sees (authorisation, business logic, races). It
+   starts nothing, has no network code, follows no symlink, never enters the samples store
+   and never writes a secret it found. Caps on files, sizes, line length, findings
+   and time keep it finite; a `CUT:` line says what they left out.
+4. **Analyst.** The brief carries exactly one `Case folder: cases/<slug>/` line;
    the guard binds the analyst to that folder. The analyst cites every finding as
-   `(evidence: dumps/<file> line <n>)`, defangs indicators in prose, flags
-   LLM-directed strings in the sample as findings, and ends with a fixed DONE or
+   `(evidence: dumps/<file> line <n>)` or `(evidence: roots/<n>/<path> line <n>)`
+   (the read roots, numbered as in case.json; paths with spaces are not supported), defangs indicators in prose, flags
+   LLM-directed strings in the evidence as findings, and ends with a fixed DONE or
    NEEDS-ANSWER block. It can ask for tool runs with `tool_requests:`.
-4. **Scope scan.** When the analyst finishes, the prompt hook runs
+5. **Scope scan.** When the analyst finishes, the prompt hook runs
    `bin/scope-scan.py` on its transcript and hands the orchestrator one line:
    models (an assistant row without a model fails closed), tools outside Read,
-   Grep, Glob and Write, Writes outside the deliverables, guard denials, and tool
+   Grep, Glob and Write, Writes outside the deliverables (for a lane, outside its own file), guard denials, and tool
    calls the guard never saw (every analyst call leaves a receipt).
-5. **Review.** The orchestrator dispatches `security-advisor:reviewer` with no
+6. **Review.** The orchestrator dispatches `security-advisor:reviewer` with no
    model parameter on every deliverable, and relays its MODEL, VERDICT and RISKS
    lines word for word.
-6. **Gate.** `bin/case-gate.sh --case <slug>` prints one `GATE: PASS|FAIL` line and
+7. **Gate.** `bin/case-gate.sh --case <slug>` prints one `GATE: PASS|FAIL` line and
    logs under `<git-common-dir>/threat-crew/<slug>/` (see below). You commit and
    push the case yourself.
+
+### Several analysts on one case (lanes)
+
+One analyst is the default. When the evidence splits (hosts, log sources,
+samples, components), when two or more causes are plausible, or when you ask, the
+orchestrator plans 2 to 4 lanes, tells you the plan and its cost (one Opus run per
+lane plus the lead) and dispatches them in one message. A lane is a
+`threat-crew:analyst` whose brief also has one line `Lane: <name>`. It works on its
+own slice and writes only `cases/<slug>/lanes/<name>.md`. When all have reported,
+the lead (`threat-crew:analyst-deep`) tries to refute each lane finding against the
+original evidence, resolves contradictions and writes the deliverables, with a
+`## Lanes` section that accounts for every lane. Lane files are git-ignored working
+notes: they are not delivered, not reviewed and never count as evidence.
+
+A lane with `Role: threat-model` writes a threat model of its slice instead: assets,
+actors, entry points, trust boundaries and data flows, then the realistic STRIDE
+threats with preconditions, existing control, gap and mitigation.
+
+### Handing fixes to feature-crew
+
+Ask for a `fix-brief.md` when the findings are to be fixed: one block per confirmed
+finding with root cause, files to change, the smallest fix, acceptance criteria
+with a regression test in words, and what not to touch. It is reviewed and gated
+like the report. You take it to feature-crew in the code repo; threat-crew never
+edits that repo.
 
 ### The gate
 
 PASS needs all of: a Defense Access `case_type` and a valid `use` in case.json;
-only `case.json`, `brief.md`, `report.md`, `iocs.json`, `notes.md`,
-`rules/*.yar` and `rules/*.yml` in the case, each plain UTF-8 text without NUL bytes (`dumps/` git-ignored and untracked);
-report sections Summary, Scope, Findings, IOCs, Method and Limitations; every
-finding citing evidence that resolves to an existing dump line; no live URL,
-IPv6, IPv4, domain or email in the prose files (report.md, notes.md, brief.md),
+only `case.json`, `brief.md`, `report.md`, `iocs.json`, `notes.md`, `fix-brief.md`,
+`rules/*.yar` and `rules/*.yml` in the case, each plain UTF-8 text without NUL bytes (`dumps/` and `lanes/` git-ignored and untracked, `lanes/` with only `<name>.md` files);
+report sections Summary, Scope, Findings, IOCs, Method and Limitations, and, when
+`lanes/` has files, `## Lanes` with one item per file saying confirmed, refuted or
+unresolved and why; every finding citing evidence that resolves to an existing
+line of a dump or of a file under the case's read roots (after symlinks; nothing
+outside the root, in the samples store or in the case's own folder, and never
+`lanes/`). The gate log keeps the sha256 of every cited read-root file, because a root can
+change after the case; no live URL,
+IPv6, IPv4, domain or email in the prose files (report.md, notes.md, fix-brief.md, brief.md; the path in a citation that resolved is exempt),
 checked as rendered (HTML entities and markdown escapes decoded) and as written.
 URLs are denied as constructs: any `scheme:` followed by a slash or backslash
 other than a defanged `hxxp`, a web scheme followed by anything
@@ -166,9 +214,9 @@ lines, 2000 bytes a line) or the review cannot confirm it.
 | Where | Rule |
 |---|---|
 | every session | Bash naming the samples store (literal, realpath, `~`, `$HOME`, `${HOME}`; quotes and backslashes stripped; case-insensitive on macOS) is denied, except exactly `python3 -I <this plugin>/bin/extract.py ...`; Read, Grep, Glob, Write, Edit and NotebookEdit under the store are denied for every agent, and so are Grep and Glob rooted at a directory that contains the store (`~`, say), wherever a Glob pattern's `..` leads included; a `..` after a wildcard is denied. On macOS a store path through `/System/Volumes/Data` counts as the store |
-| `THREAT_CREW=on` | WebFetch and WebSearch denied unless `THREAT_CREW_WEB=on`; Bash naming security-advisor's ledger or overrides, or threat-crew's state, denied; main-session writes to `.threat-crew/`, `.claude/settings*.json` and both plugins' state denied; analyst dispatch checked (case line, valid case.json, no worktree, model opus or none, case not blocked); the reviewer dispatched without a model |
-| analysts | only Read, Grep, Glob and Write; reads under their own case folder and the case's read roots (absolute paths, no `..` in paths or patterns; a read root that contains the store is ignored); writes only the five deliverable kinds in their own case folder, no symlinks |
-| lockout | three counted denials lock an analyst out (every further call denied: "stop and report NEEDS-ANSWER"); three in a case block further dispatch until you run `python3 <threat-crew>/bin/guard.py clear-case <slug>` in a terminal |
+| `THREAT_CREW=on` | WebFetch, WebSearch and Bash commands that run a network client denied unless `THREAT_CREW_WEB=on` (curl, wget, nc, ssh, scp, dig, nmap and the like, rsync to a remote, `openssl s_client`, `/dev/tcp`, and gh or glab other than `repo view` and `auth status`; also behind pipes, `$( )`, sudo, env, xargs or `sh -c`, but not when only named in an argument); `mcp__*` tools denied unless `mcp_allow` lists their server; subagents other than the two analysts and `security-advisor:reviewer` denied unless `agent_types` lists them, and the Workflow tool always; Bash naming security-advisor's ledger or overrides, or threat-crew's state, denied; main-session writes to `.threat-crew/`, `.claude/settings*.json` and both plugins' state denied; analyst dispatch checked (case line, valid case.json, no worktree, model opus or none, case not blocked; a lane line names one valid lane of at most `max_lanes`, not locked out, never on the deep tier); the reviewer dispatched without a model |
+| analysts | only Read, Grep, Glob and Write; reads under their own case folder and the case's read roots (absolute paths, no `..` in paths or patterns; a read root that contains the store is ignored); writes only the deliverables (report.md, iocs.json, notes.md, fix-brief.md, rules/) in their own case folder, or, for a lane, only its own `lanes/<name>.md`; no symlinks |
+| lockout | three counted denials lock an analyst out (every further call denied: "stop and report NEEDS-ANSWER"); a lane with three cannot be dispatched again. Three by analysts without a lane, two locked-out lanes or six over all lanes block further dispatch for the case until you run `python3 <threat-crew>/bin/guard.py clear-case <slug>` in a terminal |
 
 ### Failing closed
 
@@ -255,7 +303,7 @@ and name resolution. `/threat-crew:health` treats a failed selftest as a failure
 (dispatch nothing). It does not prove that every other escape route is closed. Unknown tool = not runnable; adding one is a registry
 entry plus a test. Nothing executes a sample on the host, uploads anything,
 contacts an IOC or installs a tool mid-case. Public intel lookups (VirusTotal,
-MalwareBazaar, OTX, passive DNS, whois) are off in 0.1.x.
+MalwareBazaar, OTX, passive DNS, whois) are off.
 
 VM-only profiles (radare2 and rizin with rc loading off and the sandbox set
 first, Ghidra headless with your own scripts only, real archive extraction with
@@ -278,21 +326,32 @@ clean checkpoints and the reset endpoint are in
   command text and file paths. The orchestrator has a shell, and a determined
   or confused session can reach the store without naming it. Real isolation is
   a VM with egress blocked outside the guest.
-- **Network use from the main session is held back by policy only.** WebFetch and
-  WebSearch are denied, but Bash (`curl`, `dig`, `whois`) and connected MCP tools
-  are not. Disconnect MCP servers you do not need in the case repo, and block
-  egress outside the session.
-- **Other subagents are not checked.** The guard rules on the analysts and the
-  reviewer. Any other agent type the orchestrator dispatches runs under the
+- **The network rule reads command words, nothing more.** It does not see a client
+  started by an interpreter (`python3 -c` with sockets), a script, an alias, a
+  variable or function name, text piped into a shell, or git (which it lets
+  through), nor commands given to tools other than Bash, such as Monitor.
+  `mcp_allow` covers `mcp__*` tools, not the tools that list or read MCP resources.
+  Disconnect MCP servers you do not need in the case repo, and block egress
+  outside the session.
+- **The subagent rule reads the agent type.** A skill or command that starts an
+  agent of its own is not seen, and a type you add to `agent_types` runs under the
   main-session rules, with whatever tools and model it has, and is not
   scope-scanned.
+- **Lanes are kept apart by the prompt.** The guard stops a lane from writing
+  another lane's file, not from reading it. Lane names count per case folder: a
+  name stays used even when its file is deleted.
+- **The scanner is a set of patterns** over single lines. It misses what spans
+  lines or needs data flow, and what it flags may be harmless. It hides the
+  secrets it recognises and quotes only the words a rule matched, but analysts
+  read the files themselves.
 - **Some files that take effect later stay writable** by the main session:
   `CLAUDE.md`, `.mcp.json`, `.claude/agents`, `.claude/commands`,
   `.claude/skills` and `.git/hooks`. Read the diff before you commit a case.
-- **Read roots are yours to keep narrow.** Any directory that does not contain
-  the store is accepted, your home directory included.
-- **Everything goes to the API.** Dumps (strings, hexdumps, decoded text), logs
-  and reports are sent to Anthropic, fall under CVP's data retention, and stay
+- **Read roots are yours to keep narrow and free of credentials.** Any directory
+  that does not contain the store is accepted, your home directory included, and
+  an analyst may read every file in it.
+- **Everything goes to the API.** Dumps (strings, hexdumps, decoded text), source
+  code, configuration, logs and reports are sent to Anthropic, fall under CVP's data retention, and stay
   in local transcripts (keep `cleanupPeriodDays` at 30 or more; health checks).
   Keep material you may not share out of the case.
 - **Host parsers see hostile bytes.** The extractor is our own static code; the
@@ -337,16 +396,17 @@ want it; threat-crew never writes it:
 | Setting | Effect |
 |---|---|
 | `THREAT_CREW=on` | orchestrator mode, in the case repo's committed `.claude/settings.json` (/threat-crew:init) |
-| `THREAT_CREW_WEB=on` | allow WebFetch and WebSearch in a THREAT_CREW session |
+| `THREAT_CREW_WEB=on` | allow WebFetch, WebSearch and network clients in Bash in a THREAT_CREW session (not MCP tools) |
 | `THREAT_CREW_STORE` | the samples store (default `~/threat-crew/samples`), an absolute path; an active session adds a non-default one to `store-path` in `THREAT_CREW_HOME`, so the store guard knows it in every session. Earlier stores stay guarded: to stop guarding one, delete its line in a terminal. A store that is or contains your home directory is not recorded. When the store cannot be recorded, health FAILs; when the record cannot be read, the guard denies |
 | `THREAT_CREW_HOME` | audit log, receipts and state (default `~/.claude/threat-crew`) |
 | `THREAT_CREW_SSH` | another ssh binary for vm.py (tests) |
-| `.threat-crew/config` `[threat-crew]` | `use`, `external_approval`, `remotes`, `clean_corpus` |
+| `.threat-crew/config` `[threat-crew]` | `use`, `external_approval`, `remotes`, `clean_corpus`; `mcp_allow` (MCP servers allowed in the session), `agent_types` (extra subagent types), both empty by default; `max_lanes` (lanes per case, default 4, 1 to 8). Only you edit it: the guard denies the session's writes to it |
 | `.threat-crew/config` `[vm]` | `backend = ssh`, `host`, `port`, `user`, `identity`, `known_hosts`, optional `host_key_alias` and `reset_*` |
 | `.threat-crew/config` `[broker]` | `linux_unsandboxed = yes` (Linux without user namespaces only) |
 
 If `FEATURE_CREW` is also on, session start warns: the two orchestrators do not
-coordinate. fable-advisor 1.20.0 and later leaves the two analyst types alone.
+coordinate. fable-advisor 1.20.0 and later leaves the two analyst types alone; to
+consult it in a case session, add `fable-advisor:advisor` to `agent_types`.
 
 ## Development
 
