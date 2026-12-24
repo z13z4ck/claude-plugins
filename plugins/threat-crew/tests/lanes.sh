@@ -273,6 +273,35 @@ OUT="$("$PY" -I "$WORK/race.py" "$BIN" "$REPO" "$WORK/transcripts/race.jsonl" ra
 case_json race2 incident-response
 OUT="$("$PY" -I "$WORK/race.py" "$BIN" "$REPO" "$WORK/transcripts/race.jsonl" race2 lanes 2>&1)" &&
   ok "...nor on its lanes" || no "parallel lane denials lose counts" "$OUT"
+cat >"$WORK/race-dispatch.py" <<'EOF'
+# Eight processes dispatch a lane of their own at the same moment, with a slow save.
+import os, sys, time
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import guard
+repo, slug = sys.argv[2], sys.argv[3]
+real = guard.save
+guard.save = lambda name, data: (time.sleep(0.03), real(name, data))
+start, kids = time.time() + 0.5, []
+for i in range(8):
+    pid = os.fork()
+    if pid == 0:
+        time.sleep(max(0, start - time.time()))
+        guard.START = time.time()
+        try:
+            guard.dispatch({"session_id": "race", "cwd": repo}, {
+                "subagent_type": "threat-crew:analyst", "prompt": "Case folder: cases/%s/\nLane: d%d\n" % (slug, i)})
+        except guard.Deny as d:
+            os._exit(1 if d.rule == "dispatch" and "at most 4 lanes" in d.reason else 2)
+        os._exit(0)
+    kids.append(pid)
+codes = sorted(os.waitpid(p, 0)[1] >> 8 for p in kids)
+print("exits %s, lanes %s" % (codes, guard.load(guard.case_key(repo, slug)).get("lanes")))
+sys.exit(0 if codes == [0] * 4 + [1] * 4 else 1)
+EOF
+case_json race4 incident-response
+OUT="$(THREAT_CREW=on "$PY" -I "$WORK/race-dispatch.py" "$BIN" "$REPO" race4 2>&1)" &&
+  ok "parallel dispatches: exactly four of eight new lanes pass, even with a slow disk" || no "parallel dispatches pass more than four lanes" "$OUT"
 case_json race3 incident-response
 for i in 1 2 3 4 5 6; do
   lane_agent "race3-$i" race3 "l$(((i + 1) / 2))"
