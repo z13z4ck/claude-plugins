@@ -324,8 +324,9 @@ class Gate:
         self.facts["findings"] = len(items)
 
     def fix_brief(self):
-        """fix-brief.md goes to an agent that edits code, so nothing in it stands without evidence:
-        it has "## " blocks, and each one cites some (citations() resolves them)."""
+        """fix-brief.md goes to an agent that edits code, so it has "## " blocks and each one cites
+        evidence (citations() resolves it). What a block asks for, and any text before the first
+        block, is for the reviewer to judge."""
         if not os.path.isfile(os.path.join(self.case, "fix-brief.md")):
             return
         blocks = re.split(r"(?m)^##(?=[ \t])", self.read("fix-brief.md"))[1:]

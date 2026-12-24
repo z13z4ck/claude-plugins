@@ -1,7 +1,7 @@
 # threat-crew: defensive CVP cases with a Mythos review and a hash-checked gate
 
 <p align="center">
-  <img src="../../assets/threat-crew.svg" alt="Intake, a static extractor that never runs the sample, a read-only Opus analyst in its own case folder, the Mythos reviewer on every deliverable, and a case gate that checks each file's sha256 against what Mythos reviewed; guard hooks around it are an accident guard, not containment" width="100%">
+  <img src="../../assets/threat-crew.svg" alt="Intake declines anything outside CVP Defense Access; evidence is samples, dumped and never run, or source code, configuration and logs, read in place; up to four read-only Opus analysts work on it in parallel, one file each, or a single analyst takes a simple case; a lead analyst tries to refute their findings and writes the deliverables; the Mythos reviewer reviews each one; a case gate checks every sha256 against what Mythos reviewed. Guard hooks around it are an accident guard, not containment" width="100%">
 </p>
 
 threat-crew turns one Claude Code session, in a **private case repo**, into an
@@ -180,9 +180,10 @@ edits that repo.
 
 ### The gate
 
-PASS needs all of: `.threat-crew/config` and `.claude/settings.json` as you committed
+PASS needs all of: `.threat-crew/config` and `.claude/settings.json` as HEAD has
 them (a change, staged or not, or a file not yet committed fails: review and commit
-it yourself, so a freshly set up repo passes only after its first commit);
+it yourself, so a freshly set up repo passes only after its first commit; a change
+that a session commits itself is not caught);
 a Defense Access `case_type` and a valid `use` in case.json;
 only `case.json`, `brief.md`, `report.md`, `iocs.json`, `notes.md`, `fix-brief.md`,
 `rules/*.yar` and `rules/*.yml` in the case, each plain UTF-8 text without NUL bytes (`dumps/` and `lanes/` git-ignored and untracked, `lanes/` with only `<name>.md` files);
@@ -350,9 +351,12 @@ clean checkpoints and the reset endpoint are in
   main-session rules, with whatever tools and model it has, and is not
   scope-scanned.
 - **The settings rule reads text too.** A script, a variable or a wildcard can
-  change `.threat-crew/config` without naming it, and the guard then follows the
-  changed file until you notice. The gate finds the change, but only in that file
-  and `.claude/settings.json`, not in `.claude/settings.local.json`.
+  change `.threat-crew/config` without naming it, and so can a command on the
+  whole folder (`rm -rf .claude`). The guard then follows the changed file until
+  you notice. The gate finds an uncommitted change in that file and in
+  `.claude/settings.json`, but not one that a session has committed, and not
+  `.claude/settings.local.json`. To see who changed them:
+  `git log -- .threat-crew/config .claude/settings.json`.
 - **The scanner is a set of patterns** over single lines. It misses what spans
   lines or needs data flow, and what it flags may be harmless. It hides the
   secrets it recognises and quotes only the words a rule matched, but analysts

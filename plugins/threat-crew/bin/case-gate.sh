@@ -9,20 +9,22 @@
 #   GATE: PASS <case> (<case_type>, <use>, isolation <vm|host>; report sha256 ...; N/N deliverables reviewed by <model>; ...); log <log>
 #   GATE: FAIL <case>: <why>; <why>; ...; log <log>
 #
-# The checks (bin/case_gate.py): case.json declares a Defense Access case_type
-# and a valid use; only allow-listed files in cases/<slug>/ (dumps/ and lanes/
-# aside, both git-ignored and untracked); report.md has Summary, Scope, Findings,
-# IOCs, Method and Limitations, and Lanes when lanes/ has files, with an outcome
-# for each; every finding cites "(evidence: dumps/<file> line <n>)" or
+# The checks (bin/case_gate.py): .threat-crew/config and .claude/settings.json
+# are as HEAD has them; case.json declares a Defense Access case_type and a
+# valid use; only allow-listed files in cases/<slug>/ (dumps/ and lanes/ aside,
+# both git-ignored and untracked); report.md has Summary, Scope, Findings,
+# IOCs, Method and Limitations, and Lanes when the case has lanes, with an
+# outcome for each lane dispatched or on disk; every block of fix-brief.md
+# cites evidence; every finding cites "(evidence: dumps/<file> line <n>)" or
 # "(evidence: roots/<n>/<path> line <n>)" and every citation resolves (the log
 # keeps the sha256 of each cited read-root file); no live URL, IPv4, domain or
-# email in prose (report.md, notes.md, fix-brief.md, brief.md); no markdown image links; iocs.json
-# parses; YARA rules compile, hit the case's samples and none of the optional
-# clean corpus (through the broker's sandbox; "yara not verified" when yara is
-# not installed); Sigma rules pass sigma check (or "sigma not verified");
-# every deliverable is CONFIRMED by the installed security-advisor for its
-# current sha256 on a Mythos model; every git remote is listed in
-# .threat-crew/config and, where gh or glab can tell, private.
+# email in prose (report.md, notes.md, fix-brief.md, brief.md); no markdown
+# image links; iocs.json parses; YARA rules compile, hit the case's samples and
+# none of the optional clean corpus (through the broker's sandbox; "yara not
+# verified" when yara is not installed); Sigma rules pass sigma check (or
+# "sigma not verified"); every deliverable is CONFIRMED by the installed
+# security-advisor for its current sha256 on a Mythos model; every git remote
+# is listed in .threat-crew/config and, where gh or glab can tell, private.
 #
 # Details go to $(git rev-parse --git-common-dir)/threat-crew/<slug>/gate.log.
 # Timeout (default 900 s): timeout, else gtimeout, else a watchdog.

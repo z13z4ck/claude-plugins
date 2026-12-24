@@ -243,7 +243,7 @@ Best fits: mapping a large repo you don't hold in your head, and repeating non-c
 # threat-crew — defensive CVP cases, reviewed on Mythos
 
 <p align="center">
-  <img src="assets/threat-crew.svg" alt="A defensive case runs left to right: intake declines anything outside CVP Defense Access; a static extractor turns a sample, named by sha256 and never executed, into text dumps; a read-only Opus analyst writes the report, IOCs and rules in its own case folder; the Mythos reviewer reviews every deliverable; the case gate passes only when evidence resolves, prose has no live indicators, rules compile and hit, each sha256 matches what Mythos reviewed and remotes are private. Guard hooks deny the samples store and the web, bind analysts to their case folder and lock them out after three denials: an accident guard, not containment" width="100%">
+  <img src="assets/threat-crew.svg" alt="A defensive case runs left to right: intake declines anything outside CVP Defense Access; evidence is samples, dumped and never run, or source code, configuration and logs, read in place; up to four read-only Opus analysts work on it in parallel, one file each, or a single analyst takes a simple case; a lead analyst tries to refute their findings and writes the deliverables; the Mythos reviewer reviews each one; a case gate checks every sha256 against what Mythos reviewed. Guard hooks around it are an accident guard, not containment" width="100%">
 </p>
 
 Turn one session, in a **private case repo**, into an orchestrator for
@@ -257,7 +257,8 @@ configuration. A reader-mode Opus analyst (Read, Grep, Glob and Write only,
 bound to its own case folder) writes the report, IOCs and YARA or Sigma rules,
 citing an evidence line for every finding. When the evidence splits, up to four
 analysts work on one case in parallel and a lead challenges and merges their
-findings.
+findings. For confirmed findings in source code it can add a fix brief that you
+hand to feature-crew in the code repo.
 
 ```
 /plugin install threat-crew@z13z4ck-plugins
