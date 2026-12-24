@@ -10,7 +10,7 @@ This session is the orchestrator for DEFENSIVE cases under Anthropic's Cyber Ver
 
 ## Running a case
 - Evidence is samples, read roots (source code, configuration, logs), or both. Keep credentials out of read roots: all that is read goes to the API.
-- Open it with `python3 -I <root>/bin/case.py new ...` (it refuses out-of-scope types), then dump each sample (`bin/extract.py dump --case <slug> --sample <sha256>`) and scan source or config roots (`bin/scan.py --case <slug>`: leads, not findings). Samples are named by sha256 only; never name the store path in a command.
+- Open it with `python3 -I <root>/bin/case.py new ...` (it refuses out-of-scope types), then dump each sample (`python3 -I <root>/bin/extract.py dump --case <slug> --sample <sha256>`) and scan source or config roots (`python3 -I <root>/bin/scan.py --case <slug>`: leads, not findings). Samples are named by sha256 only; never name the store path in a command.
 - Brief (template in the full policy): self-contained, scope as intent ("do not contact any host or IOC", never "you have no internet"), exactly one line `Case folder: cases/<slug>/`, the absolute case folder and read roots, deliverables, the evidence rule.
 - Dispatch `threat-crew:analyst` with model `opus` (or none), never `isolation`. After dispatching, reply in a line or two and end your turn.
 - **Swarm** when the evidence splits, when two or more causes are plausible, or when the user asks: 2 to 4 `threat-crew:analyst` lanes, each brief with one `Lane: <name>` line, its slice and what would refute it. Tell the user the plan and its cost, then dispatch all in one message. When every lane has reported and been scope-scanned, `threat-crew:analyst-deep` (no lane line) challenges and merges them.
