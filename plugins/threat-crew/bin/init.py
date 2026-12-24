@@ -9,9 +9,10 @@ Writes, then prints the diff of each file for the user to review and commit:
                           Edit rules for .claude/settings*.json, .threat-crew/**, the
                           plugin cache (the gate lives there), threat-crew's and
                           security-advisor's state, and Read+Edit rules for the store
-  .gitignore              cases/*/dumps/
+  .gitignore              cases/*/dumps/ and cases/*/lanes/ (each added when missing)
   .threat-crew/config     use, external_approval, remotes (the repo's current ones),
-                          clean_corpus, and a commented [vm] section; kept if present
+                          clean_corpus, the guard's allow lists, max_lanes and a
+                          commented [vm] section; kept if present
 Existing keys are kept; deny rules are added, never removed.
 """
 
@@ -39,6 +40,13 @@ external_approval = {approval}
 remotes = {remotes}
 # Optional: a directory of known-clean files; YARA rules must match none of them.
 clean_corpus =
+# What the guard allows in this repo beyond its defaults. Only you edit this file.
+# MCP servers, as named in mcp__<server>__<tool> (default: none).
+mcp_allow =
+# Subagent types beyond the two analysts and security-advisor:reviewer (default: none).
+agent_types =
+# The most lanes (parallel analysts) in one case, 1 to 8.
+max_lanes = 4
 
 # Optional: the analysis VM (docs/hyperv-setup.md in the threat-crew plugin).
 # [vm]
@@ -133,9 +141,10 @@ def main(argv):
     old = read(gp)
     lines = (old or "").splitlines()
     new = old or ""
-    if "cases/*/dumps/" not in lines:
-        new = (old or "") + ("" if not old or old.endswith("\n") else "\n") + \
-            "# threat-crew: extractor and broker dumps never leave this machine\ncases/*/dumps/\n"
+    for line, why in (("cases/*/dumps/", "extractor, scanner and broker dumps never leave this machine"),
+                      ("cases/*/lanes/", "lane files are working notes, not deliverables")):
+        if line not in lines:
+            new += ("" if not new or new.endswith("\n") else "\n") + "# threat-crew: %s\n%s\n" % (why, line)
     changes.append((gp, ".gitignore", old, new))
 
     cp = os.path.join(repo, ".threat-crew", "config")

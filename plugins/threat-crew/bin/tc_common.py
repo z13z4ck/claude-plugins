@@ -6,6 +6,7 @@ importing this module. Nothing here touches the network or runs a sample.
 """
 
 import configparser
+import html
 import json
 import os
 import re
@@ -34,10 +35,17 @@ REVIEWER = "security-advisor:reviewer"
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}\Z")
 SHA_RE = re.compile(r"^[0-9a-f]{64}\Z")
 RULE_RE = re.compile(r"^rules/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.(?:yar|yml)\Z")
-ANALYST_FILES = ("report.md", "iocs.json", "notes.md")
+ANALYST_FILES = ("report.md", "iocs.json", "notes.md", "fix-brief.md")
 CASE_FILES = ("case.json", "brief.md")  # written at intake, never by an analyst
 # The one line every analyst brief carries; the guard binds the analyst to it.
 CASE_LINE_RE = re.compile(r"^Case folder: cases/([^\s/]+)/[ \t]*$", re.M)
+# A swarm lane is a threat-crew:analyst whose brief also carries one "Lane: <name>"
+# line; it writes only lanes/<name>.md. Anything that looks like a lane line but is
+# not one is refused, so a typing slip never turns a lane into a full analyst.
+LANE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}\Z")
+LANE_LINE_RE = re.compile(r"^Lane: (\S+)[ \t]*$", re.M)
+LOOSE_LANE_RE = re.compile(r"(?im)^[^\w\n]*lane[^\w\n]*:")
+MAX_LANES, LANES_CEILING = 4, 8  # distinct lanes in one case: the default, and the most max_lanes may ask for
 
 
 def truthy(v):
@@ -63,7 +71,7 @@ def analyst_file_ok(rel):
 
 
 def case_file_ok(rel):
-    """A path relative to cases/<slug>/ allowed in a delivered case (dumps/ aside)."""
+    """A path relative to cases/<slug>/ allowed in a delivered case (dumps/ and lanes/ aside)."""
     return analyst_file_ok(rel) or rel in CASE_FILES
 
 
@@ -93,6 +101,44 @@ def case_slugs(text):
     return list(dict.fromkeys(CASE_LINE_RE.findall(text or "")))
 
 
+def lane_of(text):
+    """(lane, why): the lane a brief names, None when it has no lane line; why
+    is set when it has one that cannot be used."""
+    loose = LOOSE_LANE_RE.findall(text or "")
+    if not loose:
+        return None, ""
+    names = LANE_LINE_RE.findall(text)
+    if len(loose) != 1 or len(names) != 1 or not LANE_RE.match(names[0]):
+        return None, ("a lane's brief carries exactly one line 'Lane: <name>' (name [a-z0-9-], at most 32 characters, "
+                      "starting with a letter or digit), any other brief none")
+    return names[0], ""
+
+
+def lane_file(lane):
+    return "lanes/%s.md" % lane
+
+
+def lane_files(case_dir):
+    """(names, odd) in cases/<slug>/lanes: the lanes with a regular <name>.md
+    file, and how many entries are anything else. Raises ValueError when lanes/
+    is there but is not a plain folder."""
+    d = os.path.join(case_dir, "lanes")
+    if not os.path.lexists(d):
+        return [], 0
+    if os.path.islink(d):
+        raise ValueError("lanes/ is a symlink")
+    if not os.path.isdir(d):
+        raise ValueError("lanes/ is not a folder")
+    names, odd = [], 0
+    for n in sorted(os.listdir(d)):
+        p = os.path.join(d, n)
+        if n.endswith(".md") and LANE_RE.match(n[:-3]) and os.path.isfile(p) and not os.path.islink(p):
+            names.append(n[:-3])
+        else:
+            odd += 1
+    return names, odd
+
+
 # --- config ------------------------------------------------------------------
 
 
@@ -113,6 +159,16 @@ def load_config(repo):
 
 def config_list(value):
     return [w for w in re.split(r"[\s,]+", value or "") if w]
+
+
+def max_lanes(config):
+    """max_lanes in [threat-crew], else the default. Raises ValueError."""
+    v = (config.get("threat-crew") or {}).get("max_lanes", "")
+    if not v:
+        return MAX_LANES
+    if not re.match(r"^[0-9]{1,2}\Z", v) or not 1 <= int(v) <= LANES_CEILING:
+        raise ValueError("max_lanes in .threat-crew/config must be a number from 1 to %d" % LANES_CEILING)
+    return int(v)
 
 
 # --- intake ------------------------------------------------------------------
@@ -185,6 +241,9 @@ def load_case(repo, slug):
     samples = meta.get("samples", [])
     if not isinstance(samples, list) or not all(isinstance(s, str) and SHA_RE.match(s) for s in samples):
         return None, "case.json samples must be a list of sha256 hashes"
+    roots = meta.get("read_roots") or []
+    if not isinstance(roots, list) or not all(isinstance(r, str) and r.startswith("/") for r in roots):
+        return None, "case.json read_roots must be a list of absolute paths"
     return meta, ""
 
 
@@ -232,6 +291,20 @@ def escape_text(s):
         o = ord(c)
         return "\\x%02x" % o if o < 0x100 else "\\u%04x" % o
     return _RE_CTRL.sub(rep, s)
+
+
+# What the path in a (evidence: roots/<n>/<path> line <n>) citation must not hold, because it could
+# render as a link or an image: a backslash, a tag or code mark, link brackets, a scheme, or a www.
+# after a character that makes a renderer link it.
+_RE_UNCITEABLE = re.compile(r"[\\<>`\"\s]|\]\(|\]:|!\[|:/|[(*_~]www\.|(?<![A-Za-z0-9])(?:https?|ftps?|sftp|wss?|file|smb|"
+                            r"mailto|javascript|data):", re.I)
+
+
+def citeable(path):
+    """True when a path under a read root can be cited: plain segments only (no
+    "..", no "//"), no blanks, and nothing that hides or renders as something else."""
+    return (all(p not in ("", ".", "..") for p in path.split("/")) and not _RE_UNCITEABLE.search(path)
+            and escape_text(path) == path and html.unescape(path) == path)
 
 
 def dumps_dir(repo, slug):
