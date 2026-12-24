@@ -369,7 +369,8 @@ clean checkpoints and the reset endpoint are in
 - **Not tested here:** Hyper-V itself (the VM backend was prototyped on a Lima
   VM on macOS), the VM agent's bubblewrap wrapper, put limits and tmpfs check
   (added after that prototype), the Linux broker path, and the VM profiles marked
-  so in docs/hyperv-setup.md.
+  so in docs/hyperv-setup.md. Lanes and the network, MCP and subagent rules are
+  tested through the hooks with made-up payloads, not yet in a live session.
 
 ## Auto mode
 
@@ -416,5 +417,6 @@ bash plugins/threat-crew/tests/run-tests.sh
 
 The suite drives every hook the way Claude Code does (JSON on stdin), uses only
 benign fixture bytes made at test time (a hand-built PE header, zips including a
-ZipCrypto one, a tar, a text "script"), stubs security-advisor and ssh, and
+ZipCrypto one, a tar, a text "script", a small source tree whose fake secrets are
+put together from pieces), stubs security-advisor and ssh, and
 never touches real state.

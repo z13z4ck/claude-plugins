@@ -144,6 +144,8 @@ curl \
 cu\
 rl x
 f() { curl x; }
+function f { curl x; }
+parallel -j 4 curl {} ::: a b
 case $x in a) curl x;; esac
 (case $x in a) curl x;; esac)
 [[ $a =~ (x|y) ]] && curl x
@@ -171,6 +173,7 @@ cat curl.txt
 cat host
 ls ssh/
 which curl
+function curl_help { ls; }
 command -v curl
 command -V curl
 type curl

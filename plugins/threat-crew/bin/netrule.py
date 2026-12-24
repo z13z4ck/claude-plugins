@@ -33,6 +33,7 @@ WRAPPERS = {
     "stdbuf": ("ioe", ("--input", "--output", "--error"), 0), "caffeinate": ("tw", (), 0),
     "xargs": ("adEILnPsRSJ", ("--arg-file", "--delimiter", "--max-lines", "--max-args", "--max-procs", "--max-chars",
                               "--process-slot-var"), 0),
+    "parallel": ("jnNLPS", ("--jobs", "--max-args", "--max-procs", "--sshlogin"), 0),
     "watch": ("n", ("--interval",), 0), "coproc": ("", (), 0), "busybox": ("", (), 0),
 }
 RESERVED = ("if", "then", "elif", "else", "while", "until", "do", "!", "{", "}")
@@ -397,6 +398,9 @@ def _client(words, stdin, depth):
             return _shell(words, stdin, depth)
         if name == "eval":
             return _scan(" ".join(words), depth + 1)
+        if name == "function":  # function f { ...: the body follows the name
+            words = words[1:]
+            continue
         if name == "trap":
             return _scan(words[0], depth + 1) if words else ""
         if name == "find":
