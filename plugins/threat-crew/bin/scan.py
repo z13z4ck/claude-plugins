@@ -125,7 +125,15 @@ SECRET_SHAPES = {
     "secret-llm-api-key": r"\b(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,})\b",
     "secret-jwt": r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b",
 }
-SECRET_IN_NAME_RE = re.compile("|".join(p.replace(r"\b", "") for p in SECRET_SHAPES.values()))
+# The same shapes in a file name. There "_" may touch a token, so only a letter or a digit does not bound
+# one. And ordinary names (task-management-dashboard) have the look of the two sk shapes, so those need a digit.
+NAME_SHAPES = dict(SECRET_SHAPES, **{
+    "secret-stripe-key": r"\b[rs]k_(?:live|test)_(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{16,}\b",
+    "secret-llm-api-key": r"\bsk-(?:(?:ant|proj|svcacct|admin)-(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{20,}"
+                          r"|(?:[A-Za-z0-9]+-){0,4}(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{20,})\b",
+})
+SECRET_IN_NAME_RE = re.compile("|".join(p.replace(r"\b", "(?<![A-Za-z0-9])", 1).replace(r"\b", "(?![A-Za-z0-9])")
+                                        for p in NAME_SHAPES.values()))
 ENV_RULE = Rule(
     "env-file-committed", "secrets", "medium", "medium", "CWE-538", "Environment file with values in the tree",
     "A .env file with KEY=VALUE entries is in the tree. Check that it is not committed to git.",
@@ -370,6 +378,7 @@ class Scan:
                 self.unread += 1
                 continue
             for e in entries:
+                self.clock()
                 rel = rel_dir + "/" + e.name if rel_dir else e.name
                 try:
                     if e.is_symlink():

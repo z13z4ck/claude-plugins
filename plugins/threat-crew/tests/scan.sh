@@ -162,3 +162,50 @@ SC --case scp
 EL=$((SECONDS - S0))
 [ $RC = 0 ] && [ "$EL" -lt 30 ] && ok "lines built to make the rules backtrack finish in ${EL}s" || no "pathological lines took ${EL}s (exit $RC)" "$OUT"
 [ -s "$REPO/cases/scp/dumps/scan-root1.txt" ] && ! grep -q 'seconds' "$REPO/cases/scp/dumps/scan-root1.txt" && ok "...without the time cap having to cut them" || no "the time cap cut the scan" "$(grep '^CUT' "$REPO/cases/scp/dumps/scan-root1.txt" 2>/dev/null)"
+
+section "scanner: names and time"
+mkdir -p "$WORK/nametree"
+"$PY" -I -c 'import os, sys
+d, out = sys.argv[1:]
+plain = ["src/task-management-dashboard.tsx", "src/desk_test_configurationhelpers.js", "sk-learn-pipeline-examples-2.js",
+         "lib/EASTASIAPOPULATIONSTATISTICS.js", "lib/risk-assessment-overview-2026-final.js", "sk_test_configurationhelpers.js"]
+hexes = "0123456789abcdef" * 4
+secret = ["gh" + "p_" + "aB3" * 12, "sk-" + "ant-api03-" + "aB3_" * 12, "sk-" + "or-v1-" + hexes, "sk-" + "aB3" * 16,
+          "sk" + "_live_" + "aB3" * 8, "AKI" + "A" + "ABCDEFGHIJ234567", "xox" + "b-" + "1234567890-abcdef"]
+names = plain + [s + ".js" for s in secret] + ["old_" + s + "_1.js" for s in secret]
+for n in names:
+    p = os.path.join(d, n)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    open(p, "w").write("eval(x)\n")
+open(out + "-plain", "w").write("\n".join(plain) + "\n")
+open(out + "-secret", "w").write("\n".join(secret) + "\n")' "$WORK/nametree" "$WORK/names"
+scase snm "$WORK/nametree"
+SC --case snm
+SN="$REPO/cases/snm/dumps/scan-root1.txt"
+bad=""
+while IFS= read -r n; do
+  grep -qF "at: roots/1/$n line 1" "$SN" || bad="$bad $n"
+done <"$WORK/names-plain"
+[ -z "$bad" ] && ok "ordinary file names are printed as they are, so their findings can be cited" || no "redacted ordinary names:$bad" "$(grep REDACTED "$SN" | head -5)"
+bad=""
+while IFS= read -r n; do
+  grep -qF -- "$n" "$SN" "$REPO/cases/snm/dumps/scan-root1.sarif" && bad="$bad $n"
+done <"$WORK/names-secret"
+[ -z "$bad" ] && [ "$(grep -c 'at: .*REDACTED' "$SN")" = 14 ] && ok "a secret in a file name is still redacted, also between underscores" || no "secret file names:$bad" "$(grep -c 'at: .*REDACTED' "$SN") of 14"
+mkdir -p "$WORK/widetree"
+(cd "$WORK/widetree" && for i in 1 2 3 4 5 6 7 8 9; do : >"$i.png"; : >"a$i.png"; : >"b$i.png"; : >"c$i.png"; done)
+OUT="$("$PY" -I -c 'import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import scan
+class Clock:
+    now = 0
+    def monotonic(self):
+        self.now += 1
+        return self.now
+scan.time = Clock()
+s = scan.Scan(sys.argv[2], 1, 12)
+s.run()
+print(s.by_name, s.cut)
+sys.exit(0 if s.by_name < 36 and any("stopped after" in c for c in s.cut) else 1)' "$BIN" "$WORK/widetree" 2>&1)" &&
+  ok "the time cap also holds inside one large folder of files it does not open" || no "time cap in a folder" "$OUT"
