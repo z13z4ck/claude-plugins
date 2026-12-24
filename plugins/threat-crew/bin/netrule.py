@@ -6,19 +6,22 @@ command words only: the first word of every simple command, after pipes, lists,
 subshells, substitutions, assignments and redirections, and behind the wrappers
 below (sudo, env, xargs, timeout, sh -c, find -exec and the like). A client named
 in an argument, a quoted string, a comment or a here-document is no command.
+Behind a wrapper with a syntax of its own (LOOSE) any later word counts as one.
 
 An accident guard on text, not a shell: a client started by an interpreter
 (python -c), a script, an alias, a variable or git is not seen. Where a
-construct is broken or nested too deep to follow, the answer leans to "yes".
+construct is broken, nested too deep or too much work to follow, the answer
+leans to "yes".
 """
 
 import re
 
 CLIENTS = frozenset((
     "curl", "wget", "wget2", "nc", "nc.openbsd", "nc.traditional", "ncat", "netcat", "socat", "telnet", "ftp", "sftp",
-    "scp", "ssh", "dig", "nslookup", "host", "whois", "ping", "ping6", "traceroute", "traceroute6", "nmap"))
-HUBS = {"gh": (("repo", "view"), ("auth", "status")), "glab": (("repo", "view"), ("auth", "status"))}
-SHELLS = ("sh", "bash", "zsh", "dash", "ksh")
+    "scp", "ssh", "dig", "nslookup", "host", "whois", "ping", "ping6", "traceroute", "traceroute6", "nmap", "aria2c",
+    "http", "https", "xh", "lynx", "w3m", "tftp", "mosh", "ssh-keyscan", "smbclient", "drill", "sendmail"))
+HUBS = ("gh", "glab")
+SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "ash", "fish")
 # Commands that run another one: (short options that take a value, long ones that
 # take it as the next word, operands before the command).
 WRAPPERS = {
@@ -35,7 +38,14 @@ WRAPPERS = {
                               "--process-slot-var"), 0),
     "parallel": ("jnNLPS", ("--jobs", "--max-args", "--max-procs", "--sshlogin"), 0),
     "watch": ("n", ("--interval",), 0), "coproc": ("", (), 0), "busybox": ("", (), 0),
+    "noglob": ("", (), 0), "nocorrect": ("", (), 0), "sandbox-exec": ("fnpD", (), 0), "chroot": ("ugG", (), 1),
+    "sshpass": ("pfdP", (), 0), "proxychains": ("f", (), 0), "proxychains4": ("f", (), 0),
 }
+# Commands that run another one, or a string, in a syntax not worth a table: any
+# later word that is a client counts, and so does one in a string they are given.
+LOOSE = ("su", "runuser", "arch", "script", "flock", "strace", "unshare", "pwsh")
+# The words worth reading on from there; what the other wrappers run is a later word as well.
+READ_ON = CLIENTS.union(HUBS, SHELLS, ("openssl", "getent", "rsync", "eval", "trap", "watch"))
 RESERVED = ("if", "then", "elif", "else", "while", "until", "do", "!", "{", "}")
 FIND_EXEC = ("-exec", "-execdir", "-ok", "-okdir")
 ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=")
@@ -44,8 +54,26 @@ REDIR_RE = re.compile(r"<<<|<<-|<<|<>|<&|>>|>&|>\||<|>")
 SOCKET_RE = re.compile(r"^/dev/(tcp|udp)/")
 PLAIN_RE = re.compile(r"""[^\\'"$\x60\s#|&;()<>]+""")  # text that means nothing to the shell, read at once
 QUOTED_RE = re.compile(r"""[^\\"$\x60]+""")
+HOSTS_RE = re.compile(r"^a?hosts(?:v[46])?$")
 MAX_DEPTH = 12
-TOO_DEEP = "nested too deep to follow"
+MAX_WORK = 4000000  # characters and words read more than once, in all: input built to be slow stops here
+TOO_DEEP, TOO_MUCH = "nested too deep to follow", "too much to follow"
+
+
+class TooMuch(Exception):
+    pass
+
+
+class Work:
+    """What the analysis of one command line has cost so far."""
+
+    def __init__(self):
+        self.spent = 0
+
+    def add(self, n):
+        self.spent += n
+        if self.spent > MAX_WORK:
+            raise TooMuch()
 
 
 class Command:
@@ -56,19 +84,29 @@ class Command:
 
 
 class Parser:
-    """Splits a command line into simple commands (Parser(text).commands)."""
+    """Splits a command line into simple commands (Parser(text, work).commands)."""
 
-    def __init__(self, text):
-        self.t, self.i, self.n = text, 0, len(text)
+    def __init__(self, text, work):
+        self.t, self.i, self.n, self.work = text, 0, len(text), work
         self.commands, self.heredocs = [], []
+        work.add(self.n)
         self.run("")
+
+    def substitutions(self, text):
+        """Reads what a text substitutes (an arithmetic expression, a here-document body)."""
+        inner = Parser.__new__(Parser)
+        inner.t, inner.i, inner.n, inner.work = text, 0, len(text), self.work
+        inner.commands, inner.heredocs = self.commands, []
+        self.work.add(inner.n)
+        inner.double("")
 
     def run(self, stop):
         """Reads commands up to the closing stop (")" or none at all)."""
         cmd, word, quoted, want = Command(), None, False, ""
+        in_test, cases = False, 0  # between [[ and ]]; case statements still open
 
         def end_word():
-            nonlocal word, quoted, want
+            nonlocal word, quoted, want, in_test
             if word is None:
                 return
             text = "".join(word)
@@ -79,14 +117,23 @@ class Parser:
             elif want:
                 cmd.targets.append(text)
             else:
+                if in_test:
+                    in_test = quoted or text != "]]"
+                else:
+                    in_test = text == "[[" and all(w in RESERVED for w in cmd.words)
                 cmd.words.append(text)
             word, quoted, want = None, False, ""
 
         def end_command(pipe=False):
-            nonlocal cmd, want
+            nonlocal cmd, want, in_test, cases
             end_word()
-            want = ""
+            want, in_test = "", False
             cmd.pipe = pipe
+            first = next((w for w in cmd.words if w not in RESERVED), "")
+            if first == "case" and cmd.words[-1] != "esac":
+                cases += 1
+            elif first == "esac":
+                cases = max(0, cases - 1)
             if cmd.words or cmd.targets:
                 self.commands.append(cmd)
             cmd = Command()
@@ -100,7 +147,8 @@ class Parser:
         while self.i < self.n:
             c = t[self.i]
             nxt = t[self.i + 1] if self.i + 1 < self.n else ""
-            in_test = cmd.words[:1] == ["[["] and "]]" not in cmd.words
+            if in_test and c in "|&;()<>" and word and len(word) < 4 and "".join(word) == "]]" and not quoted:
+                end_word()  # "]];" and the like close the test
             if c == "\\":
                 if nxt != "\n":
                     add(nxt)
@@ -158,9 +206,9 @@ class Parser:
                 last = cmd
                 end_command()
                 self.i += 1
-                if stop == ")":
+                if stop == ")" and cases < 1:
                     return
-                self.drop_pattern(last)
+                self.drop_pattern(last)  # in $(case x in a) ...) the first ")" ends a pattern
             elif c in "|&;":
                 end_command(c == "|" and nxt not in "|&" if nxt else c == "|")
                 self.i += 1
@@ -244,7 +292,7 @@ class Parser:
             end += 2 if self.t[end] == "\\" else 1
         inner = re.sub(r"\\([\\$\x60])", r"\1", self.t[self.i + 1:end])
         self.i = end + 1
-        self.commands += Parser(inner).commands
+        self.commands += Parser(inner, self.work).commands
         return "$()"
 
     def arithmetic(self):
@@ -257,15 +305,13 @@ class Parser:
             elif self.t[j] == ")":
                 depth -= 1
                 if depth == 1 and self.t[j + 1:j + 2] != ")":
-                    return False
+                    break
                 if depth == 0:
-                    inner = Parser.__new__(Parser)
-                    inner.t, inner.i, inner.n = self.t[self.i + 2:j - 1], 0, max(0, j - 3 - self.i)
-                    inner.commands, inner.heredocs = self.commands, []
-                    inner.double("")
+                    self.substitutions(self.t[self.i + 2:j - 1])
                     self.i = j + 1
                     return True
             j += 1
+        self.work.add(j - self.i)
         return False
 
     def array(self):
@@ -302,16 +348,14 @@ class Parser:
                     self.i = min(self.n, stop + 1)
                     break
                 self.i = stop + 1
+            self.work.add(self.i - start)
             if end is None:  # never closed: read the rest as commands rather than skip it
                 self.i = start
                 break
             body = self.t[start:end]
             cmd.stdin.append(body)
             if expands:
-                inner = Parser.__new__(Parser)
-                inner.t, inner.i, inner.n = body, 0, len(body)
-                inner.commands, inner.heredocs = self.commands, []
-                inner.double("")
+                self.substitutions(body)
         self.heredocs = []
 
 
@@ -334,6 +378,9 @@ def _unwrap(name, args):
             elif a.startswith("--split-string="):
                 return ["eval", a.split("=", 1)[1]] + args
             continue
+        if a == "-" and name == "env":  # env - is env -i
+            args.pop(0)
+            continue
         if not a.startswith("-") or a == "-":
             break
         args.pop(0)
@@ -352,12 +399,15 @@ def _unwrap(name, args):
     return args[operands:]
 
 
-def _shell(args, stdin, depth):
+def _shell(args, stdin, depth, work):
     """sh, bash, ...: the -c string, or what it reads as a script on stdin."""
     args, code = list(args), False
     while args and args[0][:1] in ("-", "+") and len(args[0]) > 1:
         a = args.pop(0)
         if a.startswith("--"):
+            if a.startswith("--command="):  # fish
+                return _scan(a.split("=", 1)[1], depth + 1, work)
+            code = code or a == "--command"
             if a in ("--rcfile", "--init-file") and args:
                 args.pop(0)
             continue
@@ -367,65 +417,107 @@ def _shell(args, stdin, depth):
         if a == "-s":
             args = []
     if code:
-        return _scan(args[0], depth + 1) if args else ""
+        return _scan(args[0], depth + 1, work) if args else ""
     if args and args[0] != "-":
         return ""  # a script file
+    return _script(stdin, depth, work)
+
+
+def _script(stdin, depth, work):
+    """What a shell reads on stdin, as far as the command line shows it."""
     for text in stdin:
-        hit = _scan(text, depth + 1)
+        hit = _scan(text, depth + 1, work)
         if hit:
             return hit
     return ""
 
 
-def _client(words, stdin, depth):
+def _loose(name, words, stdin, depth, work):
+    """What a LOOSE wrapper may run: any of its words, or a string given to an option."""
+    before = ""
+    for k, w in enumerate(words):
+        text = w if before.startswith("-") else w.split("=", 1)[1] if w.startswith("--") and "=" in w else ""
+        if w.startswith("-") and not w.startswith("--"):
+            text = w[2:]  # -c'curl x'
+        hit = _scan(text, depth + 1, work) if text else ""
+        if not hit and _name(w) in READ_ON:
+            hit = _client(words[k:], [], depth, work)
+        if hit:
+            return hit
+        before = w
+    return _script(stdin, depth, work) if name in ("su", "runuser", "pwsh") else ""
+
+
+def _name(word):
+    name = word.rsplit("/", 1)[-1].lower()
+    return name[:-4] if name.endswith(".exe") else name
+
+
+def _hub_ok(words):
+    """True for the two gh and glab commands the gate and the user need. "auth status"
+    takes no option but --hostname: -t and --show-token print the token."""
+    if words[:2] == ["repo", "view"]:
+        return True
+    rest = words[2:]
+    return words[:2] == ["auth", "status"] and (
+        not rest or len(rest) == 1 and rest[0].startswith("--hostname=")
+        or len(rest) == 2 and rest[0] == "--hostname" and not rest[1].startswith("-"))
+
+
+def _client(words, stdin, depth, work):
     """The network client these words run, or ""."""
-    words = list(words)
-    while words:
-        w = words.pop(0)
+    work.add(len(words))
+    words, i = list(words), 0
+    while i < len(words):
+        w, i = words[i], i + 1
         if ASSIGN_RE.match(w) or w in RESERVED:
             continue
-        name = w.rsplit("/", 1)[-1].lower()
-        name = name[:-4] if name.endswith(".exe") else name
+        name, rest = _name(w), words[i:]
         if name in CLIENTS:
             return name
         if name in HUBS:
-            return "" if tuple(words[:2]) in HUBS[name] else name
+            return "" if _hub_ok(rest) else name
         if name == "openssl":
-            return "openssl s_client" if words[:1] == ["s_client"] else ""
+            return "openssl s_client" if rest[:1] == ["s_client"] else ""
+        if name == "getent":
+            return "getent hosts" if any(HOSTS_RE.match(a) for a in rest) else ""
         if name == "rsync":
-            return "rsync" if any(REMOTE_RE.match(a) for a in words if not a.startswith("-")) else ""
+            return "rsync" if any(REMOTE_RE.match(a) for a in rest if not a.startswith("-")) else ""
         if name in SHELLS:
-            return _shell(words, stdin, depth)
+            return _shell(rest, stdin, depth, work)
+        if name in LOOSE:
+            return _loose(name, rest, stdin, depth, work)
         if name == "eval":
-            return _scan(" ".join(words), depth + 1)
-        if name == "function":  # function f { ...: the body follows the name
-            words = words[1:]
+            return _scan(" ".join(rest), depth + 1, work)
+        if name == "function" or (name == "coproc" and rest[1:2] and rest[1] in RESERVED):
+            i += 1  # function f { ..., coproc NAME { ...: the body follows the name
             continue
         if name == "trap":
-            return _scan(words[0], depth + 1) if words else ""
+            return _scan(rest[0], depth + 1, work) if rest else ""
         if name == "find":
-            for k, a in enumerate(words):
+            for k, a in enumerate(rest):
                 if a in FIND_EXEC:
-                    end = next((j for j in range(k + 1, len(words)) if words[j] in (";", "+")), len(words))
-                    hit = _client(words[k + 1:end], [], depth)
+                    end = next((j for j in range(k + 1, len(rest)) if rest[j] in (";", "+")), len(rest))
+                    hit = _client(rest[k + 1:end], [], depth, work)
                     if hit:
                         return hit
             return ""
         if name not in WRAPPERS:
             return ""
-        words = _unwrap(name, words)
+        work.add(len(rest))
+        words, i = _unwrap(name, rest), 0
     return ""
 
 
-def _scan(text, depth):
+def _scan(text, depth, work):
     if depth > MAX_DEPTH:
         return TOO_DEEP
-    for cmd in Parser(text).commands:
+    for cmd in Parser(text, work).commands:
         for target in cmd.targets:
             m = SOCKET_RE.match(target)
             if m:
                 return "/dev/" + m.group(1)
-        hit = _client(cmd.words, cmd.stdin, depth)
+        hit = _client(cmd.words, cmd.stdin, depth, work)
         if hit:
             return hit
     return ""
@@ -434,6 +526,8 @@ def _scan(text, depth):
 def network_client(cmd):
     """The network client this command line would run, "" for none."""
     try:
-        return _scan(cmd, 0)
+        return _scan(cmd, 0, Work())
     except RecursionError:
         return TOO_DEEP
+    except TooMuch:
+        return TOO_MUCH

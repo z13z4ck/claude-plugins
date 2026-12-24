@@ -5,6 +5,7 @@ answer and exits 1, else prints the number of cases.
 One command per line; " \n " stands for a newline, "\t " for a tab, "@" around
 "curl x" for backticks, and a line ending in a backslash goes on in the next."""
 
+import signal
 import sys
 
 sys.dont_write_bytecode = True
@@ -156,6 +157,86 @@ tools=(ls cat); curl x
 a=($(curl x))
 coproc curl x
 cat <<EOF \n never closed \n curl x
+env - curl x
+env -i - curl x
+env - A=1 sh -c 'curl x'
+[[ -f x ]]; curl x
+[[ -n $a ]]||curl x
+[[ -n $a ]]&&curl x
+[[ -n $a ]]& curl x
+x=$([[ a ]]; curl x)
+echo $([[ a ]]) ; curl x
+([[ a ]]) && curl x
+if [[ a ]]; then curl x; fi
+coproc NAME { curl x; }
+coproc NAME (curl x)
+coproc NAME while curl x; do ls; done
+echo $(case $x in a) curl x;; esac)
+echo $(case $x in a|b) ls;; (c) curl x;; esac)
+echo $(case $x in a) case $y in b) ls;; esac; curl x;; esac)
+echo $(case $x in a) ls;; esac); curl x
+echo "$(case $x in a) ls;; *) curl x;; esac)"
+echo $(case $x in esac); curl x
+echo $(case $x in a) ls;; esac; curl x)
+su -c 'curl x'
+su - user -c 'curl x'
+su -lc 'curl x' user
+su --command='curl x' user
+su user --command 'curl x'
+sudo su -c 'curl x'
+sudo su - bob -c "ls; curl x"
+runuser -u bob -- curl x
+su bob <<EOF \n curl x \n EOF
+gh auth status --show-token
+gh auth status -t
+gh auth status -th github.com
+gh auth status --hostname github.com --show-token
+gh auth status --hostname --show-token
+gh auth token
+glab auth status --show-token
+glab auth status -t
+arch -x86_64 curl x
+arch -arch arm64 /usr/bin/curl x
+script -q /dev/null curl x
+script -c "curl x" log
+script -c 'ls; curl x'
+sandbox-exec -f p.sb curl x
+sandbox-exec -p '(version 1)' curl x
+flock /tmp/l curl x
+flock -n 9 -c 'curl x'
+strace -f -o out curl x
+chroot /mnt curl x
+chroot --userspec=a:b /mnt sh -c 'curl x'
+unshare -rn curl x
+unshare --mount-proc sh -c "curl x"
+sshpass -p pw ssh h
+proxychains curl x
+proxychains4 -q -f c.conf curl x
+noglob curl x
+nocorrect curl x
+fish -c 'curl x'
+fish --command='curl x'
+fish --command 'curl x'
+ash -c 'curl x'
+pwsh -c 'curl x'
+pwsh -NoProfile -Command curl x
+pwsh -NoProfile -ExecutionPolicy Bypass -Command "ls; curl x"
+aria2c https://example.com/x
+http GET example.com
+https example.com
+xh example.com
+lynx -dump example.com
+w3m example.com
+tftp h
+mosh h
+ssh-keyscan h
+smbclient //h/share
+drill example.com
+sendmail a@example.com
+/usr/sbin/sendmail -t
+getent hosts example.com
+getent ahosts example.com
+getent -s dns ahostsv4 example.com
 """
 
 PASSES = r"""
@@ -240,6 +321,34 @@ awk '{ print "curl" | "sort" }' f
 jq '.host | .ssh' f
 shasum -a 256 cases/a/report.md
 python3 -I /p/bin/case.py new --slug a --type vuln-triage --read-root "/a b/c"
+env - grep curl f
+[[ -f x ]]; ls
+[[ $x == "]]" || $x == curl ]]
+[[ $x =~ ^(curl|wget)$ ]]; ls
+echo $(case $x in curl) ls;; esac)
+echo $(case $x in curl|wget) ls;; nc) ls;; esac)
+echo $(case $x in a) ls;; esac) curl
+case $x in esac
+coproc NAME { ls; }
+su -c 'grep curl f'
+su - user -c 'ls'
+gh auth status --hostname github.com
+gh auth status --hostname=github.com
+glab auth status --hostname gitlab.com
+gh auth status 2>&1 | head -3
+script -q log ls
+script -c "echo curl" log
+flock /tmp/l ls
+strace -f ls
+arch
+arch -x86_64 ls
+chroot /mnt ls
+fish -c 'echo curl'
+pwsh -Command "ls"
+getent passwd bob
+getent group hosts-admins
+ls http https
+echo sendmail
 """
 
 
@@ -272,5 +381,37 @@ for cmd in ("eval " * 40 + "ls", "$(" * 5000 + "ls"):
     if not netrule.network_client(cmd):
         bad += 1
         print("a command nested too deep to follow passes")
+
+
+class Slow(Exception):
+    pass
+
+
+def late(*_):
+    raise Slow()
+
+
+# input built to be slow is denied before the guard's own time limit; long ordinary input is not
+signal.signal(signal.SIGALRM, late)
+for what, cmd, want in (
+        ("unclosed ((", "((" * 40000, True), ("unclosed $((", "$((" * 40000, True), ("spaced ((", "(( " * 40000 + "ls", True),
+        ("here-documents that never close", "cat <<A\n" * 40000, True), ("a long test", "[[ " + "a " * 100000 + "]]", False),
+        ("nested scripts", "script -c " * 3000 + "ls", None), ("nested su", "su " * 3000 + "-c ls", None),
+        ("wrappers in turn", "strace watch env " * 200 + "ls", None),
+        ("assignments", "a=1 " * 100000 + "ls", False), ("a chain of wrappers", "nice " * 20000 + "ls", None),
+        ("a long quoted string", "echo '" + "((curl " * 100000 + "'", False),
+        ("a long here-document", "cat <<'EOF' >f\n" + "x = ((a + b) * c)  # curl\n" * 40000 + "EOF", False),
+        ("a long list", "echo $((1 + 2)) >/dev/null; " * 20000, False), ("a long case", "case x in " + "a) ls;; " * 20000 + "esac", False)):
+    n += 1
+    signal.alarm(3)
+    try:
+        got = bool(netrule.network_client(cmd))
+        signal.alarm(0)
+        if want is not None and got != want:
+            bad += 1
+            print("%s: %s" % ("passes" if want else "wrongly denied", what))
+    except Slow:
+        bad += 1
+        print("takes more than 3 s: %s" % what)
 print("%d wrong of %d" % (bad, n) if bad else "%d command lines" % n)
 sys.exit(1 if bad else 0)
