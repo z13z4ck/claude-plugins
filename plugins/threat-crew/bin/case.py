@@ -11,9 +11,11 @@ case_type must be a CVP Defense Access type: security-operations,
 incident-response, malware-analysis, detection-engineering, vuln-triage.
 Red Team Access work and work prohibited in every tier is refused with the
 reason (exit 3, "REFUSED: ..."). use external needs the external_approval
-recorded in .threat-crew/config. Samples must be in the store; read roots
-must be absolute directories outside the store. Writes cases/<slug>/case.json
-and prints the brief's case line. Exit 0 OK, 2 usage, 3 refused.
+recorded in .threat-crew/config. A case needs evidence: at least one sample
+(in the store) or one read root (an absolute directory outside the store, with
+source code, configuration or logs). Writes cases/<slug>/case.json and prints
+the brief's case line and which root is roots/1, roots/2, ... Exit 0 OK, 2
+usage, 3 refused.
 """
 
 import json
@@ -73,6 +75,8 @@ def new(a):
         if tc.under(real, os.path.realpath(tc.store())) or tc.under(os.path.realpath(tc.store()), real):
             raise ValueError("--read-root must not contain or be inside the samples store")
         roots.append(real)
+    if not a["--sample"] and not roots:
+        raise ValueError("a case needs evidence: at least one --sample <sha256> or one --read-root <absolute dir>")
     iso = a.get("--isolation")
     if iso is None:
         import health
@@ -93,9 +97,12 @@ def new(a):
     loaded, why = tc.load_case(repo, slug)
     if loaded is None:
         raise ValueError(why)
-    print("case opened: cases/%s/ (%s, use %s, isolation %s, %d sample%s)" % (
-        slug, meta["case_type"], use, iso, len(meta["samples"]), "" if len(meta["samples"]) == 1 else "s"))
+    print("case opened: cases/%s/ (%s, use %s, isolation %s, %d sample%s, %d read root%s)" % (
+        slug, meta["case_type"], use, iso, len(meta["samples"]), "" if len(meta["samples"]) == 1 else "s",
+        len(roots), "" if len(roots) == 1 else "s"))
     print("Case folder: cases/%s/" % slug)
+    for i, r in enumerate(roots, 1):
+        print("roots/%d = %s" % (i, r))
     if iso == "host":
         print("note: isolation host. Reader mode only; the hooks are an accident guard, not containment.")
     return 0

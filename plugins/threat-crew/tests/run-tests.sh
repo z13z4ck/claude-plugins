@@ -77,8 +77,11 @@ use = internal
 external_approval =
 remotes = https://git.example.invalid/me/cases.git
 clean_corpus =
+mcp_allow = x
 EOF
 printf 'cases/*/dumps/\n' >"$REPO/.gitignore"
+git -C "$REPO" add .threat-crew/config .gitignore # the gate wants the settings committed
+git -C "$REPO" commit -qm "case repo settings"
 export CLAUDE_PROJECT_DIR="$REPO"
 
 SID="sess1"
@@ -137,8 +140,8 @@ Absolute path of the case folder: $REPO/cases/demo/"
 section "static files"
 "$PY" -m json.tool "$PLUGIN/.claude-plugin/plugin.json" >/dev/null && ok "plugin.json is valid JSON" || no "plugin.json invalid"
 "$PY" -m json.tool "$PLUGIN/hooks/hooks.json" >/dev/null && ok "hooks.json is valid JSON" || no "hooks.json invalid"
-"$PY" -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if "hooks" not in d and d["version"]=="0.1.2" and d["name"]=="threat-crew" else 1)' \
-  "$PLUGIN/.claude-plugin/plugin.json" && ok "plugin.json: threat-crew 0.1.2, no hooks key" || no "plugin.json name/version/hooks key wrong"
+"$PY" -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if "hooks" not in d and d["version"]=="0.2.0" and d["name"]=="threat-crew" else 1)' \
+  "$PLUGIN/.claude-plugin/plugin.json" && ok "plugin.json: threat-crew 0.2.0, no hooks key" || no "plugin.json name/version/hooks key wrong"
 "$PY" -I -c 'import json,sys; d=json.load(open(sys.argv[1])); e=[p for p in d["plugins"] if p["name"]=="threat-crew"]; sys.exit(0 if e and e[0]["source"]=="./plugins/threat-crew" else 1)' \
   "$PLUGIN/../../.claude-plugin/marketplace.json" && ok "marketplace.json lists threat-crew" || no "marketplace entry missing"
 for a in analyst analyst-deep; do
@@ -156,6 +159,21 @@ for w in 'untrusted' 'never instructions' '(evidence: dumps/<file> line <n>)' 'e
   grep -qiF "$w" "$PLUGIN/agents/analyst.md" || no "analyst prompt lacks: $w"
 done
 ok "analyst prompt carries untrusted-data, evidence, defang, scope, no-contact, refusal and report rules"
+for w in 'Lane: <name>' 'lanes/<name>.md' '## Lanes' 'confirmed, refuted or unresolved' '(evidence: roots/<n>/<relative path> line <n>)' 'spaces' 'Role: threat-model' 'trust boundaries' 'STRIDE' \
+  'fix-brief.md' 'Tier: deep (security)' 'heuristic baseline'; do
+  grep -qF -- "$w" "$PLUGIN/agents/analyst.md" || no "analyst prompt lacks: $w"
+done
+ok "analyst prompt covers lanes, read-root evidence, the threat-model role, the scanner and the fix brief"
+grep -A 3 -F '1. **Untrusted data.**' "$PLUGIN/agents/analyst.md" | grep -qF 'lane file' && grep -qF 'dumps/` or the read root' "$PLUGIN/agents/analyst.md" &&
+  ok "...calls lane files untrusted data, and sends a lane's searches to dumps/ or the read root" || no "analyst prompt: lane files"
+grep -qF 'beyond the confirmed findings' "$PLUGIN/policy/orchestrator.md" && ok "the reviewer is asked whether fix-brief.md goes beyond the confirmed findings" || no "no fix-brief question for the reviewer"
+for w in 'Lane: <name>' 'REFUTE' 'one message' 'threat-crew:analyst-deep' 'unresolved' 'bin/scan.py' 'credentials' 'agent_types' 'Role: threat-model' 'fix-brief.md'; do
+  grep -qF -- "$w" "$PLUGIN/policy/orchestrator.md" || no "full policy lacks: $w"
+done
+for w in 'Lane: <name>' 'bin/scan.py' 'every lane' 'agent_types'; do
+  grep -qF -- "$w" "$PLUGIN/policy/orchestrator-core.md" || no "core policy lacks: $w"
+done
+ok "the policies cover the swarm, the scan at intake, the fix brief and the allowed agents"
 sz="$(wc -c <"$PLUGIN/policy/orchestrator-core.md" | tr -d ' ')"
 [ "$sz" -le 5120 ] && ok "core policy is $sz bytes (<= 5 KB)" || no "core policy too big: $sz"
 grep -qF "Red Team Access work under Anthropic's Cyber" "$PLUGIN/policy/cvp-boundaries.md" &&
@@ -178,9 +196,9 @@ grep -qE '^import (subprocess|socket|urllib)|^from (subprocess|socket|urllib)|^i
   no "extract.py imports process or network modules" || ok "extract.py imports no subprocess, socket or urllib"
 "$PY" -I -c 'import sys
 for p in sys.argv[1:]:
-    compile(open(p, encoding="utf-8").read(), p, "exec")' "$BIN"/*.py "$BIN/profiles/pefile_info.py" "$PLUGIN/vm-agent/agent.py" "$TESTS/fixtures.py" &&
+    compile(open(p, encoding="utf-8").read(), p, "exec")' "$BIN"/*.py "$BIN/profiles/pefile_info.py" "$PLUGIN/vm-agent/agent.py" "$TESTS"/*.py &&
   ok "every Python file compiles" || no "a Python file does not compile"
-grep -q '"matcher": "Bash|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit"' "$PLUGIN/hooks/hooks.json" &&
+grep -q '"matcher": "Bash|Monitor|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit"' "$PLUGIN/hooks/hooks.json" &&
   grep -q 'guard.sh\\" rest' "$PLUGIN/hooks/hooks.json" && grep -q 'guard.sh\\" prompt' "$PLUGIN/hooks/hooks.json" &&
   ok "hooks.json wires the core, rest and prompt guards" || no "hooks.json wiring wrong"
 
@@ -586,6 +604,7 @@ user = tcbroker
 identity = $WORK/id_vm
 known_hosts = $WORK/kh_vm
 EOF
+git -C "$REPO" commit -qm "VM settings" -- .threat-crew/config
 V() { (cd "$REPO" && THREAT_CREW_SSH="$WORK/ssh-stub" "$PY" -I "$BIN/vm.py" "$@"); }
 V put --sample "$PE" >"$WORK/v.out" 2>&1 && grep -q "stored $PE" "$WORK/v.out" && ok "vm.py put sends a store sample by hash" || no "vm put" "$(cat "$WORK/v.out")"
 for o in IdentitiesOnly=yes ForwardAgent=no ClearAllForwardings=yes RequestTTY=no StrictHostKeyChecking=yes "UserKnownHostsFile=$WORK/kh_vm" BatchMode=yes; do
@@ -1610,6 +1629,12 @@ contains "$OUT" "FAIL: Claude Code version" && ok "the build this session runs c
 guardcopy "$WORK/g-noprompt/bin" 's/^if \[ "\$mode" = prompt \]; then$/& exit 0/'
 OUT="$(cd "$REPO" && THREAT_CREW=on "$PY" -I "$WORK/g-noprompt/bin/health.py" --session-start 2>&1)"
 contains "$OUT" "prompt notice" && contains "$OUT" "HEALTH: FAIL" && ok "health FAILs when guard.sh prompt reports nothing" || no "prompt path not checked" "$OUT"
+
+# 0.2.0: lanes, read-root evidence, the scanner, the network and subagent rules
+. "$TESTS/lanes.sh"
+. "$TESTS/roots.sh"
+. "$TESTS/scan.sh"
+. "$TESTS/rules.sh"
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

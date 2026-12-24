@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # threat-crew guard wrapper: the hook protocol around guard.py.
 #
-#   guard.sh core    PreToolUse, matcher Bash|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit
-#                    (every session): always asks guard.py
+#   guard.sh core    PreToolUse, matcher Bash|Monitor|Read|Grep|Glob|Write|Edit|MultiEdit|
+#                    NotebookEdit (every session): always asks guard.py
 #   guard.sh rest    PreToolUse, every tool: asks guard.py when THREAT_CREW=on or
 #                    the payload names a threat-crew agent, else passes at once
 #   guard.sh prompt  UserPromptSubmit: guard.py's notice, if any (never blocks)
@@ -42,7 +42,7 @@ PY_LIMIT=8
 RETRY_LIMIT=15
 FB_LIMIT=3
 RETRY_PY=/usr/bin/python3
-CORE_TOOLS='Bash|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit'
+CORE_TOOLS='Bash|Monitor|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit'
 FILE_TOOLS='Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit'
 NL='
 '

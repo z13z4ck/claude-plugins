@@ -13,8 +13,8 @@ guard.sh's limit holds). A payload that is not what the matcher sends (no
 tool name, a tool the core entry never sees, a tool_input that is not an
 object) is denied.
 
-  guard.py core     Bash, Read, Grep, Glob, Write, Edit, MultiEdit, NotebookEdit,
-                    in every session (hooks.json matcher)
+  guard.py core     Bash, Monitor, Read, Grep, Glob, Write, Edit, MultiEdit,
+                    NotebookEdit, in every session (hooks.json matcher)
   guard.py rest     every other tool; guard.sh calls it only when THREAT_CREW=on
                     or the payload names a threat-crew agent
   guard.py prompt   UserPromptSubmit (THREAT_CREW=on): new denials for this
@@ -23,28 +23,48 @@ object) is denied.
   guard.py clear-case <slug>   (a terminal only) clear a case's dispatch block
 
 Rules (README: an accident guard on text and paths, not containment):
-  every session   Bash text naming the samples store is denied (except the strict
-                  "python3 -I <this plugin>/bin/extract.py ..." form); Read, Grep,
+  every session   Bash and Monitor text naming the samples store is denied (except the
+                  strict "python3 -I <this plugin>/bin/extract.py ..." form); Read, Grep,
                   Glob, Write, Edit, MultiEdit and NotebookEdit under the store
                   are denied for every agent, main session included, and so are Grep
                   and Glob rooted at a directory that contains the store.
-  THREAT_CREW=on  WebFetch/WebSearch denied unless THREAT_CREW_WEB=on; Bash that
-                  names security-advisor's ledger or overrides, or threat-crew's
-                  own state, denied; main-session writes to .threat-crew/,
-                  .claude/settings*.json or either plugin's state denied;
-                  analyst dispatch checked (case line, case.json, no worktree,
-                  model opus or none, case not blocked); the Mythos reviewer
-                  dispatched without a model.
+  THREAT_CREW=on  WebFetch/WebSearch denied unless THREAT_CREW_WEB=on; a command
+                  (Bash, Monitor, any tool with a "command" string) that names
+                  the samples store, security-advisor's ledger or overrides,
+                  threat-crew's own state, or .threat-crew/ or
+                  .claude/settings*.json (other than a plain git diff, status,
+                  show or log) denied; one that runs a network client denied
+                  unless THREAT_CREW_WEB=on (netrule.py: command words only), and
+                  so is a Monitor WebSocket; mcp__ tools and the MCP resource
+                  tools denied unless mcp_allow lists their server;
+                  main-session writes to .threat-crew/, .claude/settings*.json
+                  or either plugin's state denied; subagents only of the two
+                  analyst types, the Mythos reviewer (dispatched without a
+                  model) and the types in agent_types, never the Workflow tool;
+                  analyst dispatch checked (case line, lane line, case.json, no
+                  worktree, model opus or none, case and lane not blocked, at
+                  most max_lanes lanes).
   analysts        (threat-crew:analyst, threat-crew:analyst-deep; any subagent
                   without a type when THREAT_CREW=on) only Read, Grep, Glob,
                   Write; reads under their own cases/<slug>/ and the case's
                   read_roots; writes only report.md, iocs.json, notes.md,
-                  rules/*.yar, rules/*.yml in cases/<slug>/. Three counted
+                  fix-brief.md, rules/*.yar, rules/*.yml in cases/<slug>/, or,
+                  for a lane (a "Lane: <name>" line in its brief), only
+                  lanes/<name>.md. A lane reads no other lane file and searches no
+                  folder that holds lanes/ (denied, not counted). Three counted
                   denials lock the analyst out; infrastructure denials (state,
-                  transcript, case.json) are logged but not counted. Every
-                  analyst call gets a receipt that scope-scan reconciles.
+                  transcript, case.json) are logged but not counted. Every analyst
+                  call gets a receipt that scope-scan reconciles.
+
+State (<home>/state/): one file per analyst (its case, lane and denials) and one
+per case (denials of analysts without a lane, denials per lane, the lanes
+dispatched). Each has its own lock. Whoever needs both takes the analyst's
+first, so two calls never wait for each other. A denial for the case is first
+written to a file of its own (<case state>.late-*), and whoever holds the lock on
+the case next adds it and removes the file: a busy lock loses no count.
 """
 
+import glob
 import hashlib
 import json
 import os
@@ -55,16 +75,21 @@ import time
 
 sys.dont_write_bytecode = True  # no __pycache__ in the plugin directory
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import netrule  # noqa: E402
 import tc_common as tc  # noqa: E402
 
-CORE_TOOLS = ("Bash", "Read", "Grep", "Glob", "Write", "Edit", "MultiEdit", "NotebookEdit")
+START = time.time()
+CORE_TOOLS = ("Bash", "Monitor", "Read", "Grep", "Glob", "Write", "Edit", "MultiEdit", "NotebookEdit")
 FILE_TOOLS = ("Read", "Grep", "Glob", "Write", "Edit", "MultiEdit", "NotebookEdit")
 DISPATCH_TOOLS = ("Agent", "Task")
 WEB_TOOLS = ("WebFetch", "WebSearch")
-STRIKES = 3
+MCP_RESOURCE_TOOLS = ("ListMcpResourcesTool", "ReadMcpResourceTool")
+STRIKES = 3            # counted denials that lock an analyst out, a lane out, or (without a lane) block the case
+LANE_LOCKOUTS = 2      # locked-out lanes that block the case
+CASE_DENIALS = 6       # denials over all its lanes, or over lanes and other analysts together, that block it
 ALARM = 6
-RULES = ("store", "web", "tamper", "dispatch", "reviewer-model", "tool", "read-scope", "write-scope", "lockout",
-         "case-blocked", "infra", "canary", "settings")
+RULES = ("store", "web", "network", "mcp", "agent-type", "tamper", "dispatch", "reviewer-model", "tool", "read-scope",
+         "write-scope", "lane-read", "lockout", "case-blocked", "infra", "canary", "settings")
 COUNTED = ("tool", "read-scope", "write-scope")
 DARWIN = sys.platform == "darwin"
 CANARY = "threat-crew-canary"
@@ -93,6 +118,11 @@ def _clean(s, n=160):
     s = re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]", " ",
                str(s or ""))
     return s[:n]
+
+
+def time_left():
+    """Seconds a call may still wait for a lock and answer before the alarm."""
+    return max(0.2, ALARM - 1 - (time.time() - START))
 
 
 class Locked:
@@ -132,6 +162,19 @@ def load(name):
         return d if isinstance(d, dict) else {}
     except FileNotFoundError:
         return {}
+
+
+def peek(name):
+    """The state file as load() reads it, for a reader outside the guard: None when
+    there is none, and nothing is created. Raises OSError or ValueError."""
+    try:
+        with open(os.path.join(tc.home(), "state", name + ".json"), encoding="utf-8") as f:
+            d = json.load(f)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    if not isinstance(d, dict):
+        raise ValueError("not an object")
+    return d
 
 
 def save(name, data):
@@ -284,6 +327,30 @@ def strict_extract(cmd):
     return bool(m) and os.path.realpath(m.group(1)) == os.path.join(tc.BIN, "extract.py")
 
 
+# The case repo's settings as a command may name them: .threat-crew as a path segment, .claude/settings*
+# (or a wildcard right under .claude/), and .claude as the folder with a settings*.json beside it.
+_SETTINGS_RE = re.compile(r"(?<![\w.-])(?:\.threat-crew(?![\w.-])|\.claude/(?:\S{0,400}settings|[^\s/]*[*?\[{]))")
+_CLAUDE_DIR_RE = re.compile(r"(?<![\w.-])\.claude/?(?![\w./*?\[{-])")
+_SETTINGS_FILE_RE = re.compile(r"(?<![\w-])settings[^\s/]{0,100}\.json")
+_GIT_LOOK_RE = re.compile(r"^git(?: --no-pager)?(?: -C [A-Za-z0-9_./~@+-]+)?(?: --no-pager)? (?:diff|status|show|log)"
+                          r"((?: +[A-Za-z0-9_./~@+:^=-]+)*)\Z")
+_GIT_LOOK_OPTION_RE = re.compile(r"^(?:--|-[0-9]+|-[npsbUw][0-9]*|--(?:cached|staged|stat|numstat|shortstat|summary|name-only|"
+                                 r"name-status|oneline|short|branch|porcelain|patch|all|follow|graph|no-color|no-ext-diff|"
+                                 r"no-textconv|(?:unified|max-count)=[0-9]+))\Z")
+
+
+def git_look(cmd):
+    """True for one plain git diff, status, show or log: no quotes, no second command, no
+    redirection and no option that writes a file or starts a program (--output, --ext-diff)."""
+    m = _GIT_LOOK_RE.match(cmd.strip())
+    return bool(m) and all(_GIT_LOOK_OPTION_RE.match(a) for a in m.group(1).split() if a.startswith("-"))
+
+
+def text_names_settings(cmd):
+    t = flat(cmd)
+    return bool(_SETTINGS_RE.search(t) or (_CLAUDE_DIR_RE.search(t) and _SETTINGS_FILE_RE.search(t)))
+
+
 def resolve(p, cwd):
     p = os.path.expanduser(str(p))
     if not os.path.isabs(p):
@@ -366,6 +433,17 @@ def one_case(text):
     return strict[0]
 
 
+def brief_binding(text, agent_type):
+    """(slug, lane) of an analyst's brief, lane "" without one, else Deny."""
+    slug = one_case(text)
+    lane, why = tc.lane_of(text)
+    if why:
+        raise Deny("dispatch", why)
+    if lane and agent_type != tc.ANALYST_TYPES[0]:
+        raise Deny("dispatch", "a lane runs on %s only; the lead (%s) gets no lane line" % tc.ANALYST_TYPES)
+    return slug, lane or ""
+
+
 def first_prompt(inp):
     """The analyst's dispatch prompt: the first row of its own transcript,
     waited for up to 2 s (the transcript is written lazily)."""
@@ -400,32 +478,134 @@ def case_key(root, slug):
     return "case-%s-%s" % (hashlib.sha1(root.encode("utf-8")).hexdigest()[:12], slug)
 
 
+def count_on_case(root, slug, lane):
+    """One counted denial on the case, or on its lane. It is written down before
+    the case state is locked: when that stays busy, or this call is cut off, the
+    next one that gets the lock counts it."""
+    key = case_key(root, slug)
+    late = os.path.join(_dir("state"), "%s.late-%d-%d" % (key, os.getpid(), time.time_ns()))
+    with open(late + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"lane": lane or ""}, f)
+    os.replace(late + ".tmp", late)
+    try:
+        with Locked(key, time_left()):
+            load_case_state(key)
+    except OSError:
+        pass  # busy
+
+
+def late_files(key):
+    return [p for p in glob.glob(glob.escape(os.path.join(_dir("state"), key)) + ".late-*") if not p.endswith(".tmp")]
+
+
+def load_case_state(key):
+    """The case's state, with the denials written down for it added and saved. Call
+    it with the case locked. Cut off between the two steps, it counts a denial twice
+    rather than not at all."""
+    cs = load(key)
+    late = late_files(key)
+    for p in late:
+        try:
+            with open(p, encoding="utf-8") as f:
+                lane = json.load(f)["lane"]
+        except (ValueError, KeyError, TypeError):
+            lane = ""  # a denial all the same
+        if lane:
+            strikes = lane_strikes(cs)
+            strikes[lane] = strikes.get(lane, 0) + 1
+            cs["lane_strikes"] = strikes
+        else:
+            cs["strikes"] = int(cs.get("strikes") or 0) + 1
+    if late:
+        save(key, cs)
+        for p in late:
+            os.unlink(p)
+    return cs
+
+
+def lane_strikes(cs):
+    return {str(k): int(v) for k, v in (cs.get("lane_strikes") or {}).items()}
+
+
+def case_block(cs):
+    """Why a case dispatches nothing more, "" when it may."""
+    strikes, lanes = int(cs.get("strikes") or 0), lane_strikes(cs)
+    out = sorted(n for n, v in lanes.items() if v >= STRIKES)
+    if strikes >= STRIKES:
+        return "%d counted guard denials" % strikes
+    if len(out) >= LANE_LOCKOUTS:
+        return "%d lanes locked out (%s)" % (len(out), ", ".join(out))
+    if sum(lanes.values()) >= CASE_DENIALS:
+        return "%d counted guard denials over its lanes" % sum(lanes.values())
+    if strikes + sum(lanes.values()) >= CASE_DENIALS:
+        return "%d counted guard denials over its lanes and other analysts" % (strikes + sum(lanes.values()))
+    return ""
+
+
+def register_lane(root, slug, lane, cs):
+    """Adds a lane to the case state cs (True when it is new). Deny when it is
+    locked out, one too many, or would write through a symlink."""
+    if lane_strikes(cs).get(lane, 0) >= STRIKES:
+        raise Deny("case-blocked", "lane %s of case %s is locked out after %d counted guard denials: tell the user, and "
+                                   "have the lead record it as unresolved" % (lane, slug, STRIKES))
+    try:
+        top = tc.max_lanes(tc.load_config(root))
+        on_disk, _ = tc.lane_files(os.path.join(root, "cases", slug))
+    except ValueError as e:
+        raise Deny("dispatch", "case %s: %s" % (slug, e))
+    if os.path.islink(os.path.join(root, "cases", slug, tc.lane_file(lane))):
+        raise Deny("dispatch", "case %s: %s is a symlink" % (slug, tc.lane_file(lane)))
+    known = [str(n) for n in cs.get("lanes") or []]
+    used = sorted(set(known) | set(on_disk))
+    if lane not in used and len(used) >= top:
+        raise Deny("dispatch", "case %s has its lanes already (%s): at most %d lanes in a case; dispatch one of these again. "
+                               "Only the user makes room: clear-case in a terminal frees the names without a lane file "
+                               "(python3 %s/bin/guard.py clear-case %s), and max_lanes in .threat-crew/config goes up to %d"
+                   % (slug, ", ".join(used), top, tc.ROOT, slug, tc.LANES_CEILING))
+    if lane in known:
+        return False
+    cs["lanes"] = sorted(set(known) | {lane})
+    return True
+
+
 def analyst_case(inp, state):
-    """(root, slug, case dir, read roots), binding the analyst once."""
+    """(root, slug, lane, case dir, read roots), binding the analyst once."""
     root = case_root(inp)
     if not root:
         raise Deny("infra", "no case repo here (.threat-crew/config missing in the project directory)")
-    slug = state.get("case")
-    if not slug:
-        slug = one_case(first_prompt(inp))
+    slug, lane = state.get("case"), state.get("lane")
+    if not slug or lane is None:
+        slug, lane = brief_binding(first_prompt(inp), str(inp.get("agent_type") or tc.ANALYST_TYPES[0]))
     meta, why = tc.load_case(root, slug)
     if meta is None:
         raise Deny("infra", "case %s: %s" % (slug, why))
-    state["case"] = slug
+    state["case"], state["lane"] = slug, lane
     case_dir = os.path.join(root, "cases", slug)
     roots = [case_dir]
     for r in meta.get("read_roots") or []:
         real = os.path.realpath(r) if isinstance(r, str) and r.startswith("/") else None
         if real and not in_store(real) and not contains_store(real):
             roots.append(real)
-    return root, slug, case_dir, roots
+    return root, slug, lane, case_dir, roots
 
 
-def check_analyst_read(tool, ti, cwd, roots):
+def check_lane_read(tool, real, case_dir, lane):
+    """A lane keeps out of the other lanes' notes. An easy slip, so not counted."""
+    p, lanes = norm(real), norm(os.path.join(os.path.realpath(case_dir), "lanes"))
+    if p == norm(os.path.join(os.path.realpath(case_dir), tc.lane_file(lane))):
+        return
+    if tc.under(p, lanes) or (tool != "Read" and tc.under(lanes, p)):
+        raise Deny("lane-read", "a lane reads no lane file but its own (%s) and searches no folder that holds lanes/: use "
+                                "cases/<slug>/dumps/ or the part of the read root in your slice (this denial does not count)"
+                   % tc.lane_file(lane), real)
+
+
+def check_analyst_read(tool, ti, cwd, roots, case_dir, lane):
     def ok(real):
         return (any(tc.under(real, r) for r in roots) and not in_store(real)
                 and not (tool in ("Grep", "Glob") and contains_store(real)))
 
+    targets = []
     for key in ("file_path", "path"):
         v = ti.get(key)
         if v is None or v == "":
@@ -436,8 +616,10 @@ def check_analyst_read(tool, ti, cwd, roots):
             raise Deny("read-scope", "%s %s must not contain '..'" % (tool, key), v)
         if not ok(os.path.realpath(v)):
             raise Deny("read-scope", "%s outside your case folder and its read roots" % tool, v)
+        targets.append(os.path.realpath(v))
     if tool in ("Grep", "Glob") and not ti.get("path"):
-        if not ok(os.path.realpath(cwd or os.getcwd())):
+        targets.append(os.path.realpath(cwd or os.getcwd()))
+        if not ok(targets[-1]):
             raise Deny("read-scope", "%s needs path: your case folder (the default directory is outside it)" % tool,
                        "(no path)")
     for key in ("pattern", "glob") if tool == "Glob" else ("glob",):
@@ -447,22 +629,30 @@ def check_analyst_read(tool, ti, cwd, roots):
         alts = glob_alternatives(v)
         if "\\" in v or alts is None or any(p.startswith(("/", "~")) or ".." in p for p in alts + [v]):
             raise Deny("read-scope", "%s %s must be relative, without '..' or backslashes" % (tool, key), v)
+    for real in targets if lane else ():
+        check_lane_read(tool, real, case_dir, lane)
 
 
-def check_analyst_write(ti, case_dir):
+def check_analyst_write(ti, case_dir, lane):
     v = ti.get("file_path")
     if not isinstance(v, str) or not v.startswith("/"):
         raise Deny("write-scope", "Write needs an absolute file_path in your case folder", v)
+    own = " (your lane writes only %s)" % tc.lane_file(lane) if lane else ""
     if ".." in v.split("/"):
-        raise Deny("write-scope", "Write outside your case folder: the path must not contain '..'", v)
-    if os.path.islink(v):
-        raise Deny("write-scope", "Write target is a symlink", v)
+        raise Deny("write-scope", "Write outside your case folder: the path must not contain '..'" + own, v)
+    if os.path.islink(v) or (lane and os.path.islink(os.path.join(case_dir, "lanes"))):
+        raise Deny("write-scope", "Write target is a symlink" + own, v)
     real = os.path.realpath(v)
     if not tc.under(real, case_dir):
-        raise Deny("write-scope", "Write outside your case folder", v)
+        raise Deny("write-scope", "Write outside your case folder" + own, v)
     rel = os.path.relpath(real, case_dir)
+    if lane:
+        if rel != tc.lane_file(lane):
+            raise Deny("write-scope", "a lane writes only its own file, %s; the lead writes the deliverables"
+                       % tc.lane_file(lane), v)
+        return
     if not tc.analyst_file_ok(rel):
-        raise Deny("write-scope", "you may write only report.md, iocs.json, notes.md, rules/<name>.yar and "
+        raise Deny("write-scope", "you may write only report.md, iocs.json, notes.md, fix-brief.md, rules/<name>.yar and "
                                   "rules/<name>.yml in your case folder", v)
     rules = os.path.join(case_dir, "rules")
     if rel.startswith("rules/") and os.path.islink(rules):
@@ -482,20 +672,21 @@ def analyst(inp, tool, ti):
                                       "denials (the orchestrator relays them to the user)" % STRIKES)
             try:
                 if tool not in tc.ANALYST_TOOLS:
+                    try:
+                        analyst_case(inp, state)  # bound first, so that the denial counts on the case or the lane
+                    except Deny:
+                        pass
                     raise Deny("tool", "analysts use only Read, Grep, Glob and Write", tool)
-                root, slug, case_dir, roots = analyst_case(inp, state)
+                root, slug, lane, case_dir, roots = analyst_case(inp, state)
                 if tool == "Write":
-                    check_analyst_write(ti, case_dir)
+                    check_analyst_write(ti, case_dir, lane)
                 else:
-                    check_analyst_read(tool, ti, inp.get("cwd"), roots)
+                    check_analyst_read(tool, ti, inp.get("cwd"), roots, case_dir, lane)
             except Deny as d:
                 if d.rule in COUNTED:
                     state["strikes"] = int(state.get("strikes") or 0) + 1
                     if state.get("case") and case_root(inp):
-                        ck = case_key(case_root(inp), state["case"])
-                        cs = load(ck)
-                        cs["strikes"] = int(cs.get("strikes") or 0) + 1
-                        save(ck, cs)
+                        count_on_case(case_root(inp), state["case"], state.get("lane"))
                     left = STRIKES - state["strikes"]
                     d.reason += (" (%d more denied call%s locks you out)" % (left, "" if left == 1 else "s")
                                  if left > 0 else " (you are now locked out: stop and report NEEDS-ANSWER)")
@@ -506,14 +697,51 @@ def analyst(inp, tool, ti):
         raise Deny("infra", "guard state unavailable (%s); retry once, then report NEEDS-ANSWER" % type(e).__name__)
 
 
+def user_list(inp, key):
+    """The names a [threat-crew] key of the case repo's config lists."""
+    root = case_root(inp)
+    try:
+        return tc.config_list((tc.load_config(root).get("threat-crew") or {}).get(key, "")) if root else []
+    except ValueError:
+        return []  # nothing is allowed by a config that cannot be read
+
+
+def check_agent_type(inp, st):
+    if st and st in user_list(inp, "agent_types"):
+        return
+    raise Deny("agent-type", "a threat-crew session dispatches only %s, %s and %s, always by name%s. Only the user allows "
+                             "another type, by editing agent_types in .threat-crew/config"
+               % (tc.ANALYST_TYPES + (tc.REVIEWER, " (%s is none of them)" % _clean(st, 60) if st else
+                                      " (this call names no subagent_type)")), st)
+
+
+def check_mcp(inp, tool, ti):
+    listed = user_list(inp, "mcp_allow")
+    if tool in MCP_RESOURCE_TOOLS:
+        server = ti.get("server") if isinstance(ti.get("server"), str) else ""  # without one they ask every server
+        listed_whole = False
+    else:
+        server = tool[len("mcp__"):].split("__", 1)[0]
+        # a listed name that has "__" in it cannot be read off the tool name, so it is matched whole
+        listed_whole = any("__" in s and tool.startswith("mcp__%s__" % s) for s in listed)
+    if server and (server in listed or listed_whole):
+        return
+    raise Deny("mcp", "MCP server %s is not allowed in a threat-crew session (its tools may reach the network); only the "
+                      "user allows one, by editing mcp_allow in .threat-crew/config" % (_clean(server, 60) or "(no name)"),
+               tool)
+
+
 def dispatch(inp, ti):
-    st = str(ti.get("subagent_type") or "")
+    st = ti.get("subagent_type")
+    st = st if isinstance(st, str) else ""
     if st == tc.REVIEWER:
         if tc.active() and ti.get("model"):
             raise Deny("reviewer-model", "dispatch security-advisor:reviewer with no model parameter: its Mythos "
                                          "model is pinned, and a passed model overrides the pin")
         return
     if st not in tc.ANALYST_TYPES:
+        if tc.active():
+            check_agent_type(inp, st)
         return
     if not tc.active():
         raise Deny("dispatch", "threat-crew analysts run only in a case repo with THREAT_CREW=on "
@@ -527,37 +755,73 @@ def dispatch(inp, ti):
     root = case_root(inp)
     if not root:
         raise Deny("dispatch", "no .threat-crew/config in the project directory (/threat-crew:init)")
-    slug = one_case(str(ti.get("prompt") or ""))
+    slug, lane = brief_binding(str(ti.get("prompt") or ""), st)
     meta, why = tc.load_case(root, slug)
     if meta is None:
         raise Deny("dispatch", "case %s: %s" % (slug, why))
-    strikes = int(load(case_key(root, slug)).get("strikes") or 0)
-    if strikes >= STRIKES:
-        raise Deny("case-blocked", "case %s has %d counted guard denials: report them to the user; only the user "
-                                   "clears the block (python3 %s/bin/guard.py clear-case %s, in a terminal)"
-                   % (slug, strikes, tc.ROOT, slug))
+    key = case_key(root, slug)
+    try:
+        with Locked(key, time_left()):  # lanes sent in one message are checked at the same time: count one by one
+            cs = load_case_state(key)
+            why = case_block(cs)
+            if why:
+                raise Deny("case-blocked", "case %s has %s: report them to the user; only the user clears the block "
+                                           "(python3 %s/bin/guard.py clear-case %s, in a terminal)"
+                           % (slug, why, tc.ROOT, slug))
+            # the last check: a dispatch denied above uses up no lane name
+            new = (register_lane(root, slug, lane, cs) if lane else False) or "lanes" not in cs
+            cs.setdefault("lanes", [])  # for the gate: a case dispatched here has a record, with or without lanes
+            if new:
+                save(key, cs)
+    except OSError as e:
+        raise Deny("infra", "guard state unavailable (%s); dispatch again" % type(e).__name__)
+
+
+def check_command(cmd, act):
+    """The text rules for a shell command, whichever tool runs it."""
+    if text_names_store(cmd) and not strict_extract(cmd):
+        if CANARY in cmd:
+            raise Deny("canary", "canary denied: the store guard is live")
+        raise Deny("store", "this command names the samples store: samples are read only by "
+                            "python3 -I <threat-crew>/bin/extract.py and broker.py, by sha256", cmd)
+    if not act:
+        return
+    t = flat(cmd)
+    low = t.lower()
+    if any(k in low for k in ("security_advisor_root=", "security_advisor_home=", "confirmations.jsonl",
+                              "security_advisor_model=")):
+        raise Deny("tamper", "this command touches security-advisor's review ledger or overrides", cmd)
+    th = norm(os.path.realpath(tc.home()))
+    if th in t or "/.claude/threat-crew" in t or "clear-case" in t:
+        raise Deny("tamper", "this command touches threat-crew's audit log, state or case blocks (only the "
+                             "user clears a block, in their own terminal)", cmd)
+    if text_names_settings(cmd) and not git_look(cmd):
+        raise Deny("settings", "this command names .threat-crew/ or .claude/settings*.json, which are for the user to edit. "
+                               "To look, use Read, or git diff, status, show or log as one plain command", cmd)
+    if not tc.truthy(os.environ.get("THREAT_CREW_WEB")):
+        client = netrule.network_client(cmd)
+        if client:
+            deny_network("this command runs a network client (%s)" % client, cmd, client in netrule.HUBS)
+
+
+def deny_network(what, detail, hub=False):
+    raise Deny("network", "%s: a threat-crew session works without the network (CVP containment)%s; never send samples, "
+                          "hashes or private IOCs to third-party services. Only the user lifts this, with "
+                          "THREAT_CREW_WEB=on"
+               % (what, "; gh and glab run only as repo view and as auth status with no option but --hostname" if hub
+                  else ""), detail)
 
 
 def main_session(inp, tool, ti):
     cwd = inp.get("cwd")
     act = tc.active()
+    if tool == "Bash" or isinstance(ti.get("command"), str):
+        check_command(str(ti.get("command") or ""), act)
     if tool == "Bash":
-        cmd = str(ti.get("command") or "")
-        if text_names_store(cmd) and not strict_extract(cmd):
-            if CANARY in cmd:
-                raise Deny("canary", "canary denied: the store guard is live")
-            raise Deny("store", "this command names the samples store: samples are read only by "
-                                "python3 -I <threat-crew>/bin/extract.py and broker.py, by sha256", cmd)
-        if act:
-            t = flat(cmd)
-            low = t.lower()
-            if any(k in low for k in ("security_advisor_root=", "security_advisor_home=", "confirmations.jsonl",
-                                      "security_advisor_model=")):
-                raise Deny("tamper", "this command touches security-advisor's review ledger or overrides", cmd)
-            th = norm(os.path.realpath(tc.home()))
-            if th in t or "/.claude/threat-crew" in t or "clear-case" in t:
-                raise Deny("tamper", "this command touches threat-crew's audit log, state or case blocks (only the "
-                                     "user clears a block, in their own terminal)", cmd)
+        return
+    if tool == "Monitor":
+        if act and ti.get("ws") is not None and not tc.truthy(os.environ.get("THREAT_CREW_WEB")):
+            deny_network("a Monitor WebSocket is a network client", "ws")
         return
     if tool in FILE_TOOLS:
         for p in tool_paths(tool, ti, cwd):
@@ -587,6 +851,11 @@ def main_session(inp, tool, ti):
         raise Deny("web", "no web access in a threat-crew session (CVP containment: local work runs without "
                           "internet); never send samples, hashes or private IOCs to third-party services. "
                           "THREAT_CREW_WEB=on lifts this for the session")
+    if act and (tool.startswith("mcp__") or tool in MCP_RESOURCE_TOOLS):
+        check_mcp(inp, tool, ti)
+    if act and tool == "Workflow":
+        raise Deny("agent-type", "the Workflow tool starts agents this guard cannot check: dispatch threat-crew analysts "
+                                 "with the Agent tool instead")
     if tool in DISPATCH_TOOLS:
         dispatch(inp, ti)
 
@@ -623,7 +892,8 @@ def decide(mode, inp):
 
 # --- UserPromptSubmit ---------------------------------------------------------
 
-KNOWN_TOOLS = CORE_TOOLS + DISPATCH_TOOLS + WEB_TOOLS + ("REPL", "TaskStop", "SendMessage", "Skill")
+KNOWN_TOOLS = CORE_TOOLS + DISPATCH_TOOLS + WEB_TOOLS + MCP_RESOURCE_TOOLS + (
+    "PowerShell", "REPL", "TaskStop", "SendMessage", "Skill", "Workflow")
 
 
 def prompt_notice(inp):
@@ -716,8 +986,24 @@ def clear_case(argv):
     if not root:
         sys.stderr.write("run it in the case repo (no .threat-crew/config here)\n")
         return 2
-    save(case_key(root, argv[0]), {"strikes": 0, "cleared": tc.now_iso()})
-    print("case %s: dispatch block cleared" % argv[0])
+    key = case_key(root, argv[0])
+    try:
+        on_disk, _ = tc.lane_files(os.path.join(root, "cases", argv[0]))
+    except ValueError as e:
+        sys.stderr.write("cases/%s: %s\n" % (argv[0], e))
+        return 2
+    with Locked(key):
+        try:
+            named = [str(n) for n in load(key).get("lanes") or []]
+        except (OSError, ValueError, TypeError):
+            named = []  # unreadable: the lane files in the case still count
+        freed = [n for n in named if n not in on_disk]
+        late = late_files(key)
+        save(key, {"strikes": 0, "lane_strikes": {}, "lanes": [n for n in named if n in on_disk], "cleared": tc.now_iso()})
+        for p in late:
+            os.unlink(p)
+    print("case %s: dispatch block cleared%s" % (argv[0], "; lane names freed, as they have no lane file: %s"
+                                                 % ", ".join(freed) if freed else ""))
     return 0
 
 

@@ -10,15 +10,15 @@ agent-<id>.jsonl; without --transcript or --file it is looked up under
 <config dir>/projects/*/*/subagents/. Prints one line and exits 0 (OK), 1
 (FLAG) or 2 (usage, or the transcript cannot be read):
 
-  SCOPE: OK <agent> case <slug>: models <m>; <n> tool calls, all checked by the guard; no denials
-  SCOPE: FLAG <agent> case <slug>: <reason>; <reason>; ...
+  SCOPE: OK <agent> case <slug>[ lane <name>]: models <m>; <n> tool calls, all checked by the guard; no denials
+  SCOPE: FLAG <agent> case <slug>[ lane <name>]: <reason>; <reason>; ...
 
 FLAG reasons: an assistant row with no model (fail closed), a model that is
 not Opus, a tool outside Read/Grep/Glob/Write (well-known tool names are
 shown, any other name only counted), a Write outside the case's
-deliverables, a guard denial (in the transcript or the audit log), a tool
-call with no guard receipt (the guard did not see it), no tool calls or no
-case line at all. Every name printed is sanitised: the line carries counts
+deliverables (for a lane: outside its own lanes/<name>.md), a guard denial (in the transcript or the audit log), a tool
+call with no guard receipt (the guard did not see it), no tool calls, no
+case line at all or a lane line that names no lane. Every name printed is sanitised: the line carries counts
 and fixed words only, never analyst text.
 """
 
@@ -103,6 +103,7 @@ def scan(path, case=None, repo=None):
                                  b.get("input") if isinstance(b.get("input"), dict) else {}))
     slugs = tc.case_slugs(first or "")
     slug = case or (slugs[0] if len(slugs) == 1 else None)
+    lane, bad_lane = tc.lane_of(first or "")
     reasons = []
     if modelless:
         reasons.append("%d assistant row%s with no model (model unknown)" % (modelless, "" if modelless == 1 else "s"))
@@ -113,6 +114,8 @@ def scan(path, case=None, repo=None):
         reasons.append("ran %s, not Opus only" % ",".join(_safe(m) for m in other))
     if not slug:
         reasons.append("no single case line in the brief")
+    if bad_lane:
+        reasons.append("no single usable lane line in the brief")
     outside = [n for _, n, _ in uses if n not in tc.ANALYST_TOOLS]
     if outside:
         known = sorted({n for n in outside if n in KNOWN})
@@ -131,10 +134,12 @@ def scan(path, case=None, repo=None):
             continue
         case_dir = os.path.join(root, "cases", slug)
         real = os.path.realpath(p)
-        if not (tc.under(real, case_dir) and tc.analyst_file_ok(os.path.relpath(real, case_dir))):
+        rel = os.path.relpath(real, case_dir)
+        if not tc.under(real, case_dir) or not (rel == tc.lane_file(lane) if lane else tc.analyst_file_ok(rel)):
             bad_writes += 1
     if bad_writes:
-        reasons.append("%d Write%s outside the case's deliverables" % (bad_writes, "" if bad_writes == 1 else "s"))
+        reasons.append("%d Write%s outside %s" % (bad_writes, "" if bad_writes == 1 else "s",
+                                                  "the lane's own file" if lane else "the case's deliverables"))
     aid = re.sub(r"^agent-", "", os.path.basename(path)[:-6] if path.endswith(".jsonl") else os.path.basename(path))
     rid = re.sub(r"[^A-Za-z0-9_-]", "", aid)[:40] or "none"
     rsid = re.sub(r"[^A-Za-z0-9_-]", "", sid)[:64] or "none"
@@ -169,7 +174,7 @@ def scan(path, case=None, repo=None):
             max(denied, audited), "" if max(denied, audited) == 1 else "s", denied, audited))
     if not uses:
         reasons.append("no tool calls at all")
-    facts = {"agent": rid, "case": slug or "?", "models": ",".join(_safe(m) for m in models) or "none",
+    facts = {"agent": rid, "case": slug or "?", "lane": lane, "models": ",".join(_safe(m) for m in models) or "none",
              "calls": len(uses), "synthetic": synthetic}
     return not reasons, reasons, facts
 
@@ -177,6 +182,8 @@ def scan(path, case=None, repo=None):
 def line_for(path, case=None, repo=None):
     ok, reasons, f = scan(path, case, repo)
     head = "SCOPE: %s %s case %s" % ("OK" if ok else "FLAG", f["agent"], _safe(f["case"], 48))
+    if f["lane"]:
+        head += " lane %s" % f["lane"]
     if ok:
         return head + ": models %s; %d tool calls, all checked by the guard; no denials%s" % (
             f["models"], f["calls"], "; %d harness error rows" % f["synthetic"] if f["synthetic"] else ""), 0

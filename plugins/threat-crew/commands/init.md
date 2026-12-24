@@ -20,8 +20,10 @@ Set up the current git repository as a threat-crew case repo:
    version directory there (in an active session the root is also printed at
    session start).
    It writes .claude/settings.json (env THREAT_CREW=on and FEATURE_CREW=off,
-   deny rules), .gitignore (cases/*/dumps/) and .threat-crew/config (kept if
-   present), and prints a diff of each file.
+   deny rules), .gitignore (cases/*/dumps/ and cases/*/lanes/) and
+   .threat-crew/config (kept if present), and prints a diff of each file. It is
+   safe to run again in a repo set up by an older version: it adds only what is
+   missing.
 3. Show the diff to the user verbatim. Do not commit: the user reviews and
    commits it. Tell them to restart Claude Code in this repo so THREAT_CREW=on
    applies, then run /threat-crew:health.
