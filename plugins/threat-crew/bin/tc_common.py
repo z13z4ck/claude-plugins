@@ -294,9 +294,9 @@ def escape_text(s):
 
 
 # What the path in a (evidence: roots/<n>/<path> line <n>) citation must not hold, because it could
-# render as a link or an image: a backslash, a tag or code mark, link brackets, a scheme, or a www.
-# after a character that makes a renderer link it.
-_RE_UNCITEABLE = re.compile(r"[\\<>`\"\s]|\]\(|\]:|!\[|:/|[(*_~]www\.|(?<![A-Za-z0-9])(?:https?|ftps?|sftp|wss?|file|smb|"
+# render as a link, an image or an address: a backslash, a tag or code mark, link brackets, a scheme, a www.
+# after a character that makes a renderer link it, or an @ anywhere but at the start of a segment (@scope/pkg).
+_RE_UNCITEABLE = re.compile(r"[\\<>`\"\s]|\]\(|\]:|!\[|:/|(?<=[^/])@|[(*_~]www\.|(?<![A-Za-z0-9])(?:https?|ftps?|sftp|wss?|file|smb|"
                             r"mailto|javascript|data):", re.I)
 
 

@@ -45,7 +45,7 @@ clean_corpus =
 mcp_allow =
 # Subagent types beyond the two analysts and security-advisor:reviewer (default: none).
 agent_types =
-# The most lanes (parallel analysts) in one case, 1 to 8.
+# How many distinct lane names one case may use, 1 to 8 (not how many run at once).
 max_lanes = 4
 
 # Optional: the analysis VM (docs/hyperv-setup.md in the threat-crew plugin).

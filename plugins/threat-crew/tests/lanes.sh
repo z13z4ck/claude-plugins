@@ -8,6 +8,7 @@ t = re.sub(r"(?m)^%s *=.*\n" % re.escape(k), "", open(p).read())
 if len(sys.argv) > 3:
     t = t.replace("[threat-crew]\n", "[threat-crew]\n%s = %s\n" % (k, sys.argv[3]), 1)
 open(p, "w").write(t)' "$REPO/.threat-crew/config" "$@"
+  git -C "$REPO" commit -qm "settings" -- .threat-crew/config >/dev/null || : # the gate wants them committed
 }
 deniedfor() { denied && contains "$ERR" "$1"; } # deniedfor <words>: denied, and for this reason
 brief() { # brief <slug> [lane]: a dispatch prompt
@@ -221,6 +222,63 @@ outside lkc-lead
 send lkc web
 check "three by analysts without a lane block the case as before" deniedfor "3 counted guard denials"
 
+case_json lkd incident-response
+for a in one two lead; do
+  l="$a"
+  [ "$a" = lead ] && l=""
+  lane_agent "lkd-$a" lkd "$l"
+  outside "lkd-$a"
+done
+outside lkd-one
+outside lkd-two
+send lkd ""
+check "five denials over two lanes and the lead, none at its own limit: the case still dispatches" passed
+outside lkd-lead
+send lkd ""
+check "...and the sixth blocks it (2 + 2 + 2)" deniedfor "6 counted guard denials"
+
+section "lanes: a denial counts even when the case state is busy"
+cat >"$WORK/hold.py" <<'EOF'
+# hold.py <bin> <repo> <slug> <ready file>: holds the lock on a case's state until it is killed
+import fcntl, os, sys, time
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import guard
+p = os.path.join(guard._dir("state"), guard.case_key(sys.argv[2], sys.argv[3]) + ".lock")
+fd = os.open(p, os.O_RDWR | os.O_CREAT, 0o600)
+fcntl.flock(fd, fcntl.LOCK_EX)
+open(sys.argv[4], "w").close()
+time.sleep(60)
+EOF
+case_json busy incident-response
+"$PY" -I "$WORK/hold.py" "$BIN" "$REPO" busy "$WORK/held" &
+HOLD=$!
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do [ -e "$WORK/held" ] || sleep 0.1; done
+KIDS=""
+for i in 1 2 3 4; do
+  lane_agent "busy$i" busy "$([ "$i" = 4 ] && echo web)"
+  N=$((N + 1))
+  P="$(payload Read '{"file_path":"/nonexistent/x"}' "busy$i")"
+  (
+    printf '%s' "$P" | bash "$BIN/guard.sh" core >/dev/null 2>&1
+    echo $? >"$WORK/busy-$i"
+  ) &
+  KIDS="$KIDS $!"
+done
+wait $KIDS
+{ kill "$HOLD" && wait "$HOLD"; } 2>/dev/null
+[ "$(cat "$WORK"/busy-* | tr '\n' ' ')" = "2 2 2 2 " ] && ok "calls outside the scope are denied while another process holds the case state" || no "busy denials" "$(cat "$WORK"/busy-* | tr '\n' ' ')"
+send busy ""
+check "...and the next dispatch counts what they could not" deniedfor "3 counted guard denials"
+[ "$(case_state busy '[d.get("strikes"), d.get("lane_strikes")]')" = "[3, {'web': 1}]" ] && ok "...on the case and on the lane" || no "late counts" "$(case_state busy d)"
+send busy ""
+[ "$(case_state busy '[d.get("strikes"), d.get("lane_strikes")]')" = "[3, {'web': 1}]" ] && ! ls "$THREAT_CREW_HOME"/state/*.late-* >/dev/null 2>&1 && ok "...once" || no "late counts repeat" "$(case_state busy d)"
+
+for i in 1 2 3; do printf '{"lane": ""}' >"$(ls "$THREAT_CREW_HOME"/state/case-*-busy.json | sed 's/\.json$//').late-1-$i"; done
+(cd "$REPO" && unset CLAUDECODE && pty "$PY" -I "$BIN/guard.py" clear-case busy >/dev/null 2>&1)
+send busy ""
+check "clear-case clears the late counts as well" passed
+
 cat >"$WORK/race.py" <<'EOF'
 """Eight analysts of one case, each denied twice at the same moment, with the
 window between reading and writing the case state held open: no count may be lost."""
@@ -313,6 +371,71 @@ wait
 send race3 ""
 check "six lane denials at the same moment, through the real hook, block the case" deniedfor "clear-case"
 
+section "lanes: each lane reads only its own notes"
+case_json lr incident-response
+LR="$REPO/cases/lr"
+mkdir -p "$LR/lanes" "$LR/dumps" "$REPO/src"
+printf 'x\n' | tee "$LR/lanes/web.md" "$LR/lanes/db.md" "$LR/dumps/x.txt" >"$REPO/src/a.c"
+printf '{"case":"lr","case_type":"incident-response","use":"internal","isolation":"host","samples":[],"read_roots":["%s"]}\n' "$REPO" >"$LR/case.json"
+lane_agent lr1 lr web
+rd() { gp core Read "{\"file_path\":\"$1\"}" "$2"; }
+gr() { gp core Grep "{\"pattern\":\"x\",\"path\":\"$1\"}" "$2"; }
+gl() { gp core Glob "{\"pattern\":\"**/*.md\",\"path\":\"$1\"}" "$2"; }
+rd "$LR/lanes/web.md" lr1
+check "a lane reads its own file" passed
+rd "$LR/lanes/db.md" lr1
+check "...but not another lane's" deniedfor "dumps/"
+if [ "$(uname -s)" = Darwin ]; then
+  rd "$LR/Lanes/DB.md" lr1
+  check "...in another letter case either (macOS)" deniedfor "dumps/"
+fi
+for d in "$LR/lanes" "$LR" "$REPO/cases" "$REPO"; do
+  gr "$d" lr1
+  check "a lane's Grep rooted at $(echo "$d" | sed "s#^$REPO#<repo>#"), which holds lanes/, is denied" deniedfor "dumps/"
+  gl "$d" lr1
+  check "...and so is a Glob" deniedfor "dumps/"
+done
+gr "$LR/lanes/web.md" lr1
+check "a Grep in its own file passes" passed
+gr "$LR/dumps" lr1
+check "...and one in dumps/, after more denials than lock an analyst out: these are not counted" passed
+gl "$REPO/src" lr1
+check "...and a Glob under the read root beside the case" passed
+grep '"agent": "lr1"' "$THREAT_CREW_HOME/audit.log" | grep -q '"rule": "lane-read"' && ok "...but they are in the audit log" || no "no lane-read audit row"
+lane_agent lr2 lr
+gr "$LR" lr2
+check "the lead searches the whole case folder" passed
+rd "$LR/lanes/db.md" lr2
+check "...and reads every lane file" passed
+
+section "lanes: names"
+case_json lf incident-response
+for l in a b c d; do send lf "$l"; done
+mkdir -p "$REPO/cases/lf/lanes"
+printf 'x\n' >"$REPO/cases/lf/lanes/a.md"
+send lf e
+check "a case with four lane names takes no fifth" deniedfor "at most 4 lanes"
+contains "$ERR" "clear-case" && ok "...and the text says how the user frees a name" || no "no way to free a name" "$ERR"
+OUT="$(cd "$REPO" && unset CLAUDECODE && pty "$PY" -I "$BIN/guard.py" clear-case lf 2>&1)"; RC=$?
+[ "$RC" = 0 ] && contains "$OUT" "b, c, d" && ok "clear-case names the lane names it frees: those without a file" || no "clear-case frees no name (exit $RC)" "$OUT"
+send lf e
+check "...so a new name passes" passed
+send lf f
+send lf g
+check "...up to the limit" passed
+send lf h
+check "...which still counts the lane that has a file" deniedfor "at most 4 lanes"
+case_json lfd incident-response
+for l in a b c; do send lfd "$l"; done
+for extra in '"model": "sonnet"' '"isolation": "worktree"'; do
+  gp rest Agent "{\"subagent_type\":\"threat-crew:analyst\",\"prompt\":\"Case folder: cases/lfd/\nLane: x\",$extra}"
+  check "a lane's dispatch with $extra is denied" denied
+done
+send lfd y threat-crew:analyst-deep
+send lfd z threat-crew:analyst 'Lane: z'
+send lfd d
+check "a dispatch the guard denied uses up no lane name" passed
+
 section "lanes: no python3"
 P="$(payload Write "{\"file_path\":\"$REPO/cases/lw/lanes/web.md\",\"content\":\"x\"}" lw1)"
 OUT="$(printf '%s' "$P" | env PATH="$WORK/nopy" bash "$WORK/nopybin/guard.sh" core 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
@@ -388,6 +511,37 @@ swreport "$BOTH"
 sed -i.bak 's/^## Lanes$/## Helpers/' "$GSW/report.md" && rm -f "$GSW/report.md.bak"
 gfail gsw "a report without a Lanes section fails when lanes/ has files" "Lanes"
 swreport "$BOTH"
+gpass gsw "without the guard's record of the case the gate goes by the files, and says so" "lanes counted from the files on disk"
+(
+  export THREAT_CREW_HOME="$WORK/gate-home"
+  GC gsw >/dev/null
+)
+[ ! -e "$WORK/gate-home" ] && ok "...and creates no state" || no "the gate wrote to the guard's state"
+export THREAT_CREW=on
+send gsw ""
+unset THREAT_CREW
+gpass gsw "with a record (the lead's dispatch) there is no such note" "2 lanes"
+contains "$OUT" "from the files on disk" && no "note although there is a record" "$OUT"
+export THREAT_CREW=on
+for l in web db mem; do send gsw "$l"; done
+unset THREAT_CREW
+gfail gsw "a lane that was dispatched and left no file must be accounted for" "lanes/mem.md"
+swreport "$BOTH
+- lanes/mem.md: unresolved - it never reported"
+gpass gsw "...and is, as unresolved" "3 lanes"
+mv "$GSW/lanes" "$WORK/lanes-away"
+gpass gsw "...also when lanes/ is gone" "3 lanes"
+swreport "$BOTH"
+gfail gsw "...where every dispatched lane still needs its item" "lanes/mem.md"
+mv "$WORK/lanes-away" "$GSW/lanes"
+GST="$(ls "$THREAT_CREW_HOME"/state/case-*-gsw.json 2>/dev/null)"
+for bad in 'not json' '[]' '{"lanes": "web"}' '{"lanes": ["../x"]}'; do
+  printf '%s' "$bad" >"$GST"
+  gfail gsw "a record that cannot be read ($bad) fails" "record of this case"
+done
+printf '{"strikes": 1}' >"$GST"
+gpass gsw "a record written by 0.1.x names no lanes: the files count" "lanes counted from the files on disk"
+rm -f "$GST"
 sed -i.bak 's#dumps/web.txt line 2#lanes/web.md line 1#' "$GSW/report.md" && rm -f "$GSW/report.md.bak"
 gfail gsw "a citation to lanes/ fails" "lane files are not evidence"
 sed -i.bak 's#lanes/web.md line 1)#dumps/web.txt line 1; lanes/web.md line 1)#' "$GSW/report.md" && rm -f "$GSW/report.md.bak"
@@ -473,6 +627,6 @@ cmp -s "$IL/.gitignore" "$WORK/gi-once" && ok "...once" || no "init repeats the 
 rm -rf "$IL/.threat-crew" "$IL/.gitignore"
 (cd "$IL" && "$PY" -I "$BIN/init.py" >/dev/null 2>&1)
 grep -qx 'cases/\*/lanes/' "$IL/.gitignore" && grep -qx 'cases/\*/dumps/' "$IL/.gitignore" &&
-  grep -q 'max_lanes' "$IL/.threat-crew/config" && grep -q 'mcp_allow' "$IL/.threat-crew/config" && grep -q 'agent_types' "$IL/.threat-crew/config" &&
+  grep -q 'distinct lane names one case may use' "$IL/.threat-crew/config" && grep -q 'max_lanes' "$IL/.threat-crew/config" && grep -q 'mcp_allow' "$IL/.threat-crew/config" && grep -q 'agent_types' "$IL/.threat-crew/config" &&
   "$PY" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import tc_common as tc; c = tc.load_config(sys.argv[2])["threat-crew"]; sys.exit(0 if c.get("use") == "internal" else 1)' "$BIN" "$IL" &&
   ok "a new repo gets both ignore lines and the three new config keys" || no "init new repo" "$(cat "$IL/.threat-crew/config")"

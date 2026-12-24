@@ -80,6 +80,8 @@ clean_corpus =
 mcp_allow = x
 EOF
 printf 'cases/*/dumps/\n' >"$REPO/.gitignore"
+git -C "$REPO" add .threat-crew/config .gitignore # the gate wants the settings committed
+git -C "$REPO" commit -qm "case repo settings"
 export CLAUDE_PROJECT_DIR="$REPO"
 
 SID="sess1"
@@ -162,6 +164,9 @@ for w in 'Lane: <name>' 'lanes/<name>.md' '## Lanes' 'confirmed, refuted or unre
   grep -qF -- "$w" "$PLUGIN/agents/analyst.md" || no "analyst prompt lacks: $w"
 done
 ok "analyst prompt covers lanes, read-root evidence, the threat-model role, the scanner and the fix brief"
+grep -A 3 -F '1. **Untrusted data.**' "$PLUGIN/agents/analyst.md" | grep -qF 'lane file' && grep -qF 'dumps/` or the read root' "$PLUGIN/agents/analyst.md" &&
+  ok "...calls lane files untrusted data, and sends a lane's searches to dumps/ or the read root" || no "analyst prompt: lane files"
+grep -qF 'beyond the confirmed findings' "$PLUGIN/policy/orchestrator.md" && ok "the reviewer is asked whether fix-brief.md goes beyond the confirmed findings" || no "no fix-brief question for the reviewer"
 for w in 'Lane: <name>' 'REFUTE' 'one message' 'threat-crew:analyst-deep' 'unresolved' 'bin/scan.py' 'credentials' 'agent_types' 'Role: threat-model' 'fix-brief.md'; do
   grep -qF -- "$w" "$PLUGIN/policy/orchestrator.md" || no "full policy lacks: $w"
 done
@@ -193,7 +198,7 @@ grep -qE '^import (subprocess|socket|urllib)|^from (subprocess|socket|urllib)|^i
 for p in sys.argv[1:]:
     compile(open(p, encoding="utf-8").read(), p, "exec")' "$BIN"/*.py "$BIN/profiles/pefile_info.py" "$PLUGIN/vm-agent/agent.py" "$TESTS"/*.py &&
   ok "every Python file compiles" || no "a Python file does not compile"
-grep -q '"matcher": "Bash|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit"' "$PLUGIN/hooks/hooks.json" &&
+grep -q '"matcher": "Bash|Monitor|Read|Grep|Glob|Write|Edit|MultiEdit|NotebookEdit"' "$PLUGIN/hooks/hooks.json" &&
   grep -q 'guard.sh\\" rest' "$PLUGIN/hooks/hooks.json" && grep -q 'guard.sh\\" prompt' "$PLUGIN/hooks/hooks.json" &&
   ok "hooks.json wires the core, rest and prompt guards" || no "hooks.json wiring wrong"
 
@@ -599,6 +604,7 @@ user = tcbroker
 identity = $WORK/id_vm
 known_hosts = $WORK/kh_vm
 EOF
+git -C "$REPO" commit -qm "VM settings" -- .threat-crew/config
 V() { (cd "$REPO" && THREAT_CREW_SSH="$WORK/ssh-stub" "$PY" -I "$BIN/vm.py" "$@"); }
 V put --sample "$PE" >"$WORK/v.out" 2>&1 && grep -q "stored $PE" "$WORK/v.out" && ok "vm.py put sends a store sample by hash" || no "vm put" "$(cat "$WORK/v.out")"
 for o in IdentitiesOnly=yes ForwardAgent=no ClearAllForwardings=yes RequestTTY=no StrictHostKeyChecking=yes "UserKnownHostsFile=$WORK/kh_vm" BatchMode=yes; do

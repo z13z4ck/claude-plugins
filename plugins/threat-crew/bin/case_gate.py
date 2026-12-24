@@ -36,6 +36,7 @@ LINE_RE = r"\s+line\s+"
 CITE_RE = re.compile(r"\(evidence:\s*(" + REF_RE + LINE_RE + r"[0-9]{1,9}(?:\s*[;,]\s*" + REF_RE + LINE_RE +
                      r"[0-9]{1,9})*)\)")
 ONE_CITE_RE = re.compile("(" + REF_RE + ")" + LINE_RE + "([0-9]{1,9})")
+SETTINGS = (".threat-crew/config", ".claude/settings.json")  # what switches the guard on and says what it allows
 LANE_CITE_RE = re.compile(r"\(evidence:(?:[^()\n]*[;,])?\s*(?:\./)?lanes/")
 # URLs, denied as constructs: any scheme followed by / or a backslash (defanged schemes aside); a
 # web scheme followed by anything but a space (https:host/x, https:3221225985/x); two or more
@@ -215,6 +216,25 @@ class Gate:
         return subprocess.run(["git", "-C", self.repo] + list(args), stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
 
+    def settings(self):
+        """The repo's settings are the ones the user committed. Compared with HEAD by content,
+        so neither the index nor a flag in it hides a change."""
+        for rel in SETTINGS:
+            p = os.path.join(self.repo, rel)
+            blob = self.git("cat-file", "blob", "HEAD:./" + rel)
+            here = os.path.lexists(p)
+            if blob.returncode != 0:
+                if here:
+                    self.fail("%s is not in HEAD: review it and commit it yourself, then run the gate again" % rel)
+                continue
+            same = here and not os.path.islink(p) and os.path.isfile(p)
+            if same:
+                with open(p, "rb") as fh:
+                    same = fh.read().replace(b"\r\n", b"\n") == blob.stdout.replace(b"\r\n", b"\n")
+            if not same or self.git("diff", "--cached", "--quiet", "--no-ext-diff", "HEAD", "--", rel).returncode != 0:
+                self.fail("%s differs from HEAD: review the change (git diff HEAD -- %s), then commit it yourself or take "
+                          "it back" % (rel, rel))
+
     def dumps_ignored(self):
         probe = "cases/%s/dumps/probe.txt" % self.slug
         if self.git("check-ignore", "-q", probe).returncode != 0:
@@ -224,38 +244,58 @@ class Gate:
         if tracked:
             self.fail("files under cases/%s/dumps/ are tracked by git" % self.slug)
 
+    def dispatched(self):
+        """The lanes the guard let through for this case, from its state (read only); None
+        without a record: another machine, or a case from 0.1.x."""
+        try:
+            state = guard.peek(guard.case_key(self.repo, self.slug))
+            if state is None or "lanes" not in state:
+                return None
+            lanes = state["lanes"]
+            if not isinstance(lanes, list) or not all(isinstance(n, str) and tc.LANE_RE.match(n) for n in lanes):
+                raise ValueError("lanes")
+        except (OSError, ValueError) as e:
+            self.fail("the guard's record of this case cannot be read (%s), so the gate cannot tell which lanes were "
+                      "dispatched: clear-case in a terminal writes a new one" % type(e).__name__)
+            return []
+        return lanes
+
     def lanes(self):
-        """lanes/ holds only regular <name>.md files, stays out of git, and
-        report.md says what became of each."""
+        """lanes/ holds only regular <name>.md files, stays out of git, and report.md says
+        what became of each lane that was dispatched or left a file."""
         where = "cases/%s/lanes" % self.slug
         if self.git("ls-files", "--", where).stdout.strip():
             self.fail("files under %s/ are tracked by git (git rm --cached them: lane files are working notes)" % where)
-        if not os.path.lexists(os.path.join(self.case, "lanes")):
-            return
-        try:
-            names, odd = tc.lane_files(self.case)
-        except (OSError, ValueError) as e:
-            self.fail("%s/: %s" % (where, e if isinstance(e, ValueError) else type(e).__name__))
-            return
-        if odd:
-            self.fail("lanes/ holds %d thing%s other than regular <name>.md files" % (odd, "" if odd == 1 else "s"))
-        for f in ["%s/probe.md" % where] + ["%s/%s.md" % (where, n) for n in names]:
-            if self.git("check-ignore", "-q", "--no-index", f).returncode != 0:
-                self.fail("%s/ is not git-ignored (run /threat-crew:init: it adds cases/*/lanes/ to .gitignore)" % where)
-                break
+        names, odd = [], 0
+        if os.path.lexists(os.path.join(self.case, "lanes")):
+            try:
+                names, odd = tc.lane_files(self.case)
+            except (OSError, ValueError) as e:
+                self.fail("%s/: %s" % (where, e if isinstance(e, ValueError) else type(e).__name__))
+                return
+            if odd:
+                self.fail("lanes/ holds %d thing%s other than regular <name>.md files" % (odd, "" if odd == 1 else "s"))
+            for f in ["%s/probe.md" % where] + ["%s/%s.md" % (where, n) for n in names]:
+                if self.git("check-ignore", "-q", "--no-index", f).returncode != 0:
+                    self.fail("%s/ is not git-ignored (run /threat-crew:init: it adds cases/*/lanes/ to .gitignore)" % where)
+                    break
+        sent = self.dispatched()
+        if sent is None:
+            self.note("lanes counted from the files on disk (no record of this case in the guard's state here)")
+        names = sorted(set(names) | set(sent or []))
         if not names or not os.path.isfile(os.path.join(self.case, "report.md")):
             return
         body = section_body(self.read("report.md"), "Lanes")
         if body is None:
-            self.fail("report.md lacks section Lanes, though lanes/ holds %d lane file%s"
-                      % (len(names), "" if len(names) == 1 else "s"))
+            self.fail("report.md lacks section Lanes, though the case has %d lane%s: %s"
+                      % (len(names), "" if len(names) == 1 else "s", ", ".join(names)))
             return
         for n in names:
             # - lanes/<name>.md: <outcome> <anything but words> <reason>
             if not re.search(r"(?im)^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+[`*_]*lanes/" + re.escape(n) +
                              r"\.md[`*_]*[ \t]*:[`*_ \t]*(?:confirmed|refuted|unresolved)\b[^\w\n]*\w[^\n]*\w", body):
-                self.fail("report.md ## Lanes does not say what became of lanes/%s.md (one item per lane file: "
-                          "- lanes/<name>.md: confirmed, refuted or unresolved - <reason>)" % n)
+                self.fail("report.md ## Lanes does not say what became of lanes/%s.md (one item per lane, also one that "
+                          "left no file: - lanes/<name>.md: confirmed, refuted or unresolved - <reason>)" % n)
         self.facts["lanes"] = len(names)
 
     def report(self):
@@ -283,6 +323,19 @@ class Gate:
                       "roots/<n>/<path> line <n>)" % (bare, len(items)))
         self.facts["findings"] = len(items)
 
+    def fix_brief(self):
+        """fix-brief.md goes to an agent that edits code, so nothing in it stands without evidence:
+        it has "## " blocks, and each one cites some (citations() resolves them)."""
+        if not os.path.isfile(os.path.join(self.case, "fix-brief.md")):
+            return
+        blocks = re.split(r"(?m)^##(?=[ \t])", self.read("fix-brief.md"))[1:]
+        bare = sum(1 for b in blocks if not CITE_RE.search(b))
+        if not blocks:
+            self.fail("fix-brief.md has no block: write one '## ' section per confirmed finding, with its evidence")
+        elif bare:
+            self.fail("%d of %d blocks (## sections) of fix-brief.md cite no evidence: one per confirmed finding, and "
+                      "nothing else under a ## heading" % (bare, len(blocks)))
+
     def dump_lines(self, ref):
         """(lines, what is wrong) for dumps/<file>."""
         p = os.path.join(self.case, "dumps", ref[len("dumps/"):])
@@ -308,7 +361,7 @@ class Gate:
             return 0, "but the samples store cannot be told apart: %s" % e.reason
         if not tc.under(real, root):
             return 0, "which leads outside its read root"
-        if tc.under(guard.norm(real), guard.norm(self.case)):
+        if tc.under(guard.norm(real), guard.norm(os.path.realpath(self.case))):
             return 0, "but the case's own files are no evidence: cite the original"
         if not os.path.isfile(real):
             return 0, "which does not exist"
@@ -352,7 +405,7 @@ class Gate:
     def prose(self, rel):
         """The text of a prose file as the indicator and link checks see it: in a
         citation, the path of a read-root file that was found is replaced by a plain word, because
-        a real path can look like a domain, an address or a link (lib/$foo.pl, getty@tty1.service).
+        a real path can look like a domain or an address (lib/$foo.pl, logs/10.1.2.3/syslog).
         Only there: the same name anywhere else, and a path that was not found, are checked."""
         def ref(m):
             found = m.group(1).startswith("roots/") and not self.cited.get(m.group(1), (0, "?"))[1]
@@ -644,9 +697,11 @@ def main(argv):
         return 1
     meta = g.metadata()
     rels = g.files()
+    g.settings()
     g.dumps_ignored()
     g.lanes()
     g.report()
+    g.fix_brief()
     g.citations(rels)
     g.defanged(rels)
     g.images(rels)

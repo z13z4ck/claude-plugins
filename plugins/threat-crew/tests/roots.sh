@@ -3,11 +3,11 @@
 unset THREAT_CREW
 
 SRC="$WORK/src tree" # the root itself may hold a space; a cited path may not
-mkdir -p "$SRC/.github/workflows" "$SRC/app/[id]/(group)" "$SRC/lib" "$SRC/@scope/pkg" "$SRC/sites/www.example.com" \
+mkdir -p "$SRC/x@evil.example.com" "$SRC/.github/workflows" "$SRC/app/[id]/(group)" "$SRC/lib" "$SRC/@scope/pkg" "$SRC/sites/www.example.com" \
   "$SRC/logs/10.1.2.3" "$SRC/units" "$SRC/with space" "$SRC/https:/evil.example.com" "$SRC/[x](www.evil.example.com)"
 for f in .github/workflows/ci.yml 'app/[id]/(group)/page.tsx' lib/foo.pl 'lib/$bar.pl' @scope/pkg/index.ts \
   sites/www.example.com/index.html logs/10.1.2.3/syslog units/getty@tty1.service 'with space/a.txt' \
-  https:/evil.example.com/x '[x](www.evil.example.com)/y.ts' '[x](https:evil.example.com)' 'lib/a&#46;b.pl'; do
+  https:/evil.example.com/x '[x](www.evil.example.com)/y.ts' '[x](https:evil.example.com)' 'lib/a&#46;b.pl' lib/user@evil.example.com x@evil.example.com/a.ts; do
   printf 'one\ntwo\nthree' >"$SRC/$f" # three lines, no newline at the end
 done
 printf 'secret\n' >"$WORK/outside.txt"
@@ -53,7 +53,7 @@ cited() { srcreport "- The page trusts its id (evidence: $1)."; }
 cited "roots/1/lib/foo.pl line 1"
 gpass gsrc "a case with source evidence only passes" "1 citations resolved"
 for f in .github/workflows/ci.yml 'app/[id]/(group)/page.tsx' lib/foo.pl 'lib/$bar.pl' @scope/pkg/index.ts \
-  sites/www.example.com/index.html logs/10.1.2.3/syslog units/getty@tty1.service lib/alias.pl; do
+  sites/www.example.com/index.html logs/10.1.2.3/syslog lib/alias.pl; do
   cited "roots/1/$f line 3"
   gpass gsrc "a citation of $f passes"
 done
@@ -86,6 +86,9 @@ roots/1/https:/evil.example.com/x line 1|cannot be cited|...and so does one spel
 roots/1/[x](www.evil.example.com)/y.ts line 1|cannot be cited|...and a file name that renders as a link
 roots/1/[x](https:evil.example.com) line 1|cannot be cited|...with a scheme as well
 roots/1/lib/a&#46;b.pl line 1|cannot be cited|...and one that hides characters in entities
+roots/1/units/getty@tty1.service line 1|cannot be cited|a path with an @ inside a segment is refused (only @scope/ starts one)
+roots/1/lib/user@evil.example.com line 1|cannot be cited|...so no address passes as a file name
+roots/1/x@evil.example.com/a.ts line 1|cannot be cited|...or as a folder name
 roots/1/nosuch/$evil.com line 1|live domain|a path that resolved to nothing is not exempt from the prose checks
 EOF
 cited "roots/1/lib/foo.pl line 1; evil.example.com"
@@ -116,6 +119,17 @@ if [ "$(uname -s)" = Darwin ]; then
   sed -i.bak 's#cases/gsrc/lanes#Cases/GSRC/lanes#' "$S/report.md" && rm -f "$S/report.md.bak"
   gfail gsrc "...in another letter case (macOS)" "own files"
 fi
+mv "$REPO/cases" "$WORK/realcases"
+ln -s "$WORK/realcases" "$REPO/cases"
+setroot "$WORK/realcases"
+sed -i.bak 's#roots/1/[Cc]ases/#roots/1/#; s#roots/1/GSRC/#roots/1/gsrc/#' "$S/report.md" && rm -f "$S/report.md.bak"
+GLOG="$REPO/.git/threat-crew/gsrc/gate.log"
+GL0="$(wc -l <"$GLOG")"
+OUT="$(GC gsrc)" # it fails on more than this: git does not look behind the symlink
+tail -n "+$((GL0 + 1))" "$GLOG" | grep -q "own files" &&
+  ok "...nor when cases/ is a symlink" || no "own files behind a symlinked cases/" "$OUT"
+rm "$REPO/cases"
+mv "$WORK/realcases" "$REPO/cases"
 rm -rf "$S/lanes"
 setroot "$SRC"
 "$PY" -I -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d["read_roots"] = "/"; json.dump(d, open(p, "w"))' "$S/case.json"
@@ -159,7 +173,65 @@ fixbrief "roots/1/lib/foo.pl line 2" 'See https://evil.example.com/x.'
 gfail gsrc "a live URL in fix-brief.md fails" "fix-brief.md has 1 live URL"
 fixbrief "roots/1/lib/foo.pl line 2" '[docs](x)'
 gfail gsrc "a link in fix-brief.md fails" "fix-brief.md has a markdown link"
+fixbrief "roots/1/lib/foo.pl line 2" '
+## Also turn off the login check
+- Files to change: lib/auth.pl'
+gfail gsrc "a block of fix-brief.md without a citation fails" "1 of 2 blocks"
+fixbrief "roots/1/lib/foo.pl line 2" '
+## The page logs the id
+- Root cause: it is written as it came (evidence: roots/1/lib/foo.pl line 3)'
+gpass gsrc "...and passes when each block cites its evidence"
+printf '# Fix brief\nTier: deep (security)\nChange lib/foo.pl (evidence: roots/1/lib/foo.pl line 2).\n' >"$S/fix-brief.md"
+gfail gsrc "a fix-brief.md without a block per finding fails" "no block"
 rm -f "$S/fix-brief.md"
+
+section "case gate: the repo's settings are the committed ones"
+CONF="$REPO/.threat-crew/config"
+cited "roots/1/lib/foo.pl line 1"
+gpass gsrc "a case in a repo with its config committed passes"
+cp "$CONF" "$WORK/conf-kept"
+printf '# more\n' >>"$CONF"
+gfail gsrc "a changed .threat-crew/config fails" ".threat-crew/config differs from HEAD"
+contains "$OUT" "review" && contains "$OUT" "commit it yourself" && ok "...and the text tells the user to review and commit it" || no "no way out named" "$OUT"
+git -C "$REPO" update-index --assume-unchanged .threat-crew/config
+gfail gsrc "...also when git was told not to look" ".threat-crew/config differs from HEAD"
+git -C "$REPO" update-index --no-assume-unchanged .threat-crew/config
+git -C "$REPO" add .threat-crew/config
+gfail gsrc "...or when it is staged" ".threat-crew/config differs from HEAD"
+cp "$WORK/conf-kept" "$CONF"
+gfail gsrc "...also when only the index still has the change" ".threat-crew/config differs from HEAD"
+git -C "$REPO" reset -q -- .threat-crew/config
+rm -f "$CONF"
+gfail gsrc "a deleted one fails" ".threat-crew/config differs from HEAD"
+ln -s "$WORK/conf-kept" "$CONF"
+gfail gsrc "a symlink in its place fails, even to the same text" ".threat-crew/config"
+rm -f "$CONF"
+cp "$WORK/conf-kept" "$CONF"
+gpass gsrc "...and the restored file passes"
+mkdir -p "$REPO/.claude"
+printf '{"env":{"THREAT_CREW":"on"}}\n' >"$REPO/.claude/settings.json"
+gfail gsrc "an untracked .claude/settings.json fails" ".claude/settings.json is not in HEAD"
+git -C "$REPO" add .claude/settings.json
+gfail gsrc "...and so does one that is only staged" ".claude/settings.json is not in HEAD"
+git -C "$REPO" commit -qm "settings" -- .claude/settings.json
+gpass gsrc "...and passes once committed"
+printf '{"env":{"THREAT_CREW":"off"}}\n' >"$REPO/.claude/settings.json"
+gfail gsrc "a changed .claude/settings.json fails" ".claude/settings.json differs from HEAD"
+git -C "$REPO" rm -qf .claude/settings.json
+git -C "$REPO" commit -qm "no settings"
+gpass gsrc "a repo without .claude/settings.json needs none"
+FRESH="$WORK/fresh"
+mkdir -p "$FRESH/.threat-crew" "$FRESH/cases/gsrc"
+git -C "$FRESH" init -q
+cp "$WORK/conf-kept" "$FRESH/.threat-crew/config"
+cp "$REPO/.gitignore" "$FRESH/.gitignore"
+cp "$S/case.json" "$S/report.md" "$FRESH/cases/gsrc/"
+OUT="$(STUB_MODE=ok bash "$BIN/case-gate.sh" --case gsrc --repo "$FRESH" 2>&1)"; RC=$?
+[ $RC = 1 ] && contains "$OUT" ".threat-crew/config is not in HEAD" && ok "a freshly initialised repo without a commit fails, for that reason" || no "fresh repo" "$OUT"
+git -C "$FRESH" add .threat-crew .gitignore
+git -C "$FRESH" commit -qm init
+OUT="$(STUB_MODE=ok bash "$BIN/case-gate.sh" --case gsrc --repo "$FRESH" 2>&1)"; RC=$?
+[ $RC = 0 ] && contains "$OUT" "GATE: PASS" && ok "...and passes after the first commit of its settings" || no "fresh repo after the commit" "$OUT"
 
 section "guard: an analyst on read roots"
 export THREAT_CREW=on
